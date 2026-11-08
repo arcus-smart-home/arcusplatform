@@ -27,6 +27,8 @@ import com.iris.platform.services.AbstractGetAttributesPlatformMessageHandler;
 
 import java.util.Objects;
 
+import org.apache.commons.lang3.StringUtils;
+
 // TODO:  jettison when the hub can handle get attributes on its own
 @Singleton
 public class HubGetAttributesHandler extends AbstractGetAttributesPlatformMessageHandler<Hub> {
@@ -36,24 +38,26 @@ public class HubGetAttributesHandler extends AbstractGetAttributesPlatformMessag
       super(hubTransformer);
    }
 
-	@Override
-	protected void assertAccessible(Hub context, PlatformMessage msg) {
-		// TODO Auto-generated method stub
-		super.assertAccessible(context, msg);
-		
-      Address actor = msg.getActor();
-
-      // allow services
-      if(!MessageConstants.CLIENT.equals(msg.getSource().getNamespace())) {
-      	return;
+   /**
+    * Hub ids are short and guessable, and a hub's attributes include its place. A request that
+    * carries a place header has to come from the hub's own place whatever its source: hub-bridge
+    * stamps a hub's messages with the hub's place and forwards them to any destination, so
+    * without this one hub could read another. Services read hubs without a place header;
+    * clients always carry one.
+    */
+   @Override
+   protected void assertAccessible(Hub context, PlatformMessage msg) {
+      super.assertAccessible(context, msg);
+      String placeHeader = msg.getPlaceId();
+      if(StringUtils.isEmpty(placeHeader)) {
+         if(!MessageConstants.CLIENT.equals(msg.getSource().getNamespace())) {
+            return;
+         }
       }
-      
-      if(context.getPlace() != null && Objects.equals(context.getPlace().toString(), msg.getPlaceId())) {
-      	return;
+      else if(context.getPlace() != null && Objects.equals(context.getPlace().toString(), placeHeader)) {
+         return;
       }
-      
-  		throw new UnauthorizedRequestException(msg.getDestination(), "Actor " + msg.getActor() + " not authorized to access hub " + msg.getDestination());
-	}
-
+      throw new UnauthorizedRequestException(msg.getDestination(), "Actor " + msg.getActor() + " not authorized to access hub " + msg.getDestination());
+   }
 }
 
