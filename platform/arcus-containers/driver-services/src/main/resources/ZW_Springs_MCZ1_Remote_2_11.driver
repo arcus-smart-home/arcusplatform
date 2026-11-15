@@ -85,6 +85,10 @@ DevicePower {
 
 final int OFFLINE_TIMEOUT_SECS = 133200     // 37 hours
 
+// A wake-up asks for the battery level once the last report is this old, so about
+// once a day however often the remote wakes
+final long BATTERY_GET_AFTER_MSEC = 20L * 60 * 60 * 1000
+
 
 ////////////////////////////////////////////////////////////////////////////////
 // Driver Lifecycle Callbacks
@@ -103,13 +107,17 @@ onConnected {
 ////////////////////////////////////////////////////////////////////////////////
 
 onZWaveMessage.battery.report {
+	vars.'LAST_BATTERY_REPORT_MSEC' = now().getTime()
 	// pass message to generic ZWave Battery Report handler
 	GenericZWaveBattery.handleBatteryReport(this, DEVICE_NAME, message)
 }
 
 onZWaveMessage.wake_up.notification {
 	log.trace "Wakeup Notification"
-	ZWave.battery.get()
+	long lastReport = (vars.'LAST_BATTERY_REPORT_MSEC' ?: 0) as long
+	if (now().getTime() - lastReport >= BATTERY_GET_AFTER_MSEC) {
+		ZWave.battery.get()
+	}
 	ZWave.wake_up.no_more_information()
 }
 

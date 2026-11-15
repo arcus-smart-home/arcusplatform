@@ -81,3 +81,32 @@ Feature: Test ZWave Springs MCZ1 MultiChannel Remote driver
             And send to driver
         Then protocol bus should be empty
 
+    Scenario: Device sends wake up notification before any battery report
+        When the device response with wake_up notification
+            And send to driver
+        Then the driver should send Battery get
+            And the driver should send Wake_Up no_more_information
+
+    Scenario: Device sends wake up notification within a day of a battery report
+        Given the millisecond driver variable LAST_BATTERY_REPORT_MSEC is 12 hours ago
+        When the device response with wake_up notification
+            And send to driver
+        Then the driver should send Wake_Up no_more_information
+            And the driver should not send Battery get
+
+    Scenario: Device sends wake up notification a day after a battery report
+        Given the millisecond driver variable LAST_BATTERY_REPORT_MSEC is 24 hours ago
+        When the device response with wake_up notification
+            And send to driver
+        Then the driver should send Battery get
+            And the driver should send Wake_Up no_more_information
+
+    Scenario: A battery report puts off the next battery get
+        When the device response with battery report
+            And with parameter level 80
+            And send to driver
+            And the device response with wake_up notification
+            And send to driver
+        Then the driver should send Wake_Up no_more_information
+            And the driver should not send Battery get
+
