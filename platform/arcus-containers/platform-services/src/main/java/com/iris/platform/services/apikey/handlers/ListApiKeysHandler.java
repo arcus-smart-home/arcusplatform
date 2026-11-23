@@ -29,6 +29,7 @@ import com.iris.core.platform.ContextualRequestMessageHandler;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.model.Place;
+import com.iris.platform.services.AccountOwnerCheck;
 import com.iris.security.apikey.ApiKey;
 
 @Singleton
@@ -52,7 +53,7 @@ public class ListApiKeysHandler implements ContextualRequestMessageHandler<Place
 
    @Override
    public MessageBody handleRequest(Place context, PlatformMessage msg) {
-      AccountOwnerCheck.requireAccountOwner(accountDao, context, msg);
+      AccountOwnerCheck.requireAccountOwner(accountDao, context, msg, "manage API keys");
 
       List<ApiKey> keys = apiKeyDao.findByPlace(context.getId());
 

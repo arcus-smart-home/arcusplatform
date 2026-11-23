@@ -28,6 +28,7 @@ import org.junit.Test;
 
 import com.google.inject.Inject;
 import com.iris.client.model.device.ClientDeviceModel.Base;
+import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.HubDAO;
 import com.iris.core.dao.HubRegistrationDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
@@ -38,10 +39,12 @@ import com.iris.messages.address.ClientAddress;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.PairingDeviceCapability;
 import com.iris.messages.capability.PairingSubsystemCapability;
+import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability.RegisterHubV2Request;
 import com.iris.messages.capability.PlaceCapability.RegisterHubV2Response;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
+import com.iris.messages.model.Account;
 import com.iris.messages.model.Fixtures;
 import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
@@ -57,12 +60,14 @@ import com.iris.platform.manufacture.kitting.kit.KitDevice;
 import com.iris.platform.pairing.PairingDevice;
 import com.iris.platform.pairing.PairingDeviceDao;
 import com.iris.population.PlacePopulationCacheManager;
+import com.iris.security.authz.AuthzUtil;
 import com.iris.test.HubRegistrationFixtures;
 import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
 import com.iris.test.Modules;
 
 @Mocks({
+   AccountDAO.class,
    HubDAO.class,
    HubRegistrationDAO.class, 
    PlacePopulationCacheManager.class,
@@ -72,6 +77,7 @@ import com.iris.test.Modules;
 @Modules({InMemoryMessageModule.class })
 public class TestRegisterHubV2Handler extends IrisMockTestCase {
 
+   @Inject private AccountDAO accountDao;
    @Inject private HubDAO hubDao;
    @Inject private PairingDeviceDao pairDao;
    @Inject private ManufactureKittingDao kitDao;
@@ -82,6 +88,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    
    private Place place;
    private ClientAddress msgSource;
+   private UUID ownerId;
 
    @Override
    public void setUp() throws Exception {
@@ -90,6 +97,11 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       place = Fixtures.createPlace();
       place.setId(UUID.randomUUID());
       msgSource = Fixtures.createClientAddress();
+      ownerId = UUID.randomUUID();
+      Account account = Fixtures.createAccount();
+      account.setId(place.getAccount());
+      account.setOwner(ownerId);
+      EasyMock.expect(accountDao.findById(place.getAccount())).andReturn(account).anyTimes();
       
       EasyMock.expect(mockPopulationCacheMgr.getPopulationByPlaceId(EasyMock.anyObject(UUID.class))).andReturn(Population.NAME_GENERAL).anyTimes();
    }
@@ -108,7 +120,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       replay();
       MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubId).build();
       try {
-         MessageBody response = handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         MessageBody response = handler.handleRequest(place, request(msgBody));
          assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
          assertNull(RegisterHubV2Response.getHub(response));
          assertEquals(RegisterHubV2Response.STATE_OFFLINE, RegisterHubV2Response.getState(response));
@@ -128,7 +140,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       replay();
       MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
       try {
-         MessageBody response = handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         MessageBody response = handler.handleRequest(place, request(msgBody));
          assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
          assertNull(RegisterHubV2Response.getHub(response));
          assertEquals(RegisterHubV2Response.STATE_DOWNLOADING, RegisterHubV2Response.getState(response));
@@ -177,7 +189,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       replay();
       MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
       try {
-         MessageBody response = handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         MessageBody response = handler.handleRequest(place, request(msgBody));
          assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
          assertNotNull(RegisterHubV2Response.getHub(response));
          assertEquals(RegisterHubV2Response.STATE_REGISTERED, RegisterHubV2Response.getState(response));
@@ -215,13 +227,14 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    
    @Test
    public void testHubInvalidIdFormat() {
+      replay();
       assertErrorResponse( RegisterHubV2Request.builder().withHubId("LWW-a123").build(), Errors.CODE_INVALID_PARAM);
       
    }
    
    private void assertErrorResponse(MessageBody msgBody, String code) {
       try {
-         handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         handler.handleRequest(place, request(msgBody));
          fail("should fail");
          
       } catch(ErrorEventException e) {
@@ -233,6 +246,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    
    @Test
    public void testMissingHubId() {
+      replay();
       assertErrorResponse( RegisterHubV2Request.builder().withHubId("").build(), Errors.CODE_MISSING_PARAM);
    }
    
@@ -302,7 +316,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       
       MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
       try {
-         MessageBody response = handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         MessageBody response = handler.handleRequest(place, request(msgBody));
          assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
          assertNull(RegisterHubV2Response.getHub(response));
          assertEquals(RegisterHubV2Response.STATE_DOWNLOADING, RegisterHubV2Response.getState(response));
@@ -361,7 +375,7 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
 	      replay();
 	      MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
 
-         MessageBody response = handler.handleRequest(place, PlatformMessage.builder().withPayload(msgBody).from(msgSource).create());
+         MessageBody response = handler.handleRequest(place, request(msgBody));
          assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
          assertNotNull(RegisterHubV2Response.getHub(response));
          assertEquals(RegisterHubV2Response.STATE_REGISTERED, RegisterHubV2Response.getState(response));
@@ -380,5 +394,77 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    }
    
    
-}
+   @Test
+   public void testGuestCannotRegisterAHub() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      Hub hub = createHubFromHubRegistration(hubReg);
+      EasyMock.expect(kitDao.getKit(hubReg.getId())).andReturn(null).anyTimes();
+      EasyMock.expect(hubDao.findById(hubReg.getId())).andReturn(hub).anyTimes();
+      EasyMock.expect(hubRegDao.findById(hubReg.getId())).andReturn(hubReg).anyTimes();
+      EasyMock.expect(hubDao.findHubForPlace(place.getId())).andReturn(null).anyTimes();
+      Capture<Hub> captureSavedHub = EasyMock.newCapture();
+      EasyMock.expect(hubDao.save(EasyMock.capture(captureSavedHub))).andReturn(hub).anyTimes();
+      EasyMock.expect(hubRegDao.save(EasyMock.anyObject())).andReturn(hubReg).anyTimes();
+      ModelEntity model = new ModelEntity();
+      model.setAttribute(HubCapability.ATTR_ID, hub.getId());
+      EasyMock.expect(hubDao.findHubModel(hubReg.getId())).andReturn(model).anyTimes();
+      replay();
 
+      MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
+      try {
+         handler.handleRequest(place, request(msgBody, UUID.randomUUID()));
+         fail("a guest registered a hub");
+      } catch(ErrorEventException e) {
+         assertEquals(AuthzUtil.UNAUTHORIZED_CODE, e.getCode());
+      }
+      assertFalse("the hub was registered to the place", captureSavedHub.hasCaptured());
+   }
+
+   @Test
+   public void testGuestGetsNoRegistrationProgress() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      // the hub hasn't connected yet, so the handler would answer from hub_registration
+      EasyMock.expect(hubDao.findById(hubReg.getId())).andReturn(null).anyTimes();
+      EasyMock.expect(hubRegDao.findById(hubReg.getId())).andReturn(hubReg).anyTimes();
+      replay();
+
+      MessageBody msgBody = RegisterHubV2Request.builder().withHubId(hubReg.getId()).build();
+      try {
+         handler.handleRequest(place, request(msgBody, UUID.randomUUID()));
+         fail("a guest got the registration progress");
+      } catch(ErrorEventException e) {
+         assertEquals(AuthzUtil.UNAUTHORIZED_CODE, e.getCode());
+      }
+   }
+
+   @Test
+   public void testSecondHubIsRefusedWhateverItsState() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      Hub hub = createHubFromHubRegistration(hubReg);
+      EasyMock.expect(hubDao.findById(hubReg.getId())).andReturn(hub);
+
+      Hub existingHub = Fixtures.createHub();
+      existingHub.setPlace(place.getId());
+      existingHub.setAccount(place.getAccount());
+      existingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
+      EasyMock.expect(hubDao.findHubForPlace(place.getId())).andReturn(existingHub);
+
+      replay();
+      assertErrorResponse(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build(), RegisterHubV2Response.CODE_ERROR_REGISTER_ACTIVEHUB);
+
+      verify();
+   }
+
+   private PlatformMessage request(MessageBody body) {
+      return request(body, ownerId);
+   }
+
+   private PlatformMessage request(MessageBody body, UUID actor) {
+      return PlatformMessage.builder()
+            .withPayload(body)
+            .from(msgSource)
+            .withActor(Address.platformService(actor, PersonCapability.NAMESPACE))
+            .create();
+   }
+
+}

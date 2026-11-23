@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableMap;
+import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.HubDAO;
 import com.iris.core.dao.HubRegistrationDAO;
 import com.iris.core.platform.ContextualRequestMessageHandler;
@@ -37,6 +38,9 @@ import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.HubKitCapability;
 import com.iris.messages.capability.PairingSubsystemCapability;
+import com.iris.messages.capability.PlaceCapability.RegisterHubV2Response;
+import com.iris.messages.errors.ErrorEventException;
+import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
 import com.iris.messages.model.Model;
@@ -47,20 +51,26 @@ import com.iris.messages.model.serv.ProductModel;
 import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.service.SubsystemService;
 import com.iris.messages.services.PlatformConstants;
+import com.iris.platform.services.AccountOwnerCheck;
 import com.iris.population.PlacePopulationCacheManager;
 
 public abstract class AbstractRegisterHubHandler implements ContextualRequestMessageHandler<Place> {
    private static final Logger logger = LoggerFactory.getLogger(AbstractRegisterHubHandler.class);
+   public static final String HUB_REGISTER_ACTIVEHUB_MSG = "The place [%s] already has a hub associated with it; delete that hub before registering another";
+
    protected final PlatformMessageBus bus;
+   protected final AccountDAO accountDao;
    protected final HubDAO hubDao;
    protected final HubRegistrationDAO hubRegistrationDao;
    protected final PlacePopulationCacheManager populationCacheMgr;
 
    public AbstractRegisterHubHandler(PlatformMessageBus bus, 
+         AccountDAO accountDao,
    		HubDAO hubDao, 
    		HubRegistrationDAO hubRegistrationDao,
    		PlacePopulationCacheManager populationCacheMgr) {
       this.bus = bus;
+      this.accountDao = accountDao;
       this.hubDao = hubDao;
       this.hubRegistrationDao = hubRegistrationDao;
       this.populationCacheMgr = populationCacheMgr;
@@ -68,6 +78,27 @@ public abstract class AbstractRegisterHubHandler implements ContextualRequestMes
 
    public abstract String getMessageType() ;
    public abstract MessageBody handleRequest(Place context, PlatformMessage msg); 
+
+   /**
+    * A hub registered to a place gets the PIN hashes of everyone at the place and is trusted to report
+    * for it, and it stays when a person is removed, so only the account owner may register one. Checked
+    * before the hub is looked up, so anyone else learns nothing about it either.
+    */
+   protected void assertAccountOwner(Place place, PlatformMessage msg) {
+      AccountOwnerCheck.requireAccountOwner(accountDao, place, msg, "register a hub");
+   }
+
+   /**
+    * The platform assumes one hub per place: pairing, the hub alarm and resyncs each go to a single hub,
+    * so a second one would get some of them and not others. A place's hub has to be deleted before
+    * another can be registered.
+    */
+   protected void assertNoOtherHub(Place place, Hub hub) {
+      Hub existingHub = hubDao.findHubForPlace(place.getId());
+      if(existingHub != null && !existingHub.getId().equals(hub.getId())) {
+         throw new ErrorEventException(Errors.fromCode(RegisterHubV2Response.CODE_ERROR_REGISTER_ACTIVEHUB, String.format(HUB_REGISTER_ACTIVEHUB_MSG, place.getId())));
+      }
+   }
 
    protected void emitAddedEvent(Model hub, String correlationId) {
       MessageBody body = MessageBody.buildMessage(Capability.EVENT_ADDED, hub.toMap());
