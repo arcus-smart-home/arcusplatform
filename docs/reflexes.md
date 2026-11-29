@@ -23,7 +23,7 @@ When a message arrives at the hub (from a Zigbee/Z-Wave device or from the platf
 - `PLATFORM` — runs only on the platform
 - `MIXED` — runs on either depending on hub capabilities
 
-Declared in driver files with `reflexMode Reflex.MODE_HUB`.
+Declared in driver files with `reflexMode Reflex.MODE_HUB_REQUIRED` (or `Reflex.MODE_PLATFORM_ONLY`, `Reflex.MODE_MIXED`).
 
 ---
 
@@ -38,7 +38,6 @@ Declared in driver files with `reflexMode Reflex.MODE_HUB`.
 | `ReflexMatchPollRate` | A polling interval elapses |
 | `ReflexMatchZigbeeAttribute` | A Zigbee attribute value is received |
 | `ReflexMatchZigbeeIasZoneStatus` | IAS Zone (security sensor) status changes |
-| `ReflexMatchZigbeeIasZoneEnroll` | IAS Zone enrollment occurs |
 | `ReflexMatchAlertmeLifesign` | AlertMe device heartbeat received |
 
 ---
@@ -63,7 +62,7 @@ Declared in driver files with `reflexMode Reflex.MODE_HUB`.
 
 ## Lifecycle
 
-### 1. Definition (in driver `.groovy` files)
+### 1. Definition (in `.driver` files)
 Driver authors declare reflex mode and handlers in Groovy. The `ReflexPlugin` adds reflex DSL support; `ReflexContext` collects matches and actions into a `ReflexDefinition`.
 
 ### 2. Build-time generation (`reflex-generator`)
@@ -74,7 +73,7 @@ Driver authors declare reflex mode and handlers in Groovy. The `ReflexPlugin` ad
 - Serializes each `ReflexDriverDefinition` via `ReflexJson` (GSON with custom adapters) → JSON → GZIP → Base64
 
 ### 3. Hub sync (platform → hub)
-The hub periodically sends a `SyncDevices` request to `driver-services` containing its current device states (`SyncDeviceInfo`: protocol address, driver name/version/hash, online status). The platform responds with `SyncDevicesResponse` containing the current `ReflexDriverDefinition` blobs (+ PIN hashes for keypads) for each device.
+On the triggers listed under Hub ↔ Platform Sync Sequence below, the hub sends a `SyncDevices` request to `driver-services` containing its current device states (`SyncDeviceInfo`: protocol address, driver name/version/hash, online status). The platform responds with `SyncDevicesResponse` containing the current `ReflexDriverDefinition` blobs (+ PIN hashes for keypads) for each device.
 
 ### 4. Hub storage (SQLite via `ReflexDao`)
 ```sql
@@ -105,7 +104,7 @@ Incoming message (Zigbee/Z-Wave/Platform)
 
 **DFA optimization** — `ReflexMatchRegex` entries are compiled into Deterministic Finite Automata at build time (in `ReflexDriverDFA`), enabling efficient O(n) byte-pattern matching on binary protocol messages at runtime.
 
-**Hub-local PIN verification** — Keypads (AlertMe, GreatStar) verify PIN codes locally using SHA-1 hashed with the place UUID. Platform sends hashed PINs down during sync; no cloud round-trip needed to arm/disarm.
+**Hub-local PIN verification** — Keypads (AlertMe, CentraLite, GreatStar, Ring) verify PIN codes locally using SHA-1 hashed with the place UUID. Platform sends hashed PINs down during sync; no cloud round-trip needed to arm/disarm.
 
 **Degraded mode** — If a hub feature required by a reflex is unavailable, the processor marks the device as degraded and emits a `DevicesDegradedEvent` to the platform, which notifies the driver.
 
@@ -122,10 +121,10 @@ Incoming message (Zigbee/Z-Wave/Platform)
 | `ReflexController` | Central orchestrator: owns the processor map, routes messages, drives hub↔platform sync, provides scheduling and PIN verification |
 | `ReflexProcessor` | Interface for anything that processes reflexes; defines the `State` enum (INITIAL → ADDED → CONNECTED/DISCONNECTED → REMOVED) |
 | `AbstractReflexProcessor` | Base implementation: synchronized state transitions, calls lifecycle callbacks (`onAdded`, `onConnected`, etc.), persists state to SQLite after each transition |
-| `ReflexDriverProcessor` | Adapts a generic `ReflexDriver` (compiled from DSL) to the `ReflexProcessor` interface; delegates all message handling to the driver and calls `ctx.commit()` after each message |
+| `ReflexDriverProcessor` | Adapts a generic `ReflexDriver` (compiled from DSL) to the `ReflexProcessor` interface; delegates all message handling to the driver, which calls `ctx.commit()` after each message |
 | `ReflexDriverHubContext` | Execution environment handed to the driver: holds current attribute state, dirty/emit maps, transient variables, and the pending response message; `commit()` persists and emits |
 | `AbstractHubDriver` | Base for builtin hardware-specific drivers (keypad variants); typesafe `Variable<T>` state, scheduled tasks, attribute emission |
-| `HubDrivers` | Registry of builtin `HubDriver.Factory` instances keyed by driver name+version (CentraLiteKeyPad, GreatStarKeyPad, AlertmeKeyPad) |
+| `HubDrivers` | Registry of builtin `HubDriver.Factory` instances keyed by driver name+version (CentraLiteKeyPad, GreatStarKeyPad, AlertmeKeyPad, RingKeyPad) |
 | `ReflexDriverFactory` | Weak-valued cache of compiled `ReflexDriver` instances keyed by `name-version-hash`; avoids recompiling the same driver |
 | `ReflexDao` | SQLite persistence: three tables (`reflexconfig`, `reflexes`, `drivers`); async writes for attributes |
 | `ReflexLocalProcessing` | Bridge from alarm controller → reflexes; translates arm/disarm/alert state changes into `MessageBody` events delivered to all processors |
@@ -230,19 +229,24 @@ ReflexController.recv(Port, ProtocolMessage)
 
 ### Message Routing: Platform Message
 
+The platform driver sends commands for a hub device (SetAttributes, custom commands, etc.) as reflex protocol messages from its `DRIV:` address, so they arrive on the protocol path:
+
 ```
-PlatformMessage arrives (SetAttributes, custom command, etc.)
+ProtocolMessage (reflex protocol, from DRIV:...) arrives
   │
   ▼
-ReflexController.recv(Port, PlatformMessage)
+ReflexController.recv(Port, ProtocolMessage)
+  └─ unwrap into a PlatformMessage addressed to the device
   └─ processor.handle(PlatformMessage)
        └─ ReflexDriver.handle(ctx, msg)
             ├─ ReflexMatch evaluation (attribute value checks, message type)
             ├─ ReflexAction execution
-            └─ ctx.getAndResetResponse() → sent as reply if set
-       └─ ctx.commit()
-  └─ if NOT consumed → forward to platform
+            └─ ctx.commit()
+       └─ ctx.getAndResetResponse() → discarded
+  └─ treated as consumed; forwarded to GATEWAY_ADDRESS only if the device has no processor
 ```
+
+`ReflexController.recv(Port, PlatformMessage)` only snoops housekeeping messages: add device request and response, removed device, forced unpairing and `hubrflx:SyncNeeded`. Alarm state changes reach every processor as platform messages through `ReflexLocalProcessing`.
 
 ### ReflexDriverHubContext — State Lifecycle Per Message
 
