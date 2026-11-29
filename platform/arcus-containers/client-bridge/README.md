@@ -6,7 +6,7 @@ The main class is `com.iris.client.server.ClientServer`.
 
 ## Configuration
 
-Defaults are in `src/dist/conf/client-bridge.properties` (port 8081, WebSocket path, cookie name, and so on). Any property can be overridden with an environment variable: `cors.origins` becomes `CORS_ORIGINS`. In the Docker image the file is at `/client-bridge-<version>/conf/client-bridge.properties`.
+Defaults are in `src/dist/conf/client-bridge.properties` (port 8081, WebSocket path, cookie name, and so on). Any property can be overridden with an environment variable named after it, with underscores for dots: `CORS_ORIGINS` sets `cors.origins`. Upper-case names only match all-lower-case keys, so keep the case for mixed-case ones (`cassandra_contactPoints`). In the Docker image the file is at `/client-bridge-<version>/conf/client-bridge.properties`.
 
 ## Building and running
 
