@@ -49,7 +49,6 @@ import com.iris.messages.capability.MotorizedDoorCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
 import com.iris.messages.capability.PresenceCapability;
-import com.iris.messages.capability.RecordingCapability;
 import com.iris.messages.capability.RelativeHumidityCapability;
 import com.iris.messages.capability.SubsystemCapability;
 import com.iris.messages.capability.SwitchCapability;
@@ -61,7 +60,6 @@ import com.iris.messages.model.Model;
 import com.iris.messages.model.SimpleModel;
 import com.iris.util.IrisCollections;
 import com.iris.util.IrisCollections.MapBuilder;
-import com.iris.util.IrisUUID;
 
 public class ModelFixtures {
 
@@ -220,14 +218,6 @@ public class ModelFixtures {
    
    public static Map<String, Object> createServiceAttributes(String baseNamespace, String... namespaces) {
       return buildServiceAttributes(baseNamespace, namespaces).create();
-   }
-
-   public static RecordingBuilder buildRecordingAttributes() {
-      return buildRecordingAttributes(IrisUUID.timeUUID());
-   }
-
-   public static RecordingBuilder buildRecordingAttributes(UUID recordingId) {
-      return new RecordingBuilder(recordingId);
    }
 
    public static MapBuilder<String, Object> buildServiceAttributes(String baseNamespace, String... namespaces) {
@@ -426,79 +416,6 @@ public class ModelFixtures {
       public Model toModel() {
          return new SimpleModel(create());
       }
-   }
-
-   public static class RecordingBuilder implements MapBuilder<String, Object> {
-      private MapBuilder<String, Object> delegate;
-      
-      private RecordingBuilder(UUID recordingId) {
-         this.delegate =
-            buildServiceAttributes(recordingId, RecordingCapability.NAMESPACE)
-               .put(RecordingCapability.ATTR_ACCOUNTID, UUID.randomUUID())
-               .put(RecordingCapability.ATTR_BANDWIDTH, 12800)
-               .put(RecordingCapability.ATTR_CAMERAID, UUID.randomUUID())
-               .put(RecordingCapability.ATTR_FRAMERATE, 5.0)
-               .put(RecordingCapability.ATTR_HEIGHT, 640)
-               .put(RecordingCapability.ATTR_NAME, new Date())
-               .put(RecordingCapability.ATTR_PLACEID, UUID.randomUUID())
-               .put(RecordingCapability.ATTR_PRECAPTURE, 0.0)
-               .put(RecordingCapability.ATTR_TIMESTAMP, new Date(IrisUUID.timeof(recordingId)))
-               .put(RecordingCapability.ATTR_TYPE, RecordingCapability.TYPE_RECORDING)
-               .put(RecordingCapability.ATTR_WIDTH, 480)
-               ;
-      }
-      
-      public RecordingBuilder pendingDelete() {
-         this.delegate.put(RecordingCapability.ATTR_DELETED, true);
-         this.delegate.put(RecordingCapability.ATTR_DELETETIME, new Date());
-         return this;
-      }
-      
-      public RecordingBuilder recording() {
-         this.delegate.put(RecordingCapability.ATTR_TYPE, RecordingCapability.TYPE_RECORDING);
-         return this;
-      }
-      
-      public RecordingBuilder stream() {
-         this.delegate.put(RecordingCapability.ATTR_TYPE, RecordingCapability.TYPE_STREAM);
-         return this;
-      }
-      
-      public RecordingBuilder completed() {
-         return completed(138.771, 1699708L);
-      }
-      
-      public RecordingBuilder completed(double duration, long size) {
-         this.delegate
-            .put(RecordingCapability.ATTR_DURATION, duration)
-            .put(RecordingCapability.ATTR_SIZE, size);
-         return this;
-      }
-      
-
-      @Override
-      public RecordingBuilder put(String key, Object value) {
-         delegate.put(key, value);
-         return this;
-      }
-
-      @Override
-      public RecordingBuilder putAll(Map<String, Object> map) {
-         delegate.putAll(map);
-         return this;
-      }
-
-      @Override
-      public RecordingBuilder remove(String key) {
-         delegate.remove(key);
-         return this;
-      }
-
-      @Override
-      public Map<String, Object> create() {
-         return this.delegate.create();
-      }
-      
    }
 
 }

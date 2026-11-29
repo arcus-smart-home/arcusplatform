@@ -90,7 +90,6 @@ public class MockDevicePrompt {
       private static final String[] MOCK_TYPES = {
         "Blind",
         "Button",
-        "Camera",
         "CODetector",
         "ContactSensor",
         "DimmerSwitch",
