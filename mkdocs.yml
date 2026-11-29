@@ -31,16 +31,37 @@ nav:
   - Home: index.md
   - Overview: overview.md
   - Projects: projects.md
-  - Platform: platform.md
-  - Hub: hub.md
-  - Drivers: driver.md
-  - Client Bridge Protocol: client-bridge-protocol.md
-  - Cassandra Schema: cassandra.md
-  - Alarm State Machine: alarm.md
-  - Z-Wave S2 PIN Entry: zwave-s2-pin-pairing.md
-  - Security: security.md
-  - Troubleshooting: troubleshooting.md
-  - Eye-Kat: eye-kat.md
+  - Building and Running:
+    - Build System: build.md
+    - Testing: testing.md
+    - Docker Infrastructure: khakis.md
+    - Releasing: RELEASING.md
+    - Tools: tools.md
+    - Eye-Kat: eye-kat.md
+    - Troubleshooting: troubleshooting.md
+  - Platform:
+    - Platform Services: platform-services.md
+    - Common Libraries: common.md
+    - Client Bridge Protocol: client-bridge-protocol.md
+    - API Bridge: api-bridge.md
+    - Hub Bridge: hub-bridge.md
+    - Cassandra Schema: cassandra.md
+    - Security: security.md
+    - Notes: platform.md
+    - Voice Bridges (Removed): voice-bridges-removed.md
+  - Devices and Automation:
+    - Writing Drivers: driver.md
+    - Driver Model: driver-model.md
+    - Driver Execution: driver-execution.md
+    - Subsystems: subsystems.md
+    - Alarm State Machine: alarm.md
+    - Rules: rules.md
+    - Scheduler: scheduler.md
+  - Hub:
+    - Hub Notes: hub.md
+    - Hub Agent: agent.md
+    - Reflexes: reflexes.md
+    - Z-Wave S2 PIN Entry: zwave-s2-pin-pairing.md
 
 markdown_extensions:
   - admonition

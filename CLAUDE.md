@@ -6,7 +6,7 @@ Java IoT platform (Iris by Lowe's fork). Gradle 8.12, Java 11/17/21 (agent + com
 
 - `agent/` — Hub agent (runs on Iris hub hardware)
 - `common/` — Shared libraries, model definitions, protocol codegen
-- `platform/` — Backend microservices (~24 containers)
+- `platform/` — Backend services (14 containers under `platform/arcus-containers/`) and their shared libraries
 - `tools/` — Oculus desktop client, eye-kat, captools
 - `khakis/` — Docker infrastructure (Kafka, Cassandra, ZooKeeper)
 - `gradle/` — Shared build scripts (`dependencies.gradle` has all versions)
@@ -18,7 +18,8 @@ Java IoT platform (Iris by Lowe's fork). Gradle 8.12, Java 11/17/21 (agent + com
 ./gradlew jar                                # Build all
 ./gradlew test                               # Run all tests
 ./gradlew :platform:arcus-lib:test           # Test one module
-./gradlew :platform:arcus-khakis:startPlatform  # Start Docker infra
+./khakis/bin/build.sh && ./khakis/bin/start.sh  # Build and start ZooKeeper, Kafka, Cassandra (docs/khakis.md)
+./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history  # Apply the schemas
 ```
 
 Gradle must run on JDK 11, 17, or 21; on a newer JDK it fails with either the Arcus version error or `Unsupported class file major version`. On macOS, select one with `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`.
@@ -45,7 +46,7 @@ dependencies {
 
 Never hardcode versions in subproject `build.gradle` files.
 
-Key configuration scopes (Gradle 7):
+Key configuration scopes:
 - `implementation` / `api` (not `compile`)
 - `testImplementation` (not `testCompile`)
 - `runtimeOnly` (not `runtime`)
@@ -65,7 +66,7 @@ Key configuration scopes (Gradle 7):
   and code-generated into Java classes. Don't edit generated files.
 - Device drivers use a Groovy DSL — see `docs/driver-model.md`.
 - Subsystems extend `BaseSubsystem` — see `docs/subsystems.md`.
-- Platform request handlers extend `MessageHandler` and are registered via Guice.
+- Platform request handlers implement `ContextualRequestMessageHandler<T>` and are bound into a Guice `Multibinder` set in the service's module; subsystems and some services use `@Request` methods instead.
 
 ## Detailed Docs
 
