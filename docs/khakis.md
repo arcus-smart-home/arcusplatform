@@ -8,13 +8,13 @@ Khakis provides Dockerized infrastructure services (ZooKeeper, Kafka, Cassandra)
 
 ```bash
 # Build infrastructure Docker images
-./gradlew :platform:arcus-khakis:distDocker
+./gradlew :khakis:distDocker
 
 # Start infrastructure + run Cassandra schema migrations
-./gradlew :platform:arcus-khakis:startPlatform
+./gradlew :khakis:startPlatform
 
 # Stop infrastructure
-./gradlew :platform:arcus-khakis:stopPlatform
+./gradlew :khakis:stopPlatform
 ```
 
 ---
@@ -27,17 +27,17 @@ All containers are built from `arcus/java`, the base image.
 
 | Property | Value |
 |----------|-------|
-| Base | Debian Bullseye |
-| JDK | Temurin 8 JRE (Adoptium) |
+| Base | Debian Trixie |
+| JDK | Temurin JRE (Adoptium) matching the build JDK, 21 in CI; `build.sh` also builds an `arcus/java:jdk11` variant for Kafka and Cassandra |
 | User | `arcus` (UID 999) |
 | Locale | `en_US.UTF-8` |
-| Includes | procps, less, tcpdump, vim |
+| Includes | procps, less |
 
 ### arcus/zookeeper
 
 | Property | Value |
 |----------|-------|
-| Version | 3.9.6 |
+| Version | 3.9.7 |
 | Ports | 2181 (client), 2888 (peer), 3888 (leader election) |
 | Entry point | `zookeeper-cmd entry` → `zookeeper-cmd start` |
 | Data dir | `/data` |
@@ -64,13 +64,9 @@ All containers are built from `arcus/java`, the base image.
 | Extras | `cqlsh` and `nodetool` symlinked to `/usr/bin`, Python 3 for CQL shell |
 | Scripts | `cassandra-cmd`, `cassandra-provision` |
 
-### arcus/kairosdb (optional)
+### Tarball checksums
 
-| Property | Value |
-|----------|-------|
-| Ports | 8080, 4242 |
-| Purpose | Time-series metrics storage |
-| Status | Disabled in default build (`build.sh` comments it out) |
+Each Dockerfile downloads its Apache tarball from archive.apache.org and checks it against a pinned SHA-256 (`ZOOKEEPER_SHA256`, `KAFKA_SHA256`, `CASSANDRA_SHA256`) before unpacking it. When bumping a version, update the hash next to it: download the new tarball, check it against Apache's published `.sha512` and `.asc` signature, then pin its `sha256sum`.
 
 ---
 
@@ -141,10 +137,9 @@ In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in
 | Task | Description |
 |------|-------------|
 | `distDocker` | Build all infrastructure Docker images (calls `bin/build.sh`) |
-| `startPlatform` | Start infrastructure + run schema migrations (`startPlatformContainers` + `arcus-modelmanager:run`) |
-| `startProdPlatform` | Start production infrastructure (calls `bin/start-prod.sh`) |
-| `stopPlatform` | Stop development containers (calls `bin/stop.sh`) |
-| `stopProdPlatform` | Stop production containers (calls `bin/stop-prod.sh`) |
+| `startPlatformContainers` | Build the images, then start the containers and provision them (calls `bin/start.sh`) |
+| `startPlatform` | Start infrastructure + run schema migrations (`startPlatformContainers` + `:platform:arcus-modelmanager:run`) |
+| `stopPlatform` | Stop and delete the containers (calls `bin/stop.sh`) |
 | `tagDocker` | Tag images for registry (calls `bin/tag.sh`) |
 | `pushDocker` | Push images to registry (depends on `tagDocker`, calls `bin/push.sh`) |
 
@@ -163,24 +158,7 @@ In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in
 | `release.sh` | CI release script — builds, tags, and pushes all images (only runs on `wl-net/arcusplatform` repo) |
 | `setup-cassandra.sh` | Manual Cassandra schema setup |
 | `common.sh` | Shared helpers: `docker_build`, `docker_run`, `docker_tag`, `docker_push`, `docker_stop` |
-| `delete-eyeris-images.sh` | Delete all eyeris Docker images |
 | `delete-untagged-images.sh` | Clean up untagged Docker images |
-
----
-
-## Docker Compose
-
-`khakis/docker-compose/docker-compose.yml` defines a full local dev stack:
-
-```yaml
-services:
-  ui-server:     # Web UI (pulled from GCR)
-  zookeeper:     # arcus/zookeeper, port 2181
-  cassandra:     # arcus/cassandra, single-node mode, persistent volume
-  kafka:         # arcus/kafka, port 9092, persistent volume
-```
-
-Volumes `cassandra-storage` and `kafka-storage` persist data across container restarts.
 
 ---
 

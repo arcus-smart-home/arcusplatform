@@ -18,7 +18,6 @@ if [ -z "${IMAGES}" ]; then
     IMAGES="${IMAGES} arcus-zookeeper"
     IMAGES="${IMAGES} arcus-kafka"
     IMAGES="${IMAGES} arcus-cassandra"
-#    IMAGES="${IMAGES} arcus-kairosdb"
 fi
 
 # Build arcus-java first, including the JDK 11 variant needed by Cassandra/Kafka

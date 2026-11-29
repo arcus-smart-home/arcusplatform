@@ -61,7 +61,6 @@ This contains common code used within platform as well as all containers that ge
 * **arcus-containers/subsystem-service**:  Microservice that runs all primary business logic for the end users, including security/safety alarms, irrigation, lights & switches, doors and locks, etc.
 * **arcus-hubsession**:  Code used by hub bridge for managing hub sessions
 * **arcus-info**:  Common code used by Arcus applications providing infromation such as the version
-* **arcus-khakis**:  Utilities for building/deploying docker containers for developers
 * **arcus-lib**:  Primary library directory used for all things in the platform containing such common functionality as database access, message structures, application lifecycle, etc.
 * **arcus-log**:  Common code used by Arcus applications that publishes log messages through the bus for consumption by a tool such as Kibana
 * **arcus-modelmanager**:  Tool used during deployment and development to ensure that the database schema is installed into Cassandra correctly

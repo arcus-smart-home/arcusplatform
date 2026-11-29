@@ -26,16 +26,9 @@ task startPlatformContainers(type: Exec) {
     commandLine 'bin/start.sh'
 }
 
-task startPlatform(dependsOn: ['startPlatformContainers', ':arcus-modelmanager:run']) {
+task startPlatform(dependsOn: ['startPlatformContainers', ':platform:arcus-modelmanager:run']) {
 }
 
-task startProdPlatform(type: Exec) {
-    dependsOn 'distDocker'
-    commandLine 'bin/start-prod.sh'
-}
 task stopPlatform(type: Exec) {
     commandLine 'bin/stop.sh'
-}
-task stopProdPlatform(type: Exec) {
-    commandLine 'bin/stop-prod.sh'
 }

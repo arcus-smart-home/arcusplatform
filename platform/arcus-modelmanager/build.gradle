@@ -115,7 +115,7 @@ task pushDocker(type: Exec) {
 }
 
 task runDocker(type: Exec) {
-   dependsOn 'distDocker', ':platform:arcus-khakis:startPlatform'
+   dependsOn 'distDocker', ':khakis:startPlatformContainers'
    def List<String> cLine = new ArrayList<String>()
    cLine.add('docker');
    cLine.add('run');
@@ -144,6 +144,9 @@ schemas.each() { target ->
       group "Application"
       description "Installs the schema for ${target} with the dev profile"
       dependsOn installDist
+      // :khakis:startPlatform asks for both; with parallel builds on, nothing
+      // else stops the schema install racing Cassandra's startup.
+      mustRunAfter ':khakis:startPlatformContainers'
 
       def homeDir = "${project.projectDir}/src/" + (target == "platform" ? "main/resources" : "dist/${target}-resources")
 

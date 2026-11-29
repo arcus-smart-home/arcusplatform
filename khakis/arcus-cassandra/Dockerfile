@@ -1,4 +1,7 @@
 ARG CASSANDRA_VERSION=4.0.21
+# SHA-256 of apache-cassandra-${CASSANDRA_VERSION}-bin.tar.gz. Change it with
+# the version, after checking the new tarball against Apache's .sha512 and .asc.
+ARG CASSANDRA_SHA256=b5916619a0f64a414f838bc99a90540b60d057fe028c84c575a05f7d0a9ce15f
 
 # Download and unpack Apache Cassandra in a throwaway stage, so curl and its
 # libraries never reach the published image.
@@ -16,12 +19,14 @@ RUN \
     apt-get install -y --no-install-recommends ca-certificates curl
 # Declared after the apt step so a version bump doesn't rerun it.
 ARG CASSANDRA_VERSION
+ARG CASSANDRA_SHA256
 RUN \
     curl -fL --no-progress-meter --retry 5 --retry-all-errors --retry-delay 30 \
         --retry-max-time 900 --connect-timeout 90 \
         --speed-limit 262144 --speed-time 90 --max-time 420 \
         -o /tmp/cassandra.tar.gz \
         https://archive.apache.org/dist/cassandra/${CASSANDRA_VERSION}/apache-cassandra-${CASSANDRA_VERSION}-bin.tar.gz && \
+    echo "${CASSANDRA_SHA256}  /tmp/cassandra.tar.gz" | sha256sum -c - && \
     mkdir /dist && \
     tar xfz /tmp/cassandra.tar.gz -C /dist && \
     rm /dist/apache-cassandra-${CASSANDRA_VERSION}/lib/six-*.zip
