@@ -12,7 +12,7 @@ There are several generations of Hubs
 
 The Arcus hub uses mutual TLS with pinned certificates on the hub and a pre-generated certificate on the device. The key filename is based on the device's wired network MAC address, located in /var/volatile/tmp/mfg/keys/. The certificate is also available in /var/volatile/tmp/mfg/certs/ following a similar filename scheme. The certificate is signed by `C=US, ST=NC, L=Mooresville, O=Lowe's Companies, Inc., OU=Iris, CN=Lowe's Iris Hub Signing CA`.
 
-The iris2-system jar file (/data/agent/libs/iris2-system-2.13.22.jar) contains the keystore that the hub uses to determine what it should trust. Arcus ships with a truststore that supports LetsEncrypt via the ISRG and DST roots. The trust store can be changed by updating truststore.jks in agent/arcus-system/src/main/resources and placing the respective jar in /data/agent/libs/.
+The iris2-system jar file (/data/agent/libs/iris2-system-2.13.22.jar) contains the keystore that the hub uses to determine what it should trust. Arcus ships with a truststore that supports LetsEncrypt via the ISRG Root X1 and X2 roots. The trust store can be changed by updating truststore.jks in agent/arcus-system/src/main/resources and placing the respective jar in /data/agent/libs/.
 
 To change the system trust store, simply generate a new java keystore with your root certificate(s) of choice, and add it to the jar file. You will need to scp the jar file off of the hub and back onto the hub once complete since the hub does not have the `jar` utility installed.
 
@@ -44,7 +44,7 @@ Once complete, reboot the hub or restart the hub agent, and it should use the up
 
 ### Hub authentication
 
-The hub authenticates using a Hub ID derived from its wired network MAC address. The hub reads its MAC from hardware (in `IrisHalImpl`) and converts it to a hub ID at startup.
+The hub authenticates using a Hub ID derived from its wired network MAC address. The agent reads the hub ID from the manufacturing data (`mfg/config/hubID`, in `IrisHalImpl`) rather than computing it. The hub bridge derives the session's hub ID from the MAC address in the hub's client certificate (`HubClientFactory`).
 
 #### Hub ID format
 

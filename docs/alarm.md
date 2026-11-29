@@ -5,7 +5,7 @@
 The alarm system is split across two layers:
 
 - **Hub-side** (`agent/arcus-alarm-controller/`): Runs locally on the hub, processes sensor events in real time via the reflex protocol, controls siren/LED/sounder hardware. The hub is authoritative for per-alarm state.
-- **Platform-side** (`platform/arcus-subsystems/.../alarm/`): Mirrors hub state, creates and manages alarm incidents, handles professional monitoring dispatch, user notifications, and automated shutoffs (fans, water valves).
+- **Platform-side** (`platform/arcus-subsystems/.../alarm/`): Mirrors hub state, creates and manages alarm incidents, tracks professional monitoring state, and handles user notifications and automated shutoffs (fans, water valves).
 
 The hub maintains five independent alarm instances that run in parallel:
 
@@ -182,7 +182,7 @@ Each incident tracks:
 
 Monitored alarm types (default): Security, Panic, Smoke, CO. Water is **not** monitored.
 
-When a monitored alarm enters ALERT, the incident is sent to the monitoring center (UCC). The monitoring state progresses through `PENDING` → `DISPATCHING` → `DISPATCHED`. If the user cancels before dispatch completes, the cancel warning message varies by alarm type and monitoring state (managed by `CancelAlarmMessageTable`).
+Incidents start with monitoring state `NONE`, and nothing in this codebase sends an incident to a monitoring center. The dispatch states (`PENDING` → `DISPATCHING` → `DISPATCHED`) only change through `MockAlarmIncidentService` (test mode incidents) or an `alarmincident` SetAttributes from a service address with a place header (`PlatformAlarmIncidentService.setAttributes()`), which nothing in this codebase sends. When the user cancels, the cancel warning message varies by alarm type and monitoring state (managed by `CancelAlarmMessageTable`).
 
 ## Hub-Platform Coordination
 
@@ -190,7 +190,7 @@ When a monitored alarm enters ALERT, the incident is sent to the monitoring cent
 
 1. Platform sends `HubAlarmCapability.ArmRequest` to hub (device list, delays, sensitivity, mode)
 2. Hub processes arming, responds with `ArmResponse`
-3. Hub sends periodic `base:Report` with all `hubalarm:*` attributes
+3. Hub sends a `base:Report` with all `hubalarm:*` attributes whenever its alarm state changes, and again when it reconnects (`hubalarm:reconnectReport` = true)
 4. Platform's `HubAlarmSubsystem.onReport()` translates attributes (e.g., `hubalarm:securityAlertState` → `alarm:alertState:SECURITY`) and protocol addresses to platform addresses, then syncs state
 
 ### Hub Reconnect
@@ -239,7 +239,7 @@ Platform sends state updates to keypads:
 4. Exit delay expires → Hub: `ARMING → READY` — keypad shows armed
 5. Contact sensor opens → Hub: `READY → PREALERT` — entry delay sound plays
 6. Entry delay expires → Hub: `PREALERT → ALERT` — siren fires
-7. Platform creates incident, notifies monitoring center
+7. Platform creates incident and sends notifications
 8. User enters PIN on keypad → Hub: `ALERT → PENDING_CLEAR`
 9. Platform cancels incident, sends `ClearIncidentRequest` to hub
 10. Hub: `PENDING_CLEAR → DISARMED` — siren silenced, keypad shows disarmed

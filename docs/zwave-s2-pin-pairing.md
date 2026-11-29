@@ -179,7 +179,7 @@ All four messages are point-to-point. None of them is ever a broadcast.
 |---|---|---|
 | `requestId` | string | New for every wait, `[A-Za-z0-9-]{1,64}`. A random UUID is fine. |
 | `node` | int | 1 to 232 |
-| `dsk` | string | Exactly what `S2Crypto.dsk()` gives for the key as received: eight dash separated groups of five digits, the first `00000` |
+| `dsk` | string | The first 16 bytes of the key as received: eight dash separated groups of five digits, each group two bytes, the first `00000`. `S2Pin.isValidBlankedDsk` checks the format. |
 | `timeoutMs` | long | 200000. Also set the message's time to live to this. |
 
 The platform ignores it unless it comes from this place's hub (source hub id
@@ -221,9 +221,9 @@ command classes are secure), or when the wait or the exchange fails.
 
 **`hub:PairingRequest`** gains an optional boolean `s2PinEntry`. Take it from
 every `START_PAIRING`. `HubController` passes one that arrives while the hub
-is already pairing on to the Z-Wave controller alone, leaving the window's
-timer and ZigBee as they were. Clear it on `STOP_PAIRING` and when pairing
-mode ends.
+is already pairing on to the Z-Wave and ZigBee controllers, leaving the
+window's timer as it was. Clear it on `STOP_PAIRING` and when pairing mode
+ends.
 
 ### Hub bridge rules
 

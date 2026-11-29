@@ -38,13 +38,13 @@ The agent runs on Iris Hub v2/v3 hardware, managing ZigBee and Z-Wave radios, ex
 | `arcus-hal/common` | Shared HAL base implementations |
 | `arcus-hal/hub-v2` | Hub v2/v3 HAL: LED, buzzer, reset button, battery, WiFi, watchdog, OS calls |
 | `arcus-hal/simulated` | Mock HAL for desktop testing (no real I/O) |
-| `arcus-gateway` | Netty WebSocket client — hub-to-platform connectivity with dual-interface failover |
+| `arcus-gateway` | Netty WebSocket client — hub-to-platform connectivity |
 | `arcus-router` | Async message routing with address-based dispatch (`LinkedTransferQueue`) |
 | `arcus-hub-controller` | Hub device attributes, capabilities, and top-level message dispatch |
 | `arcus-reflex-controller` | Local rule/automation execution (reflexes) — see [reflexes.md](reflexes.md) |
 | `arcus-alarm-controller` | Hub-local security/safety alarm state machine |
-| `arcus-zigbee-controller` | ZigBee protocol (zsmartsystems 1.4.16) — device discovery, IAS Zone, AlertMe support |
-| `arcus-zw-controller` | Z-Wave protocol (Z/IP engine) |
+| `arcus-zigbee-controller` | ZigBee protocol (zsmartsystems 1.4.16.1) — device discovery, IAS Zone, AlertMe support |
+| `arcus-zw-controller` | Z-Wave protocol (serial API engine) |
 | `arcus-os` | OS abstraction via JNA + Netty epoll (serial ports, watchdog) |
 | `arcus-spy-controller` | Diagnostic message snooping (enabled via `IRIS_HUB_SPY_ACTIVE`) |
 | `arcus-test-agent` | Shared test utilities and mocks |
@@ -59,11 +59,9 @@ arcus-agent (entry point)
  +-- arcus-hub-controller
  |    +-- arcus-router --> arcus-system
  |    +-- arcus-reflex-controller
- |    |    +-- arcus-zw-controller
- |    |    +-- arcus-zigbee-controller
+ |    |    +-- arcus-zw-controller --> arcus-os
+ |    |    +-- arcus-zigbee-controller --> arcus-os
  |    +-- arcus-alarm-controller --> arcus-reflex-controller
- |    +-- arcus-zw-controller --> arcus-os
- |    +-- arcus-zigbee-controller --> arcus-os
  +-- arcus-hal:arcus-hal-api
 
 arcus-gateway
@@ -85,7 +83,7 @@ arcus-spy-controller
 | RxJava | Reactive streams (Z-Wave scenes, reflex processing) |
 | GSON | JSON serialization for platform messages |
 | BouncyCastle | Cryptography and TLS |
-| zsmartsystems ZigBee (v1.4.16) | ZigBee network manager and Ember EZSP dongle support |
+| zsmartsystems ZigBee (v1.4.16.1) | ZigBee network manager and Ember EZSP dongle support |
 
 ---
 
@@ -162,7 +160,7 @@ The Router is the agent's internal message bus. All controllers communicate thro
 | `ServicePort` | Binds to a service address (e.g., "hub", "alarm", "reflex"); receives platform messages |
 | `BridgePort` | Binds to a protocol bridge address (e.g., "zigbee", "zwave"); receives protocol messages |
 | `InjectingPort` | One-way port that can inject messages into the router |
-| `SnoopingPort` | Receives all messages (used by Gateway, Alarm, Spy) |
+| `SnoopingPort` | Receives every message its handler is interested in (used by Gateway, Reflex, Alarm, Spy) |
 
 ### Dispatch Logic
 
@@ -170,7 +168,7 @@ The router runs a single `MessageDispatcher` thread consuming from a `LinkedTran
 
 1. Look up port by service ID from the message's destination address
 2. Look up port by protocol ID from the message's destination address
-3. If the message was forwarded to a specific port, broadcast to all snoopers
+3. Unless the message is flagged as forwarded, also deliver it to every snooping port whose handler is interested in it
 4. Custom messages are routed to a single named port
 
 ### Port Handler Interface
@@ -183,7 +181,7 @@ public interface PortHandler {
 }
 ```
 
-The `SnoopingPortHandler` extends this with `isInterestedIn(Message)` filtering, allowing selective message monitoring.
+The `SnoopingPortHandler` extends this with `isInterestedIn(PlatformMessage)` and `isInterestedIn(ProtocolMessage)` filtering, allowing selective message monitoring.
 
 ### Controller Registration
 
@@ -191,12 +189,12 @@ Each controller registers with the router during `@PostConstruct`:
 
 ```java
 // Service port (receives platform messages addressed to "hub")
-this.port = router.connect("hub-ctrl", HubAddressUtils.service("hub"), this);
+Port port = router.connect("hub", HubAddressUtils.service("hub"), this);
 
 // Bridge port (receives protocol messages for zigbee devices)
-this.port = router.connect("zigb", HubAddressUtils.bridge("zigbee", "ZBIG"), this);
+port = router.connect("zigb", HubAddressUtils.bridge("zigbee", "ZIGB"), this);
 
-// Snooping port (sees all messages — used by gateway, alarm controller)
+// Snooping port (sees the messages it is interested in — used by gateway, reflex, alarm controllers)
 this.port = router.gateway("gtwy", handler, ADDRESS, portHandler);
 ```
 
@@ -210,7 +208,7 @@ The Gateway manages the persistent connection between the hub agent and the Arcu
 
 ### Protocol
 
-- **WebSocket Secure (WSS)**: Default URI `wss://bh.irisbylowes.com/hub/1.0` (configurable via `iris.gateway.uri`)
+- **WebSocket Secure (WSS)**: Default URI `wss://bh.arcussmarthome.com/hub/1.0` (configurable via `iris.gateway.uri`)
 - **Message Format**: JSON-serialized `PlatformMessage` and `ProtocolMessage`, with optional GZIP compression for binary frames
 - **TLS**: Mutual TLS with pinned hub certificates (BouncyCastle or OpenSSL provider)
 
@@ -225,7 +223,7 @@ The gateway connects over the primary network interface (Ethernet, or Wi-Fi wher
 | Backoff factor | 2.0x |
 | Max backoff | 90s |
 
-Connection attempts poke the hardware watchdog while the hub is offline: `GatewayPokeHandler` pokes when an attempt starts and when it ends, so the longest gap is the larger of the 90 second maximum backoff and the 90 second connect timeout, and each must stay under the V3's 120 second watchdog. The Iris cellular backup (a secondary LTE connection driven by the closed `iris2-4g-controller` jar) has been removed.
+Connection attempts poke the hardware watchdog while the hub is offline: `GatewayPokeHandler` pokes when an attempt starts and when it ends, so the longest gap is the larger of the 90 second maximum backoff and the 90 second connect timeout, and each must stay under the V3's 120 second watchdog.
 
 ### Connection Lifecycle
 
@@ -243,12 +241,12 @@ Connection attempts poke the hardware watchdog while the hub is offline: `Gatewa
 | Ping/Pong | Every 5 seconds | Detect broken connections |
 | Idle timeout | 17 seconds no platform message | Force reconnect |
 | Connection report | Every 15 minutes | Log connection status |
-| Auth timeout | 10 minutes connected but unauthorized | Force reconnect |
+| Auth timeout | 10 minutes connected but unauthorized (hub registered to an account) | Force reconnect |
 | Force reboot | 30 minutes no connection | Watchdog reboots hub (configurable via `IRIS_AGENT_UNCONN_REBOOT_TIME`) |
 
 ### Message Buffering
 
-**`GatewayOutboundQueue.java`** — Queues both platform and protocol messages while disconnected. All queued messages are flushed when the connection is authorized.
+**`GatewayOutboundQueue.java`** — While there is no authorized connection, keeps these platform messages: `AddDeviceRequest`, `RemoveDeviceRequest`, `base:ValueChange`, `hubwifi:WiFiConnectResult` and `devadv:RemovedDevice`. Other platform messages and all protocol messages are dropped. It holds at most 256 messages, each for up to 1 hour, and sends the ones that haven't expired once the connection is authorized again.
 
 ### Log Shipping
 
@@ -263,7 +261,7 @@ Connection attempts poke the hardware watchdog while the hub is offline: `Gatewa
 | `GatewayHandler.java` | Message encode/decode pipeline |
 | `GatewayDns.java` | DNS resolution |
 | `GatewayNetworkChecker.java` | Network interface change detection |
-| `GatewayPokeHandler.java` | Keepalive mechanism |
+| `GatewayPokeHandler.java` | Pokes the hardware watchdog on connection events |
 
 ---
 
@@ -350,22 +348,22 @@ This is the clean boundary between local and cloud processing.
 **Reflex Drivers** (compiled from Groovy DSL):
 - Groovy drivers with `reflex {}` blocks are compiled into `ReflexDriverDefinition` by the platform
 - Limited to pattern-matching actions (attribute sets, protocol sends, forwards)
-- Definitions downloaded from platform during periodic sync (every 90s with exponential backoff)
+- Definitions downloaded from the platform during the reflex sync (see [Cloud Sync](#cloud-sync))
 - Stored compressed (GZIP, base64) in the local database via `ReflexDao`
 
 **Builtin Java Hub Drivers** (hand-coded):
-- Extend `AbstractHubDriver` or `AbstractZigbeeHubDriver`
+- Extend `AbstractHubDriver`, usually through `AbstractZigbeeHubDriver` or `AbstractZWaveHubDriver`
 - Registered in `HubDrivers.java` factory map
 - Full protocol handling with state management
-- Currently 3 drivers: `CentraLiteKeyPad`, `GreatStarKeyPad`, `AlertmeKeyPad`
+- Currently 4 drivers: `CentraLiteKeyPad`, `GreatStarKeyPad`, `AlertmeKeyPad` (ZigBee) and `RingKeyPad` (Z-Wave)
 
 ### Cloud Sync
 
-The controller periodically syncs with the cloud to:
+The controller syncs with the cloud when the hub becomes authorized, after a device is added, when the platform sends `hubrflx:SyncNeeded`, and when a radio registers. A sync is retried with exponential backoff (90 s initial, 15 min max) until the platform answers. It is used to:
 - Download updated reflex driver definitions
 - Receive device state and PIN codes for user authentication
 - Track driver hash for change detection
-- Manage driver lifecycle states: `INITIAL`, `CONNECTED`, `DISCONNECTED`, `REMOVED`
+- Manage driver lifecycle states: `INITIAL`, `ADDED`, `CONNECTED`, `DISCONNECTED`, `REMOVED`
 
 ### Local Processing Interfaces
 
@@ -384,14 +382,14 @@ Disabled entirely via `IRIS_AGENT_DISABLE_LOCAL_PROCESSING`.
 
 **`ZWaveController.java`** (`arcus-zw-controller/.../zwave/ZWaveController.java`)
 
-The Z-Wave Controller manages the Z-Wave radio and all Z-Wave devices connected to the hub. It uses a Z/IP (Z-Wave over IP) engine to communicate with the Z-Wave chip.
+The Z-Wave Controller manages the Z-Wave radio and all Z-Wave devices connected to the hub. It uses a serial engine (`ZWaveSerialEngine`) that talks to the Z-Wave chip over the UART with the Z-Wave Serial API.
 
 ### Architecture
 
 ```
 Z-Wave Radio (ttyO1)
        |
-   Z/IP Engine (ZWServices)
+   ZWaveSerialEngine (ZWServices)
        |
    ZWNetwork (node topology)
        |
@@ -407,7 +405,7 @@ Z-Wave Radio (ttyO1)
 | `ZWaveController` | Main controller: `PortHandler`, `LifeCycleListener`, `ZWEventListener` |
 | `ZWNetwork` | Network topology: Home ID, node maps (`id2node`, `devid2node`) |
 | `ZWRouter` | Routes decoded Z-Wave commands to handlers |
-| `ZWaveEngine` | Core Z-Wave engine wrapper |
+| `ZWaveEngine` | Core Z-Wave engine interface (`ZWaveSerialEngine` implements it) |
 | `ZWNode` | Individual device representation |
 | `ZWDao` | SQLite persistence for nodes and network state |
 | `Bootstrapper` | Network initialization sequence |
@@ -480,7 +478,7 @@ The Alarm Controller implements hub-local security and safety alarm processing. 
 
 ### Architecture
 
-Registers as a `SnoopingPortHandler` on service address "alarm", intercepting device messages relevant to alarm state.
+Registers as a `SnoopingPortHandler` on service address "alarm". As a snooper it only takes the reflex protocol messages the Reflex Controller emits (device attribute changes and keypad events), not the raw radio frames.
 
 ### Alarm Types
 
@@ -492,7 +490,7 @@ Registers as a `SnoopingPortHandler` on service address "alarm", intercepting de
 | `AlarmWater` | Water leak detection |
 | `AlarmPanic` | Panic button handling |
 
-All extend `AbstractAlarm` (or `AbstractSafetyAlarm` for smoke/CO/water).
+All extend `AbstractAlarm` (or `AbstractSafetyAlarm` for smoke/CO/water/panic).
 
 ### State Machine
 
@@ -515,8 +513,8 @@ State transitions are event-driven via `AlarmEvents.Event`. The controller proce
 ### Hardware Integration
 
 When alarms trigger:
-- LED state updated via `IrisHal` (red flash patterns)
-- Sounder activated via `IrisHal.setSounderMode()`
+- LED state set via `IrisHal.setLedState()` from `AlarmLEDConfig` (e.g. `ALARMING_SECURITY`)
+- Sounder activated via `IrisHal.setSounderMode()` from `AlarmSoundConfig` (e.g. `SECURITY_ALARM_TRIGGERED`)
 - State reported to platform with 1-hour TTL
 
 ### Integration with Reflex Controller
@@ -527,7 +525,7 @@ Listens via `ReflexLocalProcessing.Listener` to receive device online/offline no
 
 ## Hardware Abstraction Layer
 
-**`IrisHal.java`** (`arcus-system/.../hal/IrisHal.java`)
+**`IrisHal.java`** (`arcus-hal/api/.../hal/IrisHal.java`)
 
 The HAL provides a static facade for all hardware access, with platform-specific implementations.
 
@@ -550,30 +548,30 @@ IrisHal.waitForShutdown()
 IrisHal.restart()
 
 // Hardware info
-IrisHal.getHubId()           // Hub identifier (derived from MAC)
+IrisHal.getHubId()           // Hub identifier (read from the manufacturing data, mfg/config/hubID)
 IrisHal.getSerialNumber()
 IrisHal.getMacAddress()
-IrisHal.getModel()           // IH200 or IH300
+IrisHal.getModel()           // IH200, IH300 or IH304
 
 // Hardware control
-IrisHal.setLedState(LEDState state)       // RED, GREEN, BLUE, OFF, BLINK_*
+IrisHal.setLedState(LEDState state)       // named states, e.g. ALARM_ON, ALARMING_SECURITY, PAIRING_CONN_PRI
 IrisHal.setSounderMode(SounderMode mode)
 IrisHal.resetZigbeeChip()
 
 // Capabilities
 IrisHal.isBatteryPowered()
-IrisHal.hasWirelessSupport()
-IrisHal.hasButtonSupport()
+IrisHal.isWirelessSupported()
+IrisHal.hasButton()
 
 // OS detection
-IrisHal.getOperatingSystemType()  // LINUX, MAC, WINDOWS, UNKNOWN
+IrisHal.getOsType()          // LINUX, MAC, WINDOWS, UNKNOWN
 ```
 
 ### Hub v2 Hardware Controllers
 
 | Controller | Purpose |
 |-----------|---------|
-| `LEDControl` | LED control via sysfs |
+| `LEDControl` | LED control: writes the LED mode name to `tmp:///ledMode` |
 | `WirelessControl` | WiFi/network management |
 | `ButtonIrisControl` | Button GPIO handling |
 | `BatteryControl` | Battery monitoring |
@@ -599,7 +597,7 @@ The agent uses SQLite4Java for local persistence with platform-specific native b
 
 | Feature | Detail |
 |---------|--------|
-| Threading | Single-threaded workers by default (configurable via `IRIS_DB_DISABLE_MULTITHREADED`) |
+| Threading | 4 worker threads when the SQLite library is thread-safe, otherwise 1 (`IRIS_DB_DISABLE_MULTITHREADED` forces 1) |
 | Journal mode | WAL (Write-Ahead Logging) enabled by default |
 | Worker pool | `SynchronousQueue` for task submission |
 | DB types | File-based and in-memory |
@@ -623,8 +621,8 @@ The agent uses SQLite4Java for local persistence with platform-specific native b
 ### Priority Hierarchy (highest to lowest)
 
 1. **Runtime database** (ConfigService SQLite table)
-2. **System properties** (Java `-D` flags)
-3. **Environment variables** (`IRIS_*` converted to `iris.*`, underscores to dots)
+2. **Environment variables** (each also added lowercased with underscores turned into dots, so `IRIS_GATEWAY_URI` sets `iris.gateway.uri`)
+3. **System properties** (Java `-D` flags)
 4. **Configuration files** (`*.conf` from config directories)
 5. **Default values** (specified in code)
 
@@ -641,11 +639,11 @@ ConfigService.put(String key, T value)                  // Write through to DB
 
 | Property | Description | Default |
 |----------|-------------|---------|
-| `iris.gateway.uri` | Cloud gateway WebSocket URL | `wss://bh.irisbylowes.com/hub/1.0` |
+| `iris.gateway.uri` | Cloud gateway WebSocket URL | `wss://bh.arcussmarthome.com/hub/1.0` |
 | `iris.gateway.timeout.connect` | Connection timeout (ms) | 90000 |
 | `iris.gateway.timeout.ssl.handshake` | SSL handshake timeout (ms) | 90000 |
 | `iris.gateway.provider` | Netty provider | `nio` (or `epoll`) |
-| `iris.gateway.ssl.provider` | SSL provider | `jdk` (or `openssl`) |
+| `iris.gateway.ssl.provider` | SSL provider | `openssl` if available, otherwise `jdk` |
 
 ### Key Environment Variables
 
@@ -697,7 +695,7 @@ void recv(Port port, Object msg);               // Internal signals
 
 ### 2. Snooping Pattern
 
-Controllers that need visibility into all messages (Gateway, Alarm, Reflex, Spy) implement `SnoopingPortHandler`. The router broadcasts all forwarded messages to snoopers, enabling cross-cutting concerns without tight coupling.
+Controllers that need visibility into other ports' messages (Gateway, Alarm, Reflex, Spy) implement `SnoopingPortHandler`. The router delivers every message not flagged as forwarded to the snoopers interested in it, enabling cross-cutting concerns without tight coupling. The Gateway does not snoop protocol messages; the Reflex Controller forwards the ones it doesn't handle to it.
 
 ### 3. Lifecycle Listener Pattern
 
@@ -737,12 +735,13 @@ ZigBee Radio
     --> port.send(protocolMessage)        [inject into router]
       --> Router dispatches to snoopers
         --> ReflexController: processor.handle(msg) returns false (not handled locally)
-        --> Gateway: queue/send to cloud via WSS
-          --> Cloud platform processes with Groovy driver
-            --> Response comes back via WSS
-              --> Gateway injects into router
-                --> Router dispatches to ZigbeeController
-                  --> ZigbeeController sends command to radio
+          --> port.forward(GATEWAY_ADDRESS, msg)
+            --> Gateway: send to cloud via WSS (dropped if not connected)
+              --> Cloud platform processes with Groovy driver
+                --> Response comes back via WSS
+                  --> Gateway injects into router
+                    --> Router dispatches to ZigbeeController
+                      --> ZigbeeController sends command to radio
 ```
 
 ### Device Message: Local Reflex Processing
@@ -766,8 +765,7 @@ Cloud platform sends PairingRequest
   --> Gateway receives via WSS
     --> Router dispatches to HubController (service "hub")
       --> HubController.handlePairingRequest()
-        --> ZigbeeController.startPairing(timeout)
-        --> ZWaveController.startPairing(timeout)
+        --> forwards the request to ZigbeeController and ZWaveController
           --> Radio enters inclusion mode
             --> Device joins network
               --> NodeAddedEvent dispatched
@@ -781,13 +779,14 @@ Cloud platform sends PairingRequest
 Contact sensor opens (ZigBee IAS Zone status change)
   --> ZigbeeController receives protocol message
     --> Router dispatches to snoopers
-      --> ReflexController processes locally (set contact attribute)
-      --> AlarmController intercepts message
-        --> AlarmSecurity processes trigger event
-          --> State: READY --> PREALERT --> ALERT
-            --> IrisHal.setLedState(BLINK_RED)
-            --> IrisHal.setSounderMode(ALARM)
-            --> Report alarm state to platform (TTL: 1 hour)
+      --> ReflexController processes locally (sets contact attribute, emits a reflex protocol message)
+        --> AlarmController receives the reflex protocol message
+          --> AlarmSecurity processes trigger event
+            --> State: READY --> PREALERT (entry delay sound and LED)
+            --> State: PREALERT --> ALERT
+              --> IrisHal.setLedState(ALARMING_SECURITY)
+              --> IrisHal.setSounderMode(SECURITY_ALARM_TRIGGERED)
+              --> Report alarm state to platform (TTL: 1 hour)
 ```
 
 ---
@@ -798,7 +797,7 @@ Contact sensor opens (ZigBee IAS Zone status change)
 cd agent
 # Key environment variables (see run-agent.sh for full list):
 export IRIS_AGENT_HUBV2_FAKE=true
-export IRIS_AGENT_HUBV2_DATADIR=~/.hub-simulated
+export IRIS_AGENT_HUBV2_DATADIR=~/.hub-simulated/data
 export IRIS_GATEWAY_URI=wss://localhost:8082/hub/1.0
 export ZWAVE_DISABLE=true
 export ZIGBEE_DISABLE=true
@@ -824,14 +823,13 @@ arcus-agent-hub-v2-{VERSION}/
 
 ## Known Missing Components (Closed-Source)
 
-The original Iris firmware included closed-source controller jars (`iris2-*-controller-*.jar`) that can be extracted from a working hub and included in the build via `-Pexternal_jars_dir`. See [build.md](build.md#building-with-closed-source-controller-jars) for details.
+The original Iris firmware included closed-source controller jars. The ZigBee and Z-Wave ones (`iris2-zigbee-controller-*.jar`, `iris2-zwave-controller-*.jar`) can be extracted from a working hub and included in the build via `-Pexternal_jars_dir`, in place of the open-source controllers below. See [build.md](build.md#building-with-closed-source-controller-jars) for details.
 
 When building **without** external jars, the open-source stubs are used instead. These provide compile targets and interfaces but lack full implementations:
 
 | Controller | Status | Notes |
 |-----------|--------|-------|
 | `arcus-zigbee-controller` | Working | Open-source EZSP/Ember driver with device discovery, IAS Zone enrollment, and AlertMe device support |
-| `arcus-zw-controller` | Stub | Open-source Z/IP engine is incomplete; iris2 jar required for working Z-Wave |
-| `arcus-hue-controller` | Not started | Philips Hue bridge integration — would need reimplementation |
+| `arcus-zw-controller` | Stub | Open-source serial API engine is incomplete; iris2 jar required for working Z-Wave |
 
 The `external_jars_dir` build property allows including closed-source iris2 jars for controllers that don't yet have open-source replacements. See [build.md](build.md#building-with-closed-source-controller-jars) for details.
