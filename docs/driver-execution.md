@@ -94,9 +94,9 @@ Handler returns
              ├─ dispatch to SetAttributesConsumer by namespace (DSL handler)
              │    └─ driver code runs: context.setAttributeValue(...)
              └─ context.respondToPlatform(SetAttributesResponse or errors)
+                  └─ sent at once: PlatformMessageBus → client-bridge → client
 6. DeviceDriverImpl.commit()
    └─ context.commit() → save to Cassandra, broadcast ValueChangeEvent
-7. context.respondToPlatform() → PlatformMessageBus → client-bridge → client
 ```
 
 **Timeout:** If `respondToPlatform()` is never called within the message TTL, a `PlatformMessageTimeout` deferred event fires on the executor, calling `context.cancel()` which responds with `Errors.requestTimeout()`.
@@ -108,7 +108,7 @@ Handler returns
 ```
 Hub discovers device → sends ADD_DEVICE to hub-bridge → Kafka → driver-services
 
-DeviceService.create(request, protocolAttributes)
+DeviceService.create(request, protocolAttributes, requesterPlace)
   ├─ addsInProgress.putIfAbsent(protocolAddr) ← prevents duplicate concurrent adds
   ├─ DeviceDAO.findByProtocolAddress()        ← check for existing / tombstoned
   ├─ new Device(UUID, protocolAddr, placeId, accountId, state=CREATED)
@@ -118,7 +118,7 @@ DeviceService.create(request, protocolAttributes)
   │    ├─ PlatformDeviceDriverContext created with driver's base attributes
   │    └─ DefaultDriverExecutor created and cached
   └─ synchronized(executor context):
-       ├─ DeviceInitializer.initialize()
+       ├─ doInitialize()  ← runs the DeviceInitializer
        ├─ executor.fire(DriverEvent.ASSOCIATED)  → onAdded() handler runs
        ├─ DeviceDAO.save / broadcast EVENT_ADDED
        └─ executor.fire(CONNECTED or DISCONNECTED)
@@ -134,11 +134,12 @@ DeviceService.create(request, protocolAttributes)
 upgradeDriver(address, newDriverId)
   ├─ registry.loadConsumer(address)       ← load current executor
   ├─ drivers.loadDriverById(newDriverId)  ← load new driver
+  ├─ if same driverId → no-op
   └─ synchronized(executor context):
-       ├─ if same driverId → no-op
        ├─ registry.associate(device, newDriver, initializer)
-       │    ├─ old.stop()  ← sets stopped flag; in-flight event completes, no new ones
-       │    ├─ preserve old attributes (filter out capabilities being replaced)
+       │    ├─ old.stop()  ← cancels its scheduled events; queued requests it can't run get requestCancelled
+       │    ├─ wait for the old executor to process DriverStopped
+       │    ├─ keep old attributes, dropping those of capabilities the new driver lacks
        │    ├─ merge new driver's base attributes
        │    └─ new DefaultDriverExecutor created and cached
        ├─ if driver name changed → fire ASSOCIATED event → onAdded()
@@ -176,7 +177,7 @@ Calling `Scheduler.scheduleIn` again with the same key cancels the previous pend
 | Exception in DSL handler | Logged as warning; `sendError()` responds with error message; `commit()` still called |
 | Exception in protocol handler | Logged as warning; swallowed; next event processed |
 | No response within TTL | `PlatformMessageTimeout` event fires → `Errors.requestTimeout()` response |
-| Device deleted mid-flight | Message dropped; no response sent |
+| Device deleted mid-flight | Message dropped; a request gets a `DeviceErrors.deviceDeleted()` error response |
 | Device tombstoned | Message dropped; request gets `notFound` error response |
 
 ---
@@ -187,7 +188,7 @@ Calling `Scheduler.scheduleIn` again with the same key cancels the previous pend
 |------|----------|
 | `DeviceService.java` | `platform/arcus-containers/driver-services/src/main/java/com/iris/driver/service/` |
 | `PlatformDriverExecutorRegistry.java` | `platform/arcus-containers/driver-services/src/main/java/com/iris/driver/platform/` |
-| `PlatformDeviceDriverContext.java` | same |
+| `PlatformDeviceDriverContext.java` | `platform/arcus-containers/driver-services/src/main/java/com/iris/driver/` |
 | `DefaultDriverExecutor.java` | `common/arcus-drivers/drivers-common/.../driver/service/executor/` |
 | `DriverExecutor.java` | same (interface) |
 | `DriverExecutors.java` | same (dispatch utilities) |
