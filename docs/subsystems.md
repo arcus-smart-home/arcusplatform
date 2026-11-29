@@ -60,11 +60,14 @@ For each subsystem in place:
 
 ```
 Subsystem<M>
+  ├─ SecuritySubsystem          (delegates to SecuritySubsystemV1 / V2)
+  ├─ SafetySubsystem            (delegates to SafetySubsystemV1 / V2)
+  ├─ AlarmSubsystem             (delegates to PlatformAlarmSubsystem / HubAlarmSubsystem)
   └─ AnnotatedSubsystem<M>      (annotation-driven dispatch)
       └─ BaseSubsystem<M>       (lifecycle hooks, attribute helpers)
-          ├─ SecuritySubsystem
-          ├─ SafetySubsystem
-          ├─ AlarmSubsystem
+          ├─ SecuritySubsystemV1, SecuritySubsystemV2
+          ├─ SafetySubsystemV1, SafetySubsystemV2
+          ├─ PlatformAlarmSubsystem, HubAlarmSubsystem
           ├─ ClimateSubsystem
           ├─ CareSubsystem
           ├─ DoorsNLocksSubsystem
@@ -246,7 +249,7 @@ AddressableEvent
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `place_id` | uuid | Partition key (place) |
+| `placeId` | uuid | Partition key (place) |
 | `namespace` | text | Clustering key (subsystem namespace) |
 | `attributes` | map<text, text> | JSON-encoded attribute values |
 | `created` | timestamp | Creation time |
@@ -258,7 +261,7 @@ AddressableEvent
 context.commit()
   |
   ├─ Not persisted & not added:
-  |    emit SubsystemAddedEvent
+  |    emit base:Added (Capability.EVENT_ADDED) to clients
   |    full upsert to Cassandra
   |
   └─ Persisted & dirty:
@@ -325,15 +328,14 @@ Configured in `SubsystemModule.java`:
 | 3 | [Alarm](#alarm) | `subalarm` | 2 | Unified alarm with hub/platform provider switching |
 | 4 | [Climate](#climate) | `subclimate` | 1 | Thermostats, temperature, humidity, scheduling |
 | 5 | [Care](#care) | `subcare` | 1 | Behavior monitoring, elder care alerts |
-| 6 | [Doors & Locks](#doors--locks) | `subdoorlock` | 1 | Locks, motorized doors, pet doors |
-| 7 | [Presence](#presence) | `subpres` | 2 | People/device at-home/away tracking |
+| 6 | [Doors & Locks](#doors--locks) | `subdoorsnlocks` | 1 | Locks, motorized doors, pet doors |
+| 7 | [Presence](#presence) | `subspres` | 2 | People/device at-home/away tracking |
 | 8 | [Water](#water) | `subwater` | 1 | Water heaters, softeners, valves |
 | 9 | [Lights & Switches](#lights--switches) | `sublightsnswitches` | 1 | Lights, dimmers, switches |
 | 10 | [Weather](#weather) | `subweather` | 1 | NOAA weather radio alerts |
 | 11 | [Lawn & Garden](#lawn--garden) | `sublawnngarden` | 1 | Irrigation scheduling, zone control |
 | 12 | [Pairing](#pairing) | `subpairing` | 1 | Device pairing workflow state machine |
 | 13 | [Place Monitor](#place-monitor) | `subplacemonitor` | 1 | Connectivity, battery, OTA, smart home alerts |
-| 14 | Alarm (hub-side) | — | — | See Alarm (provider switching) |
 
 ---
 
@@ -350,7 +352,7 @@ Manages armed/disarmed security state with keypad integration.
 - `alarmMode` — `OFF`, `ON`, `PARTIAL`
 - `keypads` — Keypad device addresses
 
-**Architecture:** Dual V1/V2 implementation. Delegates to `SecuritySubsystemV1` when `AlarmSubsystem` is `INACTIVE`, `SecuritySubsystemV2` otherwise.
+**Architecture:** Dual V1/V2 implementation. Delegates to `SecuritySubsystemV2` when the alarm subsystem's state (`subs:state`) is `ACTIVE`, `SecuritySubsystemV1` otherwise.
 
 **Key Components:**
 - `SecurityStateMachine` — State transitions for security modes
@@ -434,14 +436,14 @@ Behavior monitoring for elder care scenarios. Detects activity anomalies and gen
 
 ### Doors & Locks
 
-**Namespace:** `subdoorlock` | **Version:** 1
+**Namespace:** `subdoorsnlocks` | **Version:** 1
 
 **Devices:** Door locks, motorized doors, pet doors, contact sensors
 
 **Tracked Sets:**
 - `lockDevices` / `jammedLocks` — Lock state and jam detection
-- `motorizedDoorDevices` / `obstructedDoors` — Motorized door state
-- `petdoorDevices` / `unlockedPetDoors` / `autopetDoors` — Pet door modes
+- `motorizedDoorDevices` / `obstructedMotorizedDoors` — Motorized door state
+- `petDoorDevices` / `unlockedPetDoors` / `autoPetDoors` — Pet door modes
 
 **Key Feature:** Person authorization management — queues lock authorization operations to prevent overloading devices.
 
@@ -449,7 +451,7 @@ Behavior monitoring for elder care scenarios. Detects activity anomalies and gen
 
 ### Presence
 
-**Namespace:** `subpres` | **Version:** 2
+**Namespace:** `subspres` | **Version:** 2
 
 Tracks people and presence devices at home vs. away.
 
@@ -472,9 +474,9 @@ Tracks people and presence devices at home vs. away.
 
 **Tracked Sets:**
 - `waterDevices` — All water-related devices
-- `closedValves` — Valves currently closed
+- `closedWaterValves` — Valves currently closed
 - `continuousWaterUseDevices` / `excessiveWaterUseDevices` — Ecowater softener alerts
-- `waterHeater` / `waterSoftener` — Primary device designations
+- `primaryWaterHeater` / `primaryWaterSoftener` — Primary device designations
 
 **Events:** `ContinuousWaterUseEvent`, `ExcessiveWaterUseEvent`, `LowSaltEvent`
 
@@ -490,7 +492,7 @@ Tracks people and presence devices at home vs. away.
 - `switchDevices` — All light/switch/dimmer devices
 - `onDeviceCounts` — `{light: N, dimmer: N, switch: N}` map of currently-on devices
 
-State determined by `switch:state=ON` for switches, `dim:brightness > 0` for dimmers.
+State determined by `swit:state=ON` for switches, `dim:brightness > 0` for dimmers without a switch.
 
 ---
 
@@ -502,9 +504,9 @@ State determined by `switch:state=ON` for switches, `dim:brightness > 0` for dim
 
 **Tracked Sets:**
 - `weatherRadios` — All weather radio devices
-- `alertingRadios` — Radios in `ALERT` or `ALERT_HUSHED` state
+- `alertingRadios` — Map of the current alert's EAS event code to the radios reporting it
 
-**Alert States:** `ALERT` (active), `ALERT_HUSHED` (muted by user), `READY` (no alerts)
+**Radio Alert States** (`noaa:alertstate`): `ALERT` (alerting), `HUSHED` (existing alert, hushed), `NO_ALERT` (no alert)
 
 Aggregates alerts by EAS (Emergency Alert System) code. Supports `SnoozeAllAlertsRequest`.
 
@@ -518,9 +520,9 @@ Manages irrigation controllers with multiple scheduling modes.
 
 **Schedule Modes:** `WEEKLY`, `EVEN` (even days), `ODD` (odd days), `INTERVAL`
 
-**Per-Controller State Machine** (`LawnNGardenStateMachine`):
+**Per-Controller State Machine** (`LawnNGardenStateMachine`) tracks sending the schedule to the controller:
 ```
-INITIAL → IDLE → WATERING → STOPPING → IDLE
+INITIAL → UPDATING (changes being sent) → APPLIED;  PAUSED when the controller goes offline mid-update
 ```
 
 **Requests:** CreateWeeklyEvent, CreateScheduleEvent, UpdateScheduleEvent, RemoveScheduleEvent, ConfigureIntervalSchedule, EnableScheduling, DisableScheduling, StopWatering, Skip (skip next watering)
@@ -562,18 +564,21 @@ Hub and device health monitoring with smart home alerts. Uses a pluggable handle
 
 | Handler | Responsibility |
 |---------|---------------|
-| `OfflineNotificationsHandler` | Device/hub offline alerts with battery level tracking (Full, Low, Very Low, Critical, Dead) |
+| `OfflineNotificationsHandler` | Device/hub offline notifications |
+| `FullBatteryNotificationsHandler`, `LowBatteryNotificationsHandler`, `VeryLowBatteryNotificationsHandler`, `CriticalBatteryNotificationsHandler`, `DeadBatteryNotificationsHandler` | Battery level notifications |
 | `DeviceOTAHandler` | Firmware update tracking |
 | `DefaultRuleHandler` | Auto-create default rules for newly paired devices |
 | `PlacePairingModeHandler` | Hub pairing state monitoring |
 | `BridgeDeviceAddHandler` | Bridge device addition |
 | `SmartHomeAlertHandler` | Platform-level smart home alerts |
 
-**Smart Home Alert Events:**
-- `HubOffline` / `HubOnline`
-- `DeviceOffline` / `DeviceOnline`
-- `DeviceLowBattery` / `DeviceVeryLowBattery` / `DeviceCriticalBattery` / `DeviceDeadBattery`
-- `DoorObstruction`, `LockJam`
+**Events:** `HubOffline` / `HubOnline`, `DeviceOffline` / `DeviceOnline`
+
+**Smart Home Alert Types** (`SmartHomeAlert.alerttype`):
+- `place_hub_offline`
+- `dev_err_offline`, `dev_err_offline_battery`
+- `dev_warn_battery_low`
+- `dev_err_garagedoor_obstruction`, `dev_warn_lock_jam`
 
 ---
 

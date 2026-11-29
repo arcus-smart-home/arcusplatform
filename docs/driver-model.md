@@ -216,7 +216,7 @@ onZigbeeMessage.Zcl.power.zclreportattributes() {
 }
 
 onZigbeeMessage.Zcl.iaszone.zoneEnrollRequest() {
-    send zcl.iaszone.zoneEnrollResponse, zoneId: 0x01, enrollResponseCode: 0x00
+    iasCluster.zoneEnrollResponse((byte)0x00, (byte)0x01)   // enrollResponseCode, zoneId
 }
 ```
 
@@ -358,7 +358,6 @@ GroovyDriverFactory.load("SomeDriver.driver")
   │       ZWaveProtocolPlugin   → adds ZWave, onZWaveMessage, onZWaveNodeInfo
   │       IpcdProtocolPlugin    → adds Ipcd, onIpcdMessage
   │       ReflexPlugin          → adds reflex DSL
-  │       CapabilityPlugin      → adds capability name constants
   ├─ 3. GroovyScriptEngine compiles + runs the script
   │       (all handler blocks register themselves with GroovyDriverBuilder)
   ├─ 4. Plugin.postProcessEnvironment() — post-process collected data
@@ -393,9 +392,9 @@ boolean supports(AttributeMap deviceAttributes);   // evaluated against matcher 
 
 ## Generic / Shared Capabilities
 
-Reusable capability implementations live in `driver-services/src/main/resources/generic/` as `.capability` files with the same DSL. They provide standard `setAttributes` handling and default initialization so individual drivers don't repeat boilerplate.
+Reusable capability implementations live under `driver-services/src/main/resources/` as `.capability` files with the same DSL, grouped by directory: `generic/`, `zwave/`, `zigbee/`, `mock/` and `platform/`. They provide standard `setAttributes` handling and default initialization so individual drivers don't repeat boilerplate.
 
-Examples: `GenericContact.capability`, `GenericZWaveBattery.capability`, `GenericZigbeeBattery.capability`
+Examples: `generic/GenericContact.capability`, `zwave/GenericZWaveBattery.capability`, `zigbee/GenericZigbeeDimmer.capability`
 
 ---
 
@@ -416,13 +415,13 @@ Examples: `GenericContact.capability`, `GenericZWaveBattery.capability`, `Generi
 | `DeviceDriverImpl.java` | same |
 | `DeviceService.java` | `platform/arcus-containers/driver-services/` |
 | `*.driver` files | `platform/arcus-containers/driver-services/src/main/resources/` |
-| `generic/*.capability` | same `/resources/generic/` |
+| `*.capability` files | same, in `/resources/generic/`, `zwave/`, `zigbee/`, `mock/`, `platform/` |
 
 ---
 
 ## Adding a New Device
 
-Adding a new device requires two artifacts and deploying three services.
+Adding a new device requires two artifacts and deploying four services.
 
 ### Artifacts
 
@@ -437,7 +436,10 @@ Adding a new device requires two artifacts and deploying three services.
 | **`driver-services`** | Loads `.driver` files via `GroovyDriverRegistry` and executes driver logic | Contains the new driver; routes protocol messages to it |
 | **`platform-services`** | Serves the product catalog via Kafka messaging (`ProductCatalogService`) | Clients query products by brand/category; pairing flow looks up product info here |
 | **`client-bridge`** | Exposes product catalog to mobile/web clients via REST API (`ProductCatalogRESTHandler`) | Mobile app needs catalog data to show the new device in the pairing UI |
+| **`subsystem-service`** | Runs the pairing subsystem, which reads the product catalog (`ProductLoaderForPairing`) | Pairing steps and help for the new product come from here |
 
 ### Hot Reload
 
-The product catalog can be reloaded without restarting `platform-services` by sending a `ReloadEvent` via Kafka. Driver files are auto-detected on the filesystem by `DriverWatcher` if running outside a JAR, otherwise require a `driver-services` restart.
+The product catalog can be reloaded without restarting any of these services by sending a `ReloadEvent` via Kafka; each of them listens for it (`ProductCatalogReloadListener`).
+
+`DriverWatcher` watches the driver directory and reloads the drivers when a file changes, but an edited driver that already has a precompiled class still loads that class: `GroovyDriverFactory` tries the class first, and the build puts it on the classpath (`arcus-drivers-compiled-*.jar` in the distribution, `build/driver-classes` under `gradle run`). So an edit to an existing driver takes effect only after rebuilding and restarting `driver-services`, unless `groovy.driver.factory.allow.precompiled=false` is set, which compiles every driver from source. A new driver file has no precompiled class and is compiled from source when it is picked up. A reload only changes what the registry hands out (for example to the next pairing); devices `driver-services` has already loaded keep their driver until it restarts.

@@ -48,7 +48,8 @@ User / Subsystem
 ┌──────────────┐  ┌─────────────────────┐
 │ Cassandra    │  │ EventSchedulerService│
 │ (scheduler,  │  │ (time bucketing)     │
-│  sched_event)│  │                      │
+│  scheduled_  │  │                      │
+│  event)      │  │                      │
 └──────────────┘  └─────────┬───────────┘
                             │ at scheduled time
                             ▼
@@ -70,7 +71,9 @@ User / Subsystem
 | `SchedulerServiceModule` | Bootstrap entry point |
 | `KafkaModule` | Event messaging |
 | `CassandraPlaceDAOModule` | Place data access |
+| `CassandraDeviceDAOModule` | Device data access |
 | `SchedulerDaoModule` | Scheduler/schedule persistence |
+| `SchedulerModule` | Scheduler service bindings (capability service, event scheduler, sunrise/sunset calculator) |
 | `PlacePopulationCacheModule` | Population caching |
 | `CassandraResourceBundleDAOModule` | Resource bundles |
 
@@ -202,7 +205,7 @@ When the scheduled time arrives:
 
 ### 4. Persistence and Commit
 
-`SchedulerCapabilityDispatcher.commit()`:
+`PlatformSchedulerCapabilityDispatcher.commit()`:
 
 1. Save scheduler model to `CassandraSchedulerModelDao`
 2. If `nextFireTime` changed:
@@ -231,8 +234,8 @@ Each partition tracks its progress through time:
 
 ```java
 class PartitionOffset {
-    int partitionId;
-    Date timeBucket;        // Bucket-granularity timestamp
+    PlatformPartition partition;
+    long timestampMs;       // Bucket-granularity timestamp
     long bucketSizeMs;      // Bucket duration
 
     Date getOffset();       // Current offset time
@@ -280,7 +283,7 @@ SunriseSunsetInfo calculateSunriseSunset(Calendar day, GeoLocation location, ZEN
 
 | Zenith | Angle | Description |
 |--------|-------|-------------|
-| `OFFICIAL` | 90° 50' | Default — standard sunrise/sunset |
+| `OFFICAL` (sic) | 90° 50' | Default — standard sunrise/sunset |
 | `CIVIL` | 96° | Civil twilight |
 | `NAUTICAL` | 102° | Nautical twilight |
 | `ASTRONOMICAL` | 108° | Astronomical twilight |
@@ -316,8 +319,8 @@ static int toCalendar(DayOfWeek)    // Convert to java.util.Calendar constant
 ```
 AddWeeklySchedule(id, group?)
   → Creates empty schedule with day lists
-  → Schedule initially disabled
-  → User must add commands and enable
+  → A schedule added without a group starts enabled
+  → Nothing fires until commands are added
 ```
 
 ### Adding Commands
@@ -477,9 +480,11 @@ Published via Codahale/Metrics to the metrics topic:
 |------|-------------|
 | `.../SchedulerServiceModule.java` | Bootstrap module |
 | `.../SchedulerCapabilityService.java` | Main service — routes requests, dispatches events |
-| `.../SchedulerCapabilityDispatcher.java` | Per-scheduler dispatcher (single-threaded) |
+| `.../SchedulerCapabilityDispatcher.java` | Per-scheduler dispatcher interface (single-threaded) |
+| `.../PlatformSchedulerCapabilityDispatcher.java` | Dispatcher implementation (commit, fire) |
 | `.../handlers/SchedulerRequestHandler.java` | Core request handling (fire, add, delete) |
 | `.../handlers/WeeklyScheduleRequestHandler.java` | Weekly schedule operations (add/update/delete commands, calculate next fire) |
+| `.../PlatformEventSchedulerService.java` | Time-based event execution; its inner classes `PartitionSchedulerJob` and `EventSchedulerJob` are the partition- and event-level jobs, and it registers the `scheduler.*` metrics |
 | `.../SchedulerServiceConfig.java` | Service thread pool configuration |
 | `src/dist/conf/scheduler-service.properties` | Service properties |
 
@@ -492,10 +497,6 @@ Published via Codahale/Metrics to the metrics topic:
 | `.../ScheduleDao.java` | Scheduled event persistence interface |
 | `.../cassandra/CassandraSchedulerModelDao.java` | Cassandra model DAO |
 | `.../cassandra/CassandraScheduleDao.java` | Cassandra event DAO |
-| `.../SchedulerMetrics.java` | Metrics collection |
-| `.../PartitionSchedulerJob.java` | Partition-level scheduling job |
-| `.../EventSchedulerJob.java` | Event-level scheduling job |
-| `.../PlatformEventSchedulerService.java` | Time-based event execution |
 
 ### Common Utilities
 
