@@ -7,31 +7,42 @@ Khakis provides Dockerized infrastructure services (ZooKeeper, Kafka, Cassandra)
 ## Quick Start
 
 ```bash
-# Build infrastructure Docker images
-./gradlew :platform:arcus-khakis:distDocker
+# Build the arcus/* infrastructure images
+./khakis/bin/build.sh
 
-# Start infrastructure + run Cassandra schema migrations
-./gradlew :platform:arcus-khakis:startPlatform
+# Start ZooKeeper, Cassandra and Kafka; provisions the keyspaces and topics
+./khakis/bin/start.sh
+
+# Apply the Cassandra schemas
+./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history
 
 # Stop infrastructure
-./gradlew :platform:arcus-khakis:stopPlatform
+./khakis/bin/stop.sh
 ```
+
+Anything that runs on the host rather than in a linked container, including the modelmanager step above, reaches the infrastructure by its default host names: Cassandra at `cassandra.eyeris`, Kafka at `kafka.eyeris` (also the address the broker advertises) and `kafkaops.eyeris`. Point them at the published ports with an `/etc/hosts` entry:
+
+```
+127.0.0.1 cassandra.eyeris kafka.eyeris kafkaops.eyeris
+```
+
+Use the two `run-*` tasks rather than `:platform:arcus-modelmanager:run`: `run` runs them first and then starts its own copy without `modelmanager.home`, which fails. The Gradle `startPlatform` tasks in `:khakis` and `:platform:arcus-khakis`, and `:platform:arcus-khakis:distDocker`, don't work either; use the steps above.
 
 ---
 
 ## Infrastructure Containers
 
-All containers are built from `arcus/java`, the base image.
+ZooKeeper is built from `arcus/java`. Kafka and Cassandra are built from `arcus/java:jdk11`, because Kafka 2.8 and Cassandra 4.0 only support JDK 8 and 11.
 
 ### arcus/java (Base Image)
 
 | Property | Value |
 |----------|-------|
-| Base | Debian Bullseye |
-| JDK | Temurin 8 JRE (Adoptium) |
+| Base | Debian trixie |
+| JDK | Temurin JRE (Adoptium) matching the JDK that runs `build.sh` (`JAVA_VERSION` build arg, default 21); `build.sh` also builds `arcus/java:jdk11` |
 | User | `arcus` (UID 999) |
 | Locale | `en_US.UTF-8` |
-| Includes | procps, less, tcpdump, vim |
+| Includes | procps, less |
 
 ### arcus/zookeeper
 
@@ -50,7 +61,6 @@ All containers are built from `arcus/java`, the base image.
 | Port | 9092 |
 | Entry point | `kafka-cmd entry` → `kafka-cmd start` |
 | Data dir | `/data` |
-| Host aliases | `kafka.eyeris`, `kafkaops.eyeris` → 127.0.0.1 |
 | Scripts | `kafka-cmd`, `kafka-provision`, `kafka-operations-provision`, `kafka-console-consumer`, `kafka-console-producer` |
 
 ### arcus/cassandra
@@ -70,7 +80,7 @@ All containers are built from `arcus/java`, the base image.
 |----------|-------|
 | Ports | 8080, 4242 |
 | Purpose | Time-series metrics storage |
-| Status | Disabled in default build (`build.sh` comments it out) |
+| Status | Not built: `build.sh` comments it out, and the Dockerfile no longer builds (its builder stage chowns to an `arcus` user that `eclipse-temurin` doesn't have) |
 
 ---
 
@@ -100,7 +110,7 @@ Provisioning is idempotent — skipped if `/data/install/.eyeris-kafka` exists (
 | `support` | Support/operational data |
 | `history` | Device attribute change history, partitioned by time |
 
-Tables within these keyspaces are created by `arcus-modelmanager` (schema migration tool) which runs as part of `startPlatform`.
+Tables within these keyspaces are created by `arcus-modelmanager` (schema migration tool), run with the `run-platform` and `run-history` tasks shown in [Quick Start](#quick-start).
 
 ---
 
@@ -113,12 +123,12 @@ Tables within these keyspaces are created by `arcus-modelmanager` (schema migrat
 2. Cassandra (eyeris-cassandra)      [parallel with ZooKeeper]
 3. Kafka (eyeris-kafka)              [linked to eyeris-zookeeper]
 4. sleep 2
-5. cassandra-provision (background)  [waits for Cassandra, creates keyspaces]
-6. kafka-provision (background)      [waits for Kafka, creates topics]
+5. cassandra-cmd setup (background)  [runs cassandra-provision: waits for Cassandra, creates keyspaces]
+6. kafka-cmd setup (background)      [runs kafka-provision and kafka-operations-provision: waits for Kafka, creates topics]
 7. wait for provisioning to complete
 ```
 
-Then `startPlatform` runs `arcus-modelmanager` to apply schema migrations to Cassandra.
+Then apply the schemas with `arcus-modelmanager` (see [Quick Start](#quick-start)).
 
 ### Container Resource Defaults
 
@@ -138,13 +148,12 @@ In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in
 
 ## Gradle Tasks
 
+Defined in `khakis/build.gradle` (project `:khakis`):
+
 | Task | Description |
 |------|-------------|
-| `distDocker` | Build all infrastructure Docker images (calls `bin/build.sh`) |
-| `startPlatform` | Start infrastructure + run schema migrations (`startPlatformContainers` + `arcus-modelmanager:run`) |
-| `startProdPlatform` | Start production infrastructure (calls `bin/start-prod.sh`) |
-| `stopPlatform` | Stop development containers (calls `bin/stop.sh`) |
-| `stopProdPlatform` | Stop production containers (calls `bin/stop-prod.sh`) |
+| `distDocker` | Build all infrastructure Docker images, tagged with the version from `version.properties` (calls `bin/build.sh`) |
+| `stopPlatform` | Stop the containers (calls `bin/stop.sh`) |
 | `tagDocker` | Tag images for registry (calls `bin/tag.sh`) |
 | `pushDocker` | Push images to registry (depends on `tagDocker`, calls `bin/push.sh`) |
 
@@ -160,27 +169,11 @@ In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in
 | `connect.sh` | Exec into a running container: `./connect.sh eyeris-cassandra [cmd]` (defaults to bash) |
 | `tag.sh` | Tag images for a Docker registry |
 | `push.sh` | Push tagged images to registry (retries up to 4 times on failure) |
-| `release.sh` | CI release script — builds, tags, and pushes all images (only runs on `wl-net/arcusplatform` repo) |
-| `setup-cassandra.sh` | Manual Cassandra schema setup |
+| `release.sh` | CI release script — builds, tags, and pushes all images (exits without doing anything outside the repositories listed in the script) |
+| `setup-cassandra.sh` | Re-run keyspace provisioning (`cassandra-provision`) in the running `arcus/cassandra:latest` container |
 | `common.sh` | Shared helpers: `docker_build`, `docker_run`, `docker_tag`, `docker_push`, `docker_stop` |
-| `delete-eyeris-images.sh` | Delete all eyeris Docker images |
+| `delete-eyeris-images.sh` | Delete images left over from the old `eyeris/*` naming |
 | `delete-untagged-images.sh` | Clean up untagged Docker images |
-
----
-
-## Docker Compose
-
-`khakis/docker-compose/docker-compose.yml` defines a full local dev stack:
-
-```yaml
-services:
-  ui-server:     # Web UI (pulled from GCR)
-  zookeeper:     # arcus/zookeeper, port 2181
-  cassandra:     # arcus/cassandra, single-node mode, persistent volume
-  kafka:         # arcus/kafka, port 9092, persistent volume
-```
-
-Volumes `cassandra-storage` and `kafka-storage` persist data across container restarts.
 
 ---
 
@@ -190,11 +183,11 @@ Volumes `cassandra-storage` and `kafka-storage` persist data across container re
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EYERIS_PLATFORM_NAME` | `eyeris` | Container name prefix (allows multiple independent stacks) |
-| `EYERIS_PLATFORM_MEMORY` | `1g` | Max memory per container |
-| `EYERIS_PLATFORM_CPUSHARES` | `1` | CPU shares (relative weight) |
-| `EYERIS_PLATFORM_DIRECT_PORTS` | `1` | Map container ports to host directly (set empty for random) |
+| `EYERIS_PLATFORM_DIRECT_PORTS` | `1` | Map container ports to the same host ports |
 | `EYERIS_DEVELOPER_MODE` | `true` | Single-node Cassandra mode |
+| `ZOOKEEPER_CPUSHARES` | `4` | ZooKeeper CPU shares |
+| `KAFKA_CPUSHARES` | `4` | Kafka CPU shares |
+| `CASSANDRA_CPUSHARES` | `4` | Cassandra CPU shares |
 | `ZOOKEEPER_MEMORY` | `512m` | ZooKeeper memory limit |
 | `KAFKA_MEMORY` | `768m` | Kafka memory limit |
 | `CASSANDRA_MEMORY` | `768m` | Cassandra memory limit |
@@ -232,7 +225,7 @@ Volumes `cassandra-storage` and `kafka-storage` persist data across container re
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `REGISTRY_NAME` | (empty) | Registry hostname (e.g., `gcr.io/arcus-238802`) |
-| `REGISTRY_SEPERATOR` | `/` | Path separator (`/` for GCR, `--` for GHCR) |
+| `REGISTRY_SEPARATOR` | `/` | Path separator (`/` for GCR, `-` for GHCR as CI uses it). The old spelling `REGISTRY_SEPERATOR` makes `tag.sh` and `push.sh` exit with an error |
 | `DOCKER_PREFIX_OVERRIDE` | (empty) | Replace `arcus` prefix in image names |
 | `DOCKER_VERSION` | (from gradle) | Image version tag |
 
@@ -240,12 +233,12 @@ Volumes `cassandra-storage` and `kafka-storage` persist data across container re
 
 ```bash
 # Google Container Registry
-REGISTRY_SEPERATOR='/' REGISTRY_NAME=gcr.io/arcus-238802 ./khakis/bin/tag.sh
-REGISTRY_SEPERATOR='/' REGISTRY_NAME=gcr.io/arcus-238802 ./khakis/bin/push.sh
+REGISTRY_SEPARATOR='/' REGISTRY_NAME=gcr.io/arcus-238802 ./khakis/bin/tag.sh
+REGISTRY_SEPARATOR='/' REGISTRY_NAME=gcr.io/arcus-238802 ./khakis/bin/push.sh
 
-# GitHub Container Registry
-REGISTRY_SEPERATOR='--' REGISTRY_NAME=ghcr.io/wl-net ./khakis/bin/tag.sh
-REGISTRY_SEPERATOR='--' REGISTRY_NAME=ghcr.io/wl-net ./khakis/bin/push.sh
+# GitHub Container Registry (images become ghcr.io/<owner>/<repo>/arcus-java etc.)
+REGISTRY_SEPARATOR='-' REGISTRY_NAME=ghcr.io/<owner>/<repo> ./khakis/bin/tag.sh
+REGISTRY_SEPARATOR='-' REGISTRY_NAME=ghcr.io/<owner>/<repo> ./khakis/bin/push.sh
 ```
 
 ---
@@ -255,7 +248,7 @@ REGISTRY_SEPERATOR='--' REGISTRY_NAME=ghcr.io/wl-net ./khakis/bin/push.sh
 - `version.properties` in `khakis/` controls container image versions
 - `./bin/build.sh` tags images as `latest`
 - `./gradlew :khakis:distDocker` tags images with the version from `version.properties` (e.g., `2026.2.1`)
-- Use `./gradlew branchRelease` and `tagRelease` for formal version bumps
+- See [RELEASING.md](RELEASING.md) for how releases change `version.properties`
 
 ---
 
@@ -282,5 +275,5 @@ docker exec eyeris-cassandra cassandra-provision -f
 docker exec -it eyeris-cassandra cqlsh
 
 # Check Kafka topics
-docker exec eyeris-kafka kafka-cmd list-topics
+docker exec eyeris-kafka /opt/kafka/bin/kafka-topics.sh --zookeeper zookeeper.eyeris:2181 --list
 ```

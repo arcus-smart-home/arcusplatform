@@ -1,6 +1,6 @@
 # Build System
 
-The Arcus platform uses Gradle 8.12 with a multi-project build spanning ~86 subprojects. Gradle runs on Java 11, 17, or 21; platform modules target the JDK running Gradle, while `common` and `agent` modules target Java 11, the JDK the hub runs. Docker images are built via Gradle tasks wrapping shell scripts.
+The Arcus platform uses Gradle 8.12 with a multi-project build spanning about 70 subprojects. Gradle runs on Java 11, 17, or 21; platform modules target the JDK running Gradle, while `common` and `agent` modules target Java 11, the JDK the hub runs. Docker images are built via Gradle tasks wrapping shell scripts.
 
 ---
 
@@ -29,17 +29,17 @@ The Arcus platform uses Gradle 8.12 with a multi-project build spanning ~86 subp
 # Run tests
 ./gradlew test
 
-# Start infrastructure (ZooKeeper, Kafka, Cassandra) + schema migration
-./gradlew :platform:arcus-khakis:startPlatform
+# Build and start infrastructure (ZooKeeper, Kafka, Cassandra), then apply the schemas
+# (details in khakis.md)
+./khakis/bin/build.sh
+./khakis/bin/start.sh
+./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history
 
 # Start a platform service
 ./gradlew :platform:arcus-containers:driver-services:startService
 
 # Stop a platform service
 ./gradlew :platform:arcus-containers:driver-services:stopService
-
-# Build Docker images
-./gradlew :platform:arcus-khakis:distDocker
 
 # Run Oculus debug tool
 ./gradlew :tools:oculus:run
@@ -57,13 +57,13 @@ The Arcus platform uses Gradle 8.12 with a multi-project build spanning ~86 subp
 
 ### settings.gradle
 
-Four major sections with ~86 subprojects:
+Five sections with about 70 subprojects:
 
 | Section | Projects | Description |
 |---------|----------|-------------|
-| `common/` | 14 | Shared libraries: messaging, model, protocol, drivers, metrics |
-| `platform/` | 46 | Cloud services: bridges, subsystems, rules |
-| `agent/` | 18 | Hub agent: controllers, HAL, router, gateway |
+| `common/` | 16 | Shared libraries: messaging, model, protocol, drivers, metrics |
+| `platform/` | 32 | Cloud services: bridges, subsystems, rules |
+| `agent/` | 17 | Hub agent: controllers, HAL, router, gateway |
 | `tools/` | 3 | Oculus, eye-kat, arcus-captools |
 | `khakis/` | 1 | Docker infrastructure orchestration |
 
@@ -107,18 +107,17 @@ All custom build logic lives in `gradle/`:
 
 | File | Purpose |
 |------|---------|
-| `buildscript.gradle` | Build classpath: Shadow 5.1.0, Docker, Grgit 4.1.1, JMH 0.6.8, SpotBugs 4.8.0 |
+| `buildscript.gradle` | Build classpath: Shadow, Grgit, JMH, SpotBugs, OWASP dependency-check, Nebula contacts |
 | `dependencies.gradle` | Centralized version catalog — 100+ libraries in an `ext.libraries` map |
-| `subproject.gradle` | Applied to all subprojects: Java, Maven publishing, Eclipse, SpotBugs, shared test dependencies, system test source set |
+| `subproject.gradle` | Applied to all subprojects: Java, Maven publishing, Eclipse, SpotBugs, shared test dependencies |
 | `application.gradle` | Executable app setup: JVM opts, start scripts, manifest, `createApplicationInfo` task |
 | `container.gradle` | Docker containerization: extends application, adds `distDocker`/`tagDocker`/`pushDocker` tasks |
-| `deploy.gradle` | Agent SSH deployment to hubs via Ant SCP/SSH tasks |
-| `version.gradle` | Git-based versioning: `bump_major`, `bump_minor`, `bump_patch`, `tag_release` tasks |
-| `release.gradle` | Release branch management: `branchRelease`, `tagRelease` |
+| `deploy.gradle` | Agent SSH deployment to hubs via Ant SCP/SSH tasks (see [Hub Deployment](#hub-deployment)) |
+| `version.gradle` | Applied by `agent/build.gradle` only. Its `bump_*` and `tag_release` tasks are left over from Iris and are not part of the release process ([RELEASING.md](RELEASING.md)) |
+| `release.gradle` | Opens the Grgit repository and sets `buildTime`. Its `branchRelease`/`tagRelease` tasks are left over from Iris and are not part of the release process |
 | `jaxb.gradle` | JAXB `xjc` code generation from XML schemas |
 | `groovy.gradle` | Groovy plugin (minimal) |
-| `cucumber.gradle` | BDD test support (minimal) |
-| `snapshot.gradle` | Snapshot publishing configuration |
+| `snapshot.gradle` | Sets the version qualifier from git: none when `HEAD` is exactly at a tag, `-SNAPSHOT` otherwise |
 
 ### application.gradle Details
 
@@ -131,9 +130,9 @@ defaultJvmOpts = [
     '-Djava.security.egd=file:/dev/./urandom',
     '-Dio.netty.leakDetectionLevel=disabled',
     '-Dio.netty.buffer.bytebuf.checkAccessible=false',
-    '-XX:StringTableSize=1000003',
     "-Xms${jvmMem}m", "-Xmx${jvmMem}m",
-    // ... crypto and NUMA optimization flags
+    '-XX:+UseNUMA', '-XX:+UseNUMAInterleaving',
+    // plus --add-opens for java.base packages when built on JDK 17+
 ]
 ```
 
@@ -151,7 +150,6 @@ Extends `application.gradle` for Docker-based services:
 
 | Task | Description |
 |------|-------------|
-| `uberDist` | Creates shared lib structure with SHA-1 dedup |
 | `distDocker` | Builds Docker image |
 | `tagDocker` | Tags image with optional registry prefix |
 | `pushDocker` | Pushes to container registry |
@@ -165,31 +163,32 @@ Extends `application.gradle` for Docker-based services:
 
 Centralized in `gradle/dependencies.gradle` as an `ext.libraries` map. Subprojects reference libraries by name.
 
-### Key Library Versions
+### Key Libraries
 
-| Library | Version | Notes |
-|---------|---------|-------|
-| Netty | 4.2.19.Final | Overridable via `netty_override_version` property; `agent/` sets its own in `agent/gradle.properties` |
-| tcnative | 2.0.84.Final | Overridable via `tcnative_override_version` property |
-| Groovy | 4.0.30 | Driver DSL runtime |
-| Guice | 6.0.0 | DI framework; multibindings is part of the core jar |
-| Cassandra Driver | 4.17.0 | DataStax `java-driver-core`, with its Netty and metrics excluded |
-| Kafka | 4.4.0 | `kafka-clients` only |
-| ZooKeeper | 3.9.7 | |
-| GSON | 2.15.0 | Platform JSON (`com.iris.io.json.JSON`); defines the wire format |
-| Jackson | 2.22.4 | Annotations are versioned `2.22` (no patch number since 2.20) |
-| SLF4J | 2.0.20 | |
-| Logback | 1.6.6 | |
-| Dropwizard Metrics | 4.2.40 | |
-| Guava | 33.7.2-jre | |
-| zsmartsystems ZigBee | 1.4.16.1 | |
-| SQLite4Java | 1.0.392 | Agent embedded DB |
-| JUnit | 4.13.2 | |
-| EasyMock | 5.7.0 | Primary test mocking |
-| Mockito | 5.2.0 | Alternative test mocking (`mockito-inline`) |
-| Cucumber | 6.10.4 | BDD driver tests |
-| Handlebars | 4.3.1 | Code gen templates |
-| ANTLR 4 | 4.13.2 | IRP parser |
+Exact versions live in `gradle/dependencies.gradle`; a major version is given here only where it changes how you write code against the library.
+
+| Library | Notes |
+|---------|-------|
+| Netty | Overridable via `netty_override_version` property; `agent/` sets its own in `agent/gradle.properties` |
+| tcnative | Overridable via `tcnative_override_version` property |
+| Groovy 5 | Driver DSL runtime (`org.apache.groovy`) |
+| Guice 6 | DI framework; multibindings is part of the core jar |
+| Cassandra Driver 4.x | DataStax `java-driver-core`, with its Netty and metrics excluded |
+| Kafka | `kafka-clients` only |
+| ZooKeeper | |
+| GSON | Platform JSON (`com.iris.io.json.JSON`); defines the wire format |
+| Jackson | `jackson-annotations` has no patch number (since 2.20) |
+| SLF4J / Logback | Logging |
+| Dropwizard Metrics | |
+| Guava | |
+| zsmartsystems ZigBee | |
+| SQLite4Java | Agent embedded DB |
+| JUnit 4 | |
+| EasyMock | Primary test mocking |
+| Mockito | Alternative test mocking (`mockito-inline`) |
+| Cucumber 6 | BDD driver tests |
+| Handlebars | Code gen templates |
+| ANTLR 4 | IRP parser |
 
 ### Dependency Overrides
 
@@ -274,27 +273,28 @@ See [tools.md](tools.md#arcus-captools) for details.
 
 ### Infrastructure (Khakis)
 
-`khakis/build.gradle` wraps shell scripts for Docker orchestration:
+The scripts in `khakis/bin/` build and run the infrastructure; [khakis.md](khakis.md) has the details:
 
 ```bash
-# Build infrastructure images (ZooKeeper, Kafka, Cassandra, base Java)
-./gradlew :platform:arcus-khakis:distDocker
+# Build infrastructure images (base Java, ZooKeeper, Kafka, Cassandra)
+./khakis/bin/build.sh        # or ./gradlew :khakis:distDocker to tag them with the version
 
-# Start infrastructure + run schema migrations
-./gradlew :platform:arcus-khakis:startPlatform
+# Start infrastructure, then apply the schemas
+./khakis/bin/start.sh
+./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history
 
 # Stop infrastructure
-./gradlew :platform:arcus-khakis:stopPlatform
+./khakis/bin/stop.sh
 ```
 
 ### Infrastructure Containers
 
 | Container | Base | Key Ports |
 |-----------|------|-----------|
-| `arcus/java` | Temurin JRE matching the build JDK, default 21 (Debian Bookworm) | — (base image) |
+| `arcus/java` | Temurin JRE matching the build JDK, default 21 (Debian trixie); `arcus/java:jdk11` is a JDK 11 variant | — (base image) |
 | `arcus/zookeeper` | arcus/java | 2181, 2888, 3888 |
-| `arcus/kafka` | arcus/java (Kafka 2.8.2, Scala 2.12) | 9092 |
-| `arcus/cassandra` | arcus/java (Cassandra 4.0.21) | 9042, 9160, 7000, 7199 |
+| `arcus/kafka` | arcus/java:jdk11 (Kafka 2.8) | 9092 |
+| `arcus/cassandra` | arcus/java:jdk11 (Cassandra 4.0) | 9042, 7000, 7001, 7199 |
 
 ### Service Containers
 
@@ -314,11 +314,11 @@ Docker images are tagged as `arcus/{service-name}:{major}.{minor}.{patch}`.
 ### Registry Publishing
 
 ```bash
-# Tag for registry
-./gradlew tagDocker -PDOCKER_PREFIX_OVERRIDE=ghcr.io/myorg
+# Tag for registry (DOCKER_PREFIX_OVERRIDE is read from the environment)
+DOCKER_PREFIX_OVERRIDE=ghcr.io/myorg ./gradlew tagDocker
 
-# Push to registry
-./gradlew pushDocker
+# Push to registry (pushDocker tags first, so set the same variables)
+DOCKER_PREFIX_OVERRIDE=ghcr.io/myorg ./gradlew pushDocker
 ```
 
 ---
@@ -386,8 +386,9 @@ The Dockerfiles are in `agent/arcus-hal/hub-v2/docker/`:
 
 ### Output Structure
 
+`agent/arcus-agent/hub-v2/build/distributions/arcus-agent-hub-v2-{VERSION}.tar.gz` has no top-level directory; it unpacks straight into the agent directory:
+
 ```
-arcus-agent-hub-v2-{VERSION}/
 ├── bin/iris-agent     # Startup script
 ├── conf/              # logback.xml, sounds/, voice/, agent.version
 ├── libs/              # JAR dependencies (+ patched netty-buffer)
@@ -396,9 +397,8 @@ arcus-agent-hub-v2-{VERSION}/
 
 ### Deploying to a Hub
 
-1. Copy the tarball to the hub and extract to `/data/agent/`
-2. Delete the CDS archive (caches old bytecode): `rm -f /data/agent/agent.jsa`
-3. Restart the agent: `/etc/init.d/irisinitd restart`
+1. Copy the tarball to the hub and extract it in `/data/agent/`
+2. Restart the agent: `killall irisagentd; killall java`, then `/etc/init.d/irisagent`
 
 ### Simulated Mode
 
@@ -406,13 +406,10 @@ Run the agent locally without hub hardware:
 
 ```bash
 cd agent
-export IRIS_AGENT_HUBV2_FAKE=true
-export IRIS_AGENT_HUBV2_DATADIR=~/.hub-simulated
-export IRIS_GATEWAY_URI=wss://localhost:8082/hub/1.0
-export ZWAVE_DISABLE=true
-export ZIGBEE_DISABLE=true
 ./run-agent.sh
 ```
+
+`run-agent.sh` sets up a fake hub under `~/.hub-simulated` (`IRIS_AGENT_HUBV2_FAKE=true`), disables Z-Wave and ZigBee, and connects to `IRIS_GATEWAY_URI` (default `wss://localhost:8082/hub/1.0`; set it beforehand to use another hub bridge).
 
 ---
 
@@ -420,20 +417,21 @@ export ZIGBEE_DISABLE=true
 
 ### GitHub Actions (`.github/workflows/`)
 
-**test.yml** — Runs on every push:
+**test.yml** — Runs on every branch push (not tags):
 ```yaml
-- Matrix: JDK 11 and 21 (Corretto)
-- Setup Gradle (gradle/actions/setup-gradle v4)
-- ./gradlew test --no-daemon
+- Test: matrix JDK 11 and 21 (Corretto), gradle/actions/setup-gradle, ./gradlew test --no-daemon
+- Boot smoke test: khakis/smoke-test/run.sh --build (builds the images, starts every service)
+- When a .driver, .feature or gradle/dependencies.gradle changes:
+  driver Cucumber tests and the driver SetAttributes smoke test
 ```
 
-**release.yml** — Triggered on version tags (`v*`):
+**release.yml** — Triggered by version tags (`v*`), and optionally on a schedule or by hand (see [RELEASING.md](RELEASING.md)):
 ```yaml
-1. Run full test suite
+1. Run the test suite (JDK 21)
 2. Build JARs: ./gradlew jar
 3. Build & push Docker images: bash khakis/bin/release.sh
    - Registry: GHCR (GitHub Container Registry)
-   - Naming: arcus--{service-name}:{version}
+   - Naming: arcus-{service-name}:{version} (REGISTRY_SEPARATOR is '-')
 ```
 
 ---
@@ -442,7 +440,7 @@ export ZIGBEE_DISABLE=true
 
 ### Version Properties
 
-Each subsystem has its own `version.properties`:
+`common/`, `platform/`, `khakis/` and `tools/` each have a `version.properties`; `agent/` keeps `version_major`/`version_minor`/`version_patch` in `agent/gradle.properties`. Releases are versioned by `platform/version.properties` and `khakis/version.properties`:
 
 ```properties
 # Example: khakis/version.properties
@@ -452,27 +450,13 @@ patch=1
 qualifier=
 ```
 
-Computed version: `2026.2.1` (or `2026.2.1-SNAPSHOT` with qualifier)
+Computed version: `2026.2.1` when `HEAD` is exactly at a tag, otherwise `2026.2.1-SNAPSHOT` (`gradle/snapshot.gradle` sets the qualifier from git and ignores the one in the file)
 
 Docker images strip the qualifier: `2026.2.1`
 
-### Version Tasks
-
-```bash
-./gradlew bump_major    # Increment major, reset minor/patch
-./gradlew bump_minor    # Increment minor, reset patch
-./gradlew bump_patch    # Increment patch
-./gradlew tag_release   # Git tag current version
-```
-
 ### Release Workflow
 
-```bash
-./gradlew branchRelease   # Create release-{major}.{minor} branch
-./gradlew tagRelease      # Tag and bump version on both branches
-```
-
-On a build server (`CI` env var set), version changes are auto-pushed to the remote.
+Releases are cut by pushing tags; see [RELEASING.md](RELEASING.md).
 
 ---
 
@@ -487,18 +471,6 @@ On a build server (`CI` env var set), version changes are auto-pushed to the rem
 
 Test logging outputs: `STARTED`, `PASSED`, `FAILED`, `SKIPPED`
 
-### System Tests
-
-Separate source set at `src/system-test/java` with its own classpath:
-
-```bash
-# Assumes platform is already running
-./gradlew systemTestRunner
-
-# Full setup (starts platform, runs tests, stops)
-./gradlew individualSystemTest
-```
-
 ### Code Coverage (optional)
 
 ```bash
@@ -508,22 +480,24 @@ Separate source set at `src/system-test/java` with its own classpath:
 ### Static Analysis (optional)
 
 ```bash
-./gradlew build -Peyeris_owasp=true   # SpotBugs + OWASP dependency check
+./gradlew build -Peyeris_owasp=true   # adds the OWASP dependency check
 ```
+
+SpotBugs is applied to every subproject with `ignoreFailures = true`, with or without this property.
 
 ---
 
 ## Hub Deployment
 
-`gradle/deploy.gradle` provides SSH-based deployment to physical hubs:
+`gradle/deploy.gradle` adds a `deploy` task to the `:agent` project for SSH-based deployment to physical hubs:
 
 ```bash
-./gradlew :agent:arcus-agent:hub-v2:deploy \
-  -Pdeploy_host=10.0.0.4 \
-  -Pdeploy_password='kz58!~Eb.RZ?+bqb'
+./gradlew :agent:deploy \
+  -Phub=10.0.0.4 \
+  -Ppw='kz58!~Eb.RZ?+bqb'
 ```
 
-This uploads the distribution archive, clears the old agent, unpacks, and reboots the hub.
+Without `-Ppw` it uses `scp`/`ssh` with your installed key. It is meant to upload the distribution archive, clear the old agent, unpack, and reboot the hub, but it looks for the archive at the Iris-era path `agent/arcus-hal/hub-v2/build/distribution/iris-agent-hub-v2-{VERSION}.tar.gz`, which the current build doesn't produce (`distTar` writes `agent/arcus-agent/hub-v2/build/distributions/arcus-agent-hub-v2-{VERSION}.tar.gz`). Until that is fixed, deploy by hand as in [Deploying to a Hub](#deploying-to-a-hub).
 
 ---
 
@@ -533,18 +507,18 @@ This uploads the distribution archive, clears the old agent, unpacks, and reboot
 |----------|-------------|---------|
 | `use_maven_local` | Use local Maven repository | `false` |
 | `use_jacoco` | Enable code coverage | `false` |
-| `eyeris_owasp` | Enable OWASP dependency checking + SpotBugs | unset |
-| `netty_override_version` | Override Netty version | `4.1.128.Final` |
+| `eyeris_owasp` | Enable OWASP dependency checking | unset |
+| `netty_override_version` | Override Netty version | platform: `gradle/dependencies.gradle`; agent: set in `agent/gradle.properties` |
 | `tcnative_override_version` | Override Tomcat Native version | — |
 | `cpus`, `mem`, `instances` | Docker resource allocation | — |
 | `exposePort` | Ports to expose on Docker container | — |
-| `deploy_host` | Hub IP for SSH deployment | — |
-| `deploy_password` | Hub SSH password | — |
+| `hub` | Hub IP for `:agent:deploy` | — |
+| `pw` | Hub SSH password for `:agent:deploy` | — |
 
 | Environment Variable | Description |
 |---------------------|-------------|
-| `CI` | Build server flag (enables Gradle Enterprise scan, auto-push) |
+| `CI` | Set on CI; `khakis/bin/common.sh` then adds `--pull` to infrastructure image builds whose base isn't an `arcus/*` image |
 | `LOCAL_PROPS_HOME` | Directory for environment-specific `.properties` files |
 | `DOCKER_PREFIX_OVERRIDE` | Docker registry prefix |
 | `REGISTRY_NAME` | Docker registry hostname |
-| `REGISTRY_SEPERATOR` | Registry path separator (`/` or `--`) |
+| `REGISTRY_SEPARATOR` | Registry path separator (`/` by default, `-` in CI). The old spelling `REGISTRY_SEPERATOR` makes `khakis/bin/tag.sh` and `push.sh` exit with an error |

@@ -23,23 +23,21 @@ The Arcus platform uses JUnit 4 with EasyMock as its primary testing stack, augm
 
 ## Frameworks and Dependencies
 
-Defined in `gradle/dependencies.gradle`:
+Versions are defined in `gradle/dependencies.gradle`:
 
-| Framework | Version | Purpose |
-|-----------|---------|---------|
-| JUnit | 4.13.2 | Core unit testing |
-| EasyMock | 3.3 | Primary mocking framework |
-| Mockito | 1.10.19 | Alternative mocking |
-| PowerMock | 1.7.3 | Static/final class mocking |
-| Cucumber | 2.4.0 | BDD acceptance tests for drivers |
-| Hamcrest | 1.3 | Assertion matchers |
-| Cassandra Unit | 2.0.2.2 | Embedded Cassandra (optional) |
-| Google Guava TestLib | 33.4.0-jre | Guava test utilities |
+| Framework | Purpose |
+|-----------|---------|
+| JUnit 4 | Core unit testing |
+| EasyMock | Primary mocking framework |
+| Mockito (`mockito-inline`) | Alternative mocking, including final classes and static methods |
+| Cucumber 6 | BDD acceptance tests for drivers |
+| Hamcrest | Assertion matchers |
+| Google Guava TestLib | Guava test utilities |
 
 Cucumber sub-dependencies:
 - `cucumber-junit` — JUnit runner and reports
-- `cucumber-groovy` (2.0.1) — Groovy step definitions
-- `cucumber-java8` — Java 8 lambda step definitions
+- `cucumber-groovy` — Groovy step definitions
+- `cucumber-java` — Java step definitions
 
 ---
 
@@ -530,10 +528,10 @@ platform/arcus-platform-drivers/driver-tests/
 └── src/cucumber/resources/com/iris/driver/unit/
     ├── zw/                    # Z-Wave driver features
     │   ├── ZW_Aeon_EnergyReader.feature
-    │   ├── ZW_Jasco_Switch.feature
+    │   ├── ZW_Jasco_InWallSwitchDriver.feature
     │   └── ...
     ├── zb/                    # Zigbee driver features
-    │   ├── ZB_Alertme_SmartPlug.feature
+    │   ├── ZB_AlertMe_CarePendant.feature
     │   └── ...
     └── ipcd/                  # IPCD driver features
         └── ...
@@ -542,18 +540,18 @@ platform/arcus-platform-drivers/driver-tests/
 ### Running Cucumber Tests
 
 ```bash
-# Run all driver features
+# Run all driver features (skips scenarios tagged @Ignore)
 ./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber
 
-# Run only Z-Wave tests
-./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber -Ptags="@ZWave"
+# Run only Z-Wave tests. -Ptags replaces the default "not @Ignore", so add it back
+./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber -Ptags="@ZWave and not @Ignore"
 
-# Run specific feature files
-./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber -Pfeatures="zw/ZW_Jasco*.feature"
-
-# Run excluding ignored tests (default behavior)
-./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber -Ptags="~@Ignore"
+# Run specific feature files or directories (comma-separated, relative to
+# src/cucumber/resources/com/iris/driver/unit/; no wildcards)
+./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber -Pfeatures="zw/ZW_Jasco_InWallSwitchDriver.feature"
 ```
+
+Tags use Cucumber 6 tag expressions (`not`, `and`, `or`); the old `~@Ignore` form is not understood.
 
 **Gradle task configuration:**
 
@@ -563,16 +561,16 @@ configurations {
 }
 
 task cucumber(type: JavaExec) {
-    mainClass = "cucumber.api.cli.Main"
-    classpath = configurations.cucumberRuntime + sourceSets.main.output + sourceSets.test.output
+    mainClass = "io.cucumber.core.cli.Main"
+    classpath = configurations.cucumberRuntime + sourceSets.main.output + sourceSets.test.output + sourceSets.cucumber.output
     args = cukeArgs   // --glue, --plugin, --tags, feature paths
 }
 ```
 
-**Report outputs:**
-- HTML: `build/reports/test-results/cucumber/`
-- JSON: `build/reports/test-results/cucumber.json`
-- JUnit XML: `build/reports/test-results/cucumber.xml`
+**Report outputs** (`-Preports=<dir>` replaces `build/`):
+- HTML: `build/test-results/cucumber/`
+- JSON: `build/test-results/cucumber.json`
+- JUnit XML: `build/test-results/cucumber.xml`
 
 Feature files are excluded from the standard `test` task:
 
@@ -624,7 +622,7 @@ public class MySubsystemTest extends SubsystemTestCase<MySubsystemModel> {
 
 Each subsystem has tests with domain-specific fixtures:
 
-- `AlarmSubsystemTestCase` — alarm system tests
+- `PlatformAlarmSubsystemTestCase` / `HubAlarmSubsystemTestCase` — alarm system tests
 - `DoorsNLocksSubsystemTestCase` — door lock tests
 - `SecuritySubsystemTestCase` — security tests
 - `ClimateSubsystemTestCase` — climate control tests
@@ -675,28 +673,13 @@ All subprojects inherit the test configuration from `gradle/subproject.gradle`:
 
 Test output logs: `STARTED`, `PASSED`, `FAILED`, `SKIPPED`.
 
-### System Test Source Set
-
-Defined in `gradle/subproject.gradle`, a separate `system-test` source set:
-
-```
-src/system-test/java     # System test sources
-src/system-test/resources # System test resources
-```
-
-```bash
-# Run system tests (assumes platform is running)
-./gradlew systemTestRunner
-
-# Full setup: start platform, run tests, stop
-./gradlew individualSystemTest
-```
-
 ### Static Analysis (optional)
 
 ```bash
-./gradlew build -Peyeris_owasp=true   # SpotBugs + OWASP dependency check
+./gradlew build -Peyeris_owasp=true   # adds the OWASP dependency check
 ```
+
+SpotBugs runs on every build with failures ignored.
 
 ---
 
@@ -704,18 +687,17 @@ src/system-test/resources # System test resources
 
 ### GitHub Actions (`.github/workflows/test.yml`)
 
-Runs on every push:
+Runs on every branch push (not tags):
 
-```yaml
-- Set up JDK 11 / 21 (Corretto, matrix)
-- Setup Gradle (gradle/actions/setup-gradle v4)
-- ./gradlew test --no-daemon
-```
+| Job | What it runs |
+|-----|--------------|
+| `Test` | `./gradlew test --no-daemon` on Corretto 11 and 21 (matrix) |
+| `Boot-Smoke-Test` | `khakis/smoke-test/run.sh --build`: builds the images, starts ZooKeeper, Kafka, Cassandra and every service, and waits for their health checks |
+| `Driver-Cucumber-Tests` | `./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber`, only when a `.driver`, `.feature` or `gradle/dependencies.gradle` changed |
+| `Driver-SetAttributes-Smoke-Test` | `./gradlew :platform:arcus-platform-drivers:driver-tests:test -PincludeDriverSmokeTest`, on the same condition |
 
 - **Runner:** Ubuntu latest
-- **Java:** Corretto 11 and 21 (one job each)
-- **Caching:** Gradle build action caches dependencies
-- No system tests or Cucumber tests in CI currently
+- **Caching:** `gradle/actions/setup-gradle` with the `basic` cache provider, written only from `master`
 
 ---
 
