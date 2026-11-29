@@ -46,6 +46,7 @@ Set of core docker containers required to run the platform (kafka, cassandra, zo
 This contains common code used within platform as well as all containers that get deployed into production.
 
 * **arcus-alarm**:  The alarm notification service (call tree/IVR escalation for alarm incidents, hosted by subsystem-service) along with the call tree DAO shared with other services
+* **arcus-containers/api-bridge**:  Entry point for API key clients (automation and integrations) via web sockets, with the same message format as the client bridge.  See [api-bridge.md](api-bridge.md)
 * **arcus-containers/client-bridge**:  The primary entry point for web and mobile clients providing the web socket connection for messaging and RESTful APIs.  This is also responsible for placement of messages on the appropriate bus for handling by internal microservices.
 * **arcus-containers/driver-services**:  Microservice that manages all device drivers and instances of them for handling incoming events or issuing control messages to end devices
 * **arcus-containers/history-service**:  Microservice responsible for consuming events and persisting history for each place and device
@@ -66,10 +67,11 @@ This contains common code used within platform as well as all containers that ge
 * **arcus-log**:  Common code used by Arcus applications that publishes log messages through the bus for consumption by a tool such as Kibana
 * **arcus-modelmanager**:  Tool used during deployment and development to ensure that the database schema is installed into Cassandra correctly
 * **arcus-oauth**:  OAuth 2.0 server library providing authorization, token, and revocation endpoints with Cassandra-backed persistence
-* **arcus-platform-drivers**:  Code used by the driver-service for execution of device drivers in the cloud
+* **arcus-platform-drivers**:  Tests for the Groovy device drivers (`driver-tests`: Cucumber features and JUnit tests)
 * **arcus-prodcat**:  Common infrastructure used by several services for access to an exposure to the product catalog
 * **arcus-rules**:  Code used by the rule-service for representing rules and consuming the catalog of rules
 * **arcus-security**:  Common code used by bridges for authenticating and authorizing users
+* **arcus-subscriptions**:  Code used by platform-services for changing a place's service level and add-ons
 * **arcus-subsystems**:  Code used by the subsystem-service for executing several of the subsystems, such as irrigation
 * **arcus-test**:  Common set of base test cases classes
 * bridge-common**:  Common code and building blocks for all bridges within the platform.  In particular, wiring up Netty and applying security policies.

@@ -6,7 +6,7 @@ Each API key is scoped to a single place and carries a fixed set of permissions.
 
 ## API Key Management
 
-API keys are managed by sending messages to the place service (`base:place`). Only the account owner can create, list, revoke, and delete keys.
+API keys are managed by sending messages to the place's address (`SERV:place:<placeId>`). Only the account owner can create, list, revoke, and delete keys.
 
 ### Create
 
@@ -15,11 +15,18 @@ Send `apikey:Create` to the place address:
 ```json
 {
   "type": "apikey:Create",
-  "destination": "SERV:place:<placeId>",
-  "attributes": {
-    "label": "my-integration",
-    "permissions": ["place:x:*", "base:r:*", "dev:r:*", "swit:r:*", "swit:w:*"],
-    "expiresAt": 1735689600000
+  "headers": {
+    "destination": "SERV:place:<placeId>",
+    "correlationId": "<unique-id>",
+    "isRequest": true
+  },
+  "payload": {
+    "messageType": "apikey:Create",
+    "attributes": {
+      "label": "my-integration",
+      "permissions": ["place:x:*", "base:r:*", "dev:r:*", "swit:r:*", "swit:w:*"],
+      "expiresAt": 1735689600000
+    }
   }
 }
 ```
@@ -35,9 +42,16 @@ The response contains the raw key — **this is the only time the full key is re
 ```json
 {
   "type": "apikey:CreateResponse",
-  "attributes": {
-    "id": "a1b2c3d4-...",
-    "key": "arcus_sk_0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"
+  "headers": {
+    "source": "SERV:place:<placeId>",
+    "correlationId": "<unique-id>"
+  },
+  "payload": {
+    "messageType": "apikey:CreateResponse",
+    "attributes": {
+      "id": "a1b2c3d4-...",
+      "key": "arcus_sk_0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"
+    }
   }
 }
 ```
@@ -61,9 +75,16 @@ Send `apikey:Delete` with the key's `id`. This permanently removes the key recor
 ```json
 {
   "type": "apikey:Delete",
-  "destination": "SERV:place:<placeId>",
-  "attributes": {
-    "id": "a1b2c3d4-..."
+  "headers": {
+    "destination": "SERV:place:<placeId>",
+    "correlationId": "<unique-id>",
+    "isRequest": true
+  },
+  "payload": {
+    "messageType": "apikey:Delete",
+    "attributes": {
+      "id": "a1b2c3d4-..."
+    }
   }
 }
 ```
@@ -80,17 +101,21 @@ Upgrade: websocket
 Authorization: Bearer arcus_sk_0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d
 ```
 
-On success the server completes the WebSocket upgrade and emits a `client:session:created` message:
+On success the server completes the WebSocket upgrade and emits a `SessionCreated` message:
 
 ```json
 {
-  "type": "client:session:created",
-  "attributes": {
-    "personId": "<uuid>",
-    "placeId": "<uuid>",
-    "keyId": "<uuid>",
-    "label": "my-integration",
-    "places": [{"placeId": "<uuid>", "name": "Home", "accountId": "<uuid>", "role": "OWNER"}]
+  "type": "SessionCreated",
+  "headers": {},
+  "payload": {
+    "messageType": "SessionCreated",
+    "attributes": {
+      "personId": "<uuid>",
+      "placeId": "<uuid>",
+      "keyId": "<uuid>",
+      "label": "my-integration",
+      "places": [{"placeId": "<uuid>", "placeName": "Home", "accountId": "<uuid>", "role": "OWNER", "promonAdEnabled": "false"}]
+    }
   }
 }
 ```
@@ -139,7 +164,7 @@ The key's place is set automatically and cannot be changed — `SetActivePlace` 
 1. **Create an API key** — send `apikey:Create` via an authenticated client-bridge session (account owner only)
 2. **Store the raw key** — it is only returned once at creation time
 3. **Open a WebSocket** — connect to `ws://<host>:8085/apibus` with `Authorization: Bearer <key>`
-4. **Receive session message** — server sends `client:session:created` with place info
+4. **Receive session message** — server sends `SessionCreated` with place info
 5. **Send and receive messages** — use standard `ClientMessage` JSON format, same as client-bridge
 
 ### Message Format
@@ -147,13 +172,19 @@ The key's place is set automatically and cannot be changed — `SetActivePlace` 
 ```json
 {
   "type": "<message_type>",
-  "destination": "<address>",
-  "correlationId": "<optional_id>",
-  "attributes": { ... }
+  "headers": {
+    "destination": "<address>",
+    "correlationId": "<optional_id>",
+    "isRequest": true
+  },
+  "payload": {
+    "messageType": "<message_type>",
+    "attributes": { ... }
+  }
 }
 ```
 
-Messages are authorized against the key's permission set and routed to the platform bus. The actor address for API key sessions is `SERV:<keyId>/apikey`.
+`isRequest` must be `true`: the bridge answers any other message from a client with an error. Messages are authorized against the key's permission set and routed to the platform bus. The actor address for API key sessions is `SERV:apikey:<keyId>`.
 
 ## Configuration
 

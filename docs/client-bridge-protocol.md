@@ -2,7 +2,7 @@
 
 This document describes what a consumer of the client-bridge WebSocket API needs to do to connect, authenticate, and interact with the Arcus platform.
 
-The [api-bridge](api-bridge.md) is a separate service built on the same `bridge-common` framework. It shares the same wire format, message routing, and event model, but differs in authentication (bearer token instead of session cookie), connection flow (no login step), and authorization (API key permissions instead of user roles). Much of this document — particularly the wire format (Section 5), error codes (Section 6), broadcast events (Section 7), and session lifecycle mechanics (Section 8) — applies to both bridges.
+The [api-bridge](api-bridge.md) is a separate service built on the same `bridge-common` framework. It shares the same wire format, message routing, and event model, but differs in authentication (bearer token instead of session cookie), connection flow (no login step), and authorization (the key's permissions are checked as well as the role checks). Much of this document — particularly the wire format (Section 5), error codes (Section 6), broadcast events (Section 7), and session lifecycle mechanics (Section 8) — applies to both bridges.
 
 ## 1. Authenticate via HTTP
 
@@ -32,9 +32,7 @@ user=alice%40example.com&password=secret
 
 ### JSON (`application/json`)
 
-Falls back to JSON parsing if form decoding yields no credentials. Note two differences from form-encoded:
-- The username field is `username`, not `user`
-- The `public` field is **non-functional** due to a bug (`"true".equalsIgnoreCase("public")` — always false)
+Falls back to JSON parsing if form decoding yields no credentials. Note that the username field is `username`, not `user`.
 
 | Field | Required | Description |
 |---|---|---|
@@ -87,7 +85,7 @@ The server validates the cookie via `SessionAuth` during the upgrade handshake. 
 
 ### WebSocket Path
 
-The configured path is `androidbus` (set via `web.socket.path` in `client-bridge.properties`), a legacy name from the original Android app. However, the server's `WebSocketUpgradeMatcher` only checks for the `Upgrade: websocket` header — **the path is not validated**. Any path will be accepted for the WebSocket upgrade as long as it doesn't match a more specific HTTP handler first.
+The configured path is `androidbus` (set via `web.socket.path` in `client-bridge.properties`), a legacy name from the original Android app. However, the server's `WebSocketUpgradeMatcher` only checks for the `Upgrade: websocket` header — **the path is not validated**. Any path is accepted for the WebSocket upgrade, since the upgrade check runs before any other HTTP handler.
 
 The configured path is used server-side only in the `Sec-WebSocket-Location` response header during the handshake. In practice:
 
@@ -116,7 +114,8 @@ Immediately after the handshake completes, the server pushes a `SessionCreated` 
           "placeId": "<uuid>",
           "placeName": "Home",
           "accountId": "<uuid>",
-          "role": "OWNER"
+          "role": "OWNER",
+          "promonAdEnabled": "false"
         }
       ],
       "requiresTermsAndConditionsConsent": false,
@@ -136,7 +135,7 @@ Immediately after the handshake completes, the server pushes a `SessionCreated` 
 | Field | Description |
 |---|---|
 | `personId` | UUID of the authenticated user |
-| `places` | List of places the user can access, each with `placeId`, `placeName`, `accountId`, and `role` |
+| `places` | List of places the user can access, each with `placeId`, `placeName`, `accountId`, `role`, and `promonAdEnabled` (a string, always `"false"`) |
 | `requiresTermsAndConditionsConsent` | Whether the user must accept updated terms (always `false` for non-owners) |
 | `requiresPrivacyPolicyConsent` | Whether the user must accept updated privacy policy (always `false` for non-owners) |
 | `cameraPreviewBaseUrl` | Base URL for camera preview images |
@@ -358,7 +357,7 @@ Submit a client log entry. Logged server-side at INFO level. Works before and af
 
 #### `sess:Tag`
 
-Submit a UI usage tag. The bridge logs it to the `tag` logger and acknowledges it; nothing else consumes tags. Works before and after setting an active place.
+Submit a UI usage tag. The bridge acknowledges it and logs it at DEBUG; nothing consumes tags. Works before and after setting an active place.
 
 **Request attributes:**
 
@@ -396,14 +395,13 @@ When a request fails, the server returns an error message with `type: "Error"`. 
   "type": "Error",
   "headers": {
     "source": "SERV:sess:",
-    "destination": "<client-address>",
     "correlationId": "<echoed-from-request>"
   },
   "payload": {
     "messageType": "Error",
     "attributes": {
-      "code": "request.unsupported",
-      "message": "Unsupported message type sess:BadRequest"
+      "code": "place.active.notSet",
+      "message": "No active place is currently set"
     }
   }
 }
@@ -415,14 +413,14 @@ When a request fails, the server returns an error message with `type: "Error"`. 
 
 | Code | Description |
 |---|---|
-| `error` | Generic uncaught exception ("Oops. I'm not sure what happened, but you might want to try again.") |
+| `error` | Generic error ("Oops. I'm not sure what happened, but you might want to try again.") |
 | `request.invalid` | Bad request format or structure |
 | `request.param.missing` | Required parameter missing |
 | `request.param.invalid` | Invalid parameter value |
 | `request.timeout` | Request processing timed out |
 | `request.cancelled` | Request was cancelled |
 | `request.destination.notfound` | No object at the addressed destination. Also returned for authorization failures (to avoid leaking information). |
-| `unsupported.message` | Unknown message type sent to `ClientRequestDispatcher` |
+| `unsupported.message` | Unsupported message type. An unknown `SERV:sess:` request on the client-bridge isn't answered with it: `ClientRequestDispatcher` throws it, nothing catches it, and the server closes the connection. The api-bridge returns it for any message sent to `SERV:sess:` |
 | `unknown.destination` | Service address not found |
 | `service.unavailable` | Handler thread pool rejected the request (`RejectedExecutionException`) |
 
@@ -431,7 +429,7 @@ When a request fails, the server returns an error message with `type: "Error"`. 
 | Code | Description |
 |---|---|
 | `missing.attribute` | `placeId` missing from `SetActivePlace` request |
-| `error.unauthorized` | User lacks permission on the target place |
+| `error.unauthorized` | User lacks permission on the target place. The bridge's authorizer also answers a request it refuses with this code |
 | `place.active.notSet` | `SetPreferences` or `ResetPreference` called before `SetActivePlace` |
 
 **Device/attribute errors:**
@@ -461,7 +459,7 @@ When a request fails, the server returns an error message with `type: "Error"`. 
 | `MissingParameterException` | `request.param.missing` |
 | `NotFoundException` | `request.destination.notfound` |
 | `UnauthorizedRequestException` | `request.destination.notfound` (intentionally obscured) |
-| Any other `Throwable` | `error` |
+| Any other `Throwable` | The exception's simple class name, with its message. For example, a frame with `isRequest` false gets `IllegalArgumentException`, "Clients may only send requests." |
 
 ## 7. Server-Pushed Events
 
@@ -709,12 +707,6 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 | POST | `/sess/Log` | No | Submit a client log entry. |
 | POST | `/sess/LockDevice` | Session | Lock a device and expire the session (fields: `deviceIdentifier`, `reason`). |
 
-### Billing
-
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/invoice/GetInvoice?in=<number>&ac=<accountId>` | Session | Render an invoice as HTML. Account owner only. 30-second timeout. |
-
 ### App Launch / Deep Links
 
 | Method | Path | Auth | Description |
@@ -793,7 +785,6 @@ Note: because the cookie is `HttpOnly`, JavaScript cannot read it directly. The 
 
 ## Known Issues
 
-- **JSON login `public` field is broken** — `ShiroAuthenticator.extractToken()` line 237 compares `"true".equalsIgnoreCase("public")` which is always `false`. The `public` flag only works with form-encoded login. See [Section 1](#1-authenticate-via-http).
 - **`video:ListRecordingsRequest` returns empty** — `IrisNettyMessageHandler` intercepts this message type and always returns an empty list without forwarding to the platform.
 
 ## Key Source Files

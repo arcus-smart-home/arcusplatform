@@ -218,7 +218,7 @@ The `login` Cassandra table stores:
 | Column | Description |
 |--------|-------------|
 | `domain` | Email domain (e.g., `gmail.com`) |
-| `user_0_3` | First 4 chars of local part (bucketing) |
+| `user_0_3` | First 3 chars of local part (bucketing) |
 | `user` | Full local part of email |
 | `password` | SHA-256 hash, Base64-encoded |
 | `password_salt` | Random salt, Base64-encoded |

@@ -6,11 +6,11 @@ Arcus is an open-source home automation and control system, based on the Iris by
 
 ## Getting Started
 
-At present, local development is tricky to set up and takes a considerable amount of time to configure. It is instead recommended that you set up Arcus in a container system, for example Kubernetes. See the community effort [arcus-k8s](https://github.com/wl-net/arcus-k8) for details.
+At present, local development is tricky to set up and takes a considerable amount of time to configure. It is instead recommended that you set up Arcus in a container system, for example Kubernetes. See the community effort [arcus-k8s](https://github.com/wl-net/arcus-k8s) for details.
 
 - [Overview](overview.md) — High-level architecture and how components fit together
 - [Projects](projects.md) — Layout of this repository and its subprojects
-- [Platform](platform.md) — Platform services documentation
+- [Platform](platform-services.md) — Platform services documentation
 - [Hub](hub.md) — Hub agent documentation
 - [Drivers](driver.md) — Driver development guide
 

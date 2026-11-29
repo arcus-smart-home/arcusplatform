@@ -36,6 +36,8 @@ Running the following command will start the Zookeeper, Kafka, and Cassandra con
 ./khakis/bin/start.sh
 ```
 
+This also creates the Cassandra keyspaces and Kafka topics. The tables are created separately by modelmanager; see [docs/khakis.md](../docs/khakis.md#quick-start) for that step and for the host names services on the host expect.
+
 There are several environment variables that control container configuration:
 
 * `ZOOKEEPER_CPUSHARES` (default: 4) - CPU shares for Zookeeper
