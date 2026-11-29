@@ -47,7 +47,15 @@ run {
    systemProperty "sun.net.inetaddr.negative.ttl", "5"
    systemProperty "jdk.tls.ephemeralDHKeySize", "2048"
    systemProperty 'kafka.consumerTimeoutMs', '3600000'
-   systemProperty "logback.configurationFile", "/home/andrew/projects/arcus-k8/config/extrafiles/logback.xml"
+   // Several logback.xml files reach the classpath and the first one,
+   // common/arcus-protoc's, logs only warnings, so run uses the console config
+   // in gradle/logback-run.xml unless the project brings its own logback file.
+   // -PlogbackConfig=/path/to/logback.xml picks any other file.
+   def ownLogback = ['logback.xml', 'logback-test.xml'].any { file("src/main/resources/$it").exists() }
+   def logbackConfig = project.findProperty('logbackConfig') ?: (ownLogback ? null : rootProject.file('gradle/logback-run.xml').absolutePath)
+   if (logbackConfig) {
+      systemProperty "logback.configurationFile", logbackConfig
+   }
    environment getLocalProps()
    args '-c', 'src/dist/conf/' + project.name + '.properties'
 }
