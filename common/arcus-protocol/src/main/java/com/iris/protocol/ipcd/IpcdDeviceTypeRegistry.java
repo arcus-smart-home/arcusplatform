@@ -32,7 +32,6 @@ public enum IpcdDeviceTypeRegistry {
    public static final String DEVICE_TYPE_ECOWATER_SOFTENER = IpcdProtocol.V1_DEVICE_TYPE_ECOWATER_SOFTENER;
 
    public static final String DEVICE_TYPE_SWANN_WIFI_PLUG = "SwannWifiPlug";
-   public static final String DEVICE_TYPE_SWANN_WIFI_BATTERY_CAMERA = "SwannWifiBatteryCamera";
    public static final String DEVICE_TYPE_GREATSTAR_INDOOR_WIFI_PLUG = "GreatStarIndoorPlug";
    public static final String DEVICE_TYPE_GREATSTAR_OUTDOOR_WIFI_PLUG = "GreatStarOutdoorPlug";
    public static final String DEVICE_TYPE_GENERIC_SWITCH = "GenericSwitch";
@@ -47,7 +46,6 @@ public enum IpcdDeviceTypeRegistry {
    public static final IpcdDeviceType AOSMITH2 = createDeviceType("A.O. Smith", "B2.00");
    public static final IpcdDeviceType ECOWATER = createDeviceType("EcoWater", "WHESCS5");
    public static final IpcdDeviceType SWANN_WIFI_PLUG = createDeviceType("Swann", "IrisWifiPlug");
-   public static final IpcdDeviceType SWANN_WIFI_BATTERY_CAMERA = createDeviceType("Swann", "SWWHD-INTCAM-US");
    public static final IpcdDeviceType GREATSTAR_INDOOR_PLUG = createDeviceType("GreatStar", "plug_indoor" );
    public static final IpcdDeviceType GREATSTAR_OUTDOOR_PLUG = createDeviceType("GreatStar", "plug_outdoor" );
    public static final IpcdDeviceType GENERIC_SWITCH = createDeviceType("Generic", "Switch");
@@ -61,7 +59,6 @@ public enum IpcdDeviceTypeRegistry {
       .put(DEVICE_TYPE_ECOWATER_SOFTENER.toLowerCase(), ImmutableList.of(ECOWATER))
       .put(DEVICE_TYPE_SWANN_WIFI_PLUG.toLowerCase(), ImmutableList.of(SWANN_WIFI_PLUG))
       .put(DEVICE_TYPE_OTHER.toLowerCase(), ImmutableList.of(SWANN_WIFI_PLUG))
-      .put(DEVICE_TYPE_SWANN_WIFI_BATTERY_CAMERA.toLowerCase(), ImmutableList.of(SWANN_WIFI_BATTERY_CAMERA))
       .put(DEVICE_TYPE_GREATSTAR_INDOOR_WIFI_PLUG.toLowerCase(), ImmutableList.of(GREATSTAR_INDOOR_PLUG))
       .put(DEVICE_TYPE_GREATSTAR_OUTDOOR_WIFI_PLUG.toLowerCase(), ImmutableList.of(GREATSTAR_OUTDOOR_PLUG))
       .put(DEVICE_TYPE_GENERIC_CONTACT_SENSOR.toLowerCase(), ImmutableList.of(GENERIC_CONTACT_SENSOR))

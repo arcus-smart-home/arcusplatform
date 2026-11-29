@@ -37,7 +37,6 @@ import com.iris.protocol.ipcd.IpcdProtocol;
 
 public class IpDeviceRegistrationPrompt {
    private static final String OTHER_DEVICE_TYPE = "Other";
-   private static final String SWANN_CAMERA_TYPE = "SwannWifiBatteryCamera";
    private static final String SWANN_PLUG_TYPE = "SwannWifiPlug";
    private static final String GREATSTAR_INDOOR_PLUG_TYPE = "GreatStarIndoorPlug";
    private static final String GREATSTAR_OUTDOOR_PLUG_TYPE = "GreatStarOutdoorPlug";
@@ -160,13 +159,12 @@ public class IpDeviceRegistrationPrompt {
       
       private static String[] getDeviceTypes() {
     	  Set<String> v1DeviceTypes = IpcdProtocol.V1_DEVICE_TYPES;
-    	  String[] types = new String[v1DeviceTypes.size() + 5];
+    	  String[] types = new String[v1DeviceTypes.size() + 4];
     	  types = v1DeviceTypes.toArray(types);
     	  types[v1DeviceTypes.size()] = OTHER_DEVICE_TYPE;
-    	  types[v1DeviceTypes.size() + 1] = SWANN_CAMERA_TYPE;
-    	  types[v1DeviceTypes.size() + 2] = SWANN_PLUG_TYPE;
-    	  types[v1DeviceTypes.size() + 3] = GREATSTAR_INDOOR_PLUG_TYPE;
-    	  types[v1DeviceTypes.size() + 4] = GREATSTAR_OUTDOOR_PLUG_TYPE;
+    	  types[v1DeviceTypes.size() + 1] = SWANN_PLUG_TYPE;
+    	  types[v1DeviceTypes.size() + 2] = GREATSTAR_INDOOR_PLUG_TYPE;
+    	  types[v1DeviceTypes.size() + 3] = GREATSTAR_OUTDOOR_PLUG_TYPE;
     	  return types;
       }
    }
