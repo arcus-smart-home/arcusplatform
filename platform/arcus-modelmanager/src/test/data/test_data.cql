@@ -71,18 +71,6 @@ insert into authorization_grant (entityid, placeid, accountid, accountowner, per
 insert into authorization_grant (entityid, placeid, accountid, accountowner, permissions, placename)values (08300b50-c109-4528-a705-2510a53bcbe7, 6f293fd5-b65b-4a63-a5ed-1309eda1132a, 72e21b60-79e9-4a4d-b099-b963f8ced088, true, {'*:*:*'}, 'My Home');
 
 
-//INSERT INTO device (id, created, modified, state, accountId, placeId, protocolName, protocolId, driverName, driverVersion, driverAddress, protocolAddress, hubId) VALUES
-//  (0a875067-76de-4f1c-82f5-6e0a2f15554e, 1419012584398, 1419012632501, 'online', c24b0e18-3394-4f81-b762-274ba3605ccc, 6f293fd5-b65b-4a63-a5ed-1309eda1122a, 'Ipcd', 'BlackBox-ContactSensor-05102034A7B5', 'IpcdContactSensorDriver', '1.0', 'DRIV:dev:0a875067-76de-4f1c-82f5-6e0a2f15554e', 'PROT:IPCD:3/Z//HH/4XLLVsfu5urezCz0mMA=', null);
-  
-INSERT INTO device_protocolid (id, protocolName, protocolId) VALUES (0a875067-76de-4f1c-82f5-6e0a2f15554e, 'Ipcd', 'BlackBox-ContactSensor-05102034A7B5');
-INSERT INTO device_protocoladdress (id, protocolAddress) VALUES (0a875067-76de-4f1c-82f5-6e0a2f15554e, 'PROT:IPCD:3/Z//HH/4XLLVsfu5urezCz0mMA=');
-
-//INSERT INTO device (id, created, modified, state, accountId, protocolName, protocolId, driverName, driverVersion, driverAddress, protocolAddress, hubId) VALUES
-//  (4f2397e1-1f0f-45ba-abdc-4c1e829fa538, 1419012584398, 1419012632501, 'online', c24b0e18-3394-4f81-b762-274ba3605ccc, 'Ipcd', 'BlackBox-Switch1-123456789', 'IpcdSwitchDriver', '1.0', 'DRIV:dev:4f2397e1-1f0f-45ba-abdc-4c1e829fa538', 'PROT:IPCD:qvIT3SYt1xQKbMPX6qzeHdNJA3U=', null);
-  
-INSERT INTO device_protocolid (id, protocolName, protocolId) VALUES (4f2397e1-1f0f-45ba-abdc-4c1e829fa538, 'Ipcd', 'BlackBox-Switch1-123456789');
-INSERT INTO device_protocoladdress (id, protocolAddress) VALUES (4f2397e1-1f0f-45ba-abdc-4c1e829fa538, 'PROT:IPCD:qvIT3SYt1xQKbMPX6qzeHdNJA3U=');
-
 INSERT INTO hub (id, created, modified, accountId, placeId) VALUES ('ABC-2345', 1419012584398, 1419012584398, c24b0e18-3394-4f81-b762-274ba3605ccc, 6f293fd5-b65b-4a63-a5ed-1309eda1122a);
 
 //INSERT INTO device (id, created, modified, state, accountId, protocolName, protocolId, driverName, driverVersion, driverAddress, protocolAddress, hubId) VALUES

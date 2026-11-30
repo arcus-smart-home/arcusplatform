@@ -196,10 +196,6 @@ public class RoleAuthorizer implements Authorizer {
                return deny("wrongplace", placeId, requestedPlaceId, message);
             }
       		break;
-      		
-   		// FIXME determine what (if any) IPCD requests belong here
-   		
-   		
       	}
    	}
       

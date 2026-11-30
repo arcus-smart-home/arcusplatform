@@ -15,7 +15,6 @@ import com.iris.driver.unit.cucumber.groovy.DeviceCommandBuilder;
 import com.iris.driver.unit.cucumber.groovy.DeviceMessageValidator;
 import com.iris.driver.unit.cucumber.groovy.DriverEventBuilder;
 import com.iris.driver.unit.cucumber.MockGroovyDriverModule.CapturedScheduledEvent;
-import com.iris.driver.unit.cucumber.ipcd.IpcdDriverTestCase
 import com.iris.driver.unit.cucumber.CommandBuilder
 import com.iris.driver.unit.cucumber.zb.ZigbeeDriverTestCase
 import com.iris.driver.unit.cucumber.zw.ZWaveDriverTestCase
@@ -57,14 +56,9 @@ Before("@ZWave") {
     context.setUp()
 }
 
-Before("@IPCD"){
-	context = new IpcdDriverTestCase()
-	context.setUp()
-}
-
 After {
     if (context == null) {
-        throw new IllegalStateException("This feature is not tagged with a protocol. Please add '@ZWave', '@Zigbee' or @IPCD to the first line of the feature file.")
+        throw new IllegalStateException("This feature is not tagged with a protocol. Please add '@ZWave' or '@Zigbee' to the first line of the feature file.")
     }
 
     context.tearDown()
@@ -1078,9 +1072,9 @@ When(~/^with manufacturer code 0x([0-9A-F]{4})$/) { String code ->
  * This is to set the ZWave receive variable or Zigbee attribute with value.
  * The value is use for mocking the IN messages or OUT messages.
  * 
- * When it is IN, parameterName is the ZWave receive variable name or the Zigbee attribute name, IPCD 'value' Json.
+ * When it is IN, parameterName is the ZWave receive variable name or the Zigbee attribute name.
  * 
- * When it is OUT, parameterName is the ZWave send variable name. It is not been applied to Zigbee, IPCD.
+ * When it is OUT, parameterName is the ZWave send variable name. It is not been applied to Zigbee.
  * 
  * The argument parameterValue is the value to be set.
  * 
@@ -1205,10 +1199,6 @@ When(~/^with attribute (\w+) value (\w+)$/) {String attribute, String value ->
  *  	It supports text name, number or hex cluster representation.
  *  	(type) cluster name : onoff, 6, 0x0006
  *      (subType) message type name : ZoneStatusChangeNotification
- *      
- *  IPCD ( refer to IpcdProtocol.java)
- *  	(type) IPCD Command
- *  	(subType) unused arguement filled with a dummy word
  * 
  * EXAMPLE:
  * 	(ZWave)
@@ -1219,10 +1209,6 @@ When(~/^with attribute (\w+) value (\w+)$/) {String attribute, String value ->
  * 	Then the driver should send onoff zclReadAttributes
  * 	Then the driver should send 0x0006 zclReadAttributes
  * 	Then the driver should send 0x0006 1
- * 
- *  (IPCD)
- *  Then the driver should send onEvent command
- *  Then the driver should send onFactoryReset command
  * 
  * STEP : OUT-MESSAGE
  */

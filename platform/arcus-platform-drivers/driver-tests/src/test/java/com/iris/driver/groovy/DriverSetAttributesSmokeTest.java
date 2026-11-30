@@ -43,7 +43,6 @@ import com.iris.driver.DeviceDriverContext;
 import com.iris.driver.PlatformDeviceDriverContext;
 import com.iris.driver.groovy.control.ControlProtocolPlugin;
 import com.iris.driver.groovy.devicesettings.DeviceSettingsPlugin;
-import com.iris.driver.groovy.ipcd.IpcdProtocolPlugin;
 import com.iris.driver.groovy.mock.MockProtocolPlugin;
 import com.iris.driver.groovy.pin.PinManagementPlugin;
 import com.iris.driver.groovy.plugin.GroovyDriverPlugin;
@@ -76,7 +75,6 @@ public class DriverSetAttributesSmokeTest extends GroovyDriverTestCase {
          new ControlProtocolPlugin(),
          new ZWaveProtocolPlugin(),
          new ZigbeeProtocolPlugin(),
-         new IpcdProtocolPlugin(),
          new MockProtocolPlugin(),
          new ReflexPlugin(),
          new PinManagementPlugin(),

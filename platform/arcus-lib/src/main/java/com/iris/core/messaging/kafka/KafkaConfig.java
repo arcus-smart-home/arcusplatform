@@ -24,7 +24,6 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.iris.platform.partition.PartitionConfig;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.util.IrisCollections;
 import com.iris.bootstrap.config.ConfigurationProvider;
 
@@ -38,8 +37,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
    @Named(PartitionConfig.PARAM_PARTITION_MEMBERID) @Inject(optional = true)
    private int memberId = -1;
    
-   @Named("kafka.topic.ipcdtodevice") @Inject(optional = true)
-   private String topicIpcdToDevice = "protocol_ipcdtodevice";
    @Named("kafka.topic.todriver") @Inject(optional = true)
    private String topicToDriver = "protocol_todriver";
    @Named("kafka.topic.tohub") @Inject(optional = true)
@@ -70,7 +67,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
          this.topicProtocols =
                   IrisCollections
                      .<String, String>immutableMap()
-                     .put(IpcdProtocol.NAMESPACE, getTopicIpcdToDevice())
                      .create();
       }
 
@@ -108,15 +104,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
     */
    public void setClusterMemberId(int memberId) {
       this.memberId = memberId;
-   }
-
-   public String getTopicIpcdToDevice() {
-      return topicIpcdToDevice;
-   }
-
-   public KafkaConfig setTopicIpcdToDevice(String topicIpcdToDevice) {
-      this.topicIpcdToDevice = topicIpcdToDevice;
-      return this;
    }
 
    public String getTopicToDriver() {
