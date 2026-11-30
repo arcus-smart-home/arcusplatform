@@ -330,36 +330,6 @@ public class TestDeviceServiceUpgradeDriver extends IrisMockTestCase {
       verify();
    }
 
-   /*
-   @Test
-   public void testUpgradeFromNonExistentToIpcdDriver() throws Exception {
-      // currently on fallback
-      device.setDriverId(new DriverId("NoSuchDriver", Version.fromRepresentation("1.0")));
-
-      // TODO check these captures for the proper state
-      expectLoadDeviceAndState();
-      expectLoadDeviceState();
-      expectSaveDevice();
-      expectReplaceState();
-      replay();
-
-      UpgradeDriverResponse response =
-         uut.upgradeDriver(Address.fromString(device.getAddress()));
-      assertTrue(response.isUpgraded());
-      assertEquals(IpcdBlackboxSwitchDriver.NAME, response.getDriverId().getName());
-
-      {
-         PlatformMessage message = messages.take();
-         assertEquals(Capability.EVENT_VALUE_CHANGE, message.getMessageType());
-         assertEquals(IpcdBlackboxSwitchDriver.NAME, message.getValue().getAttributes().get(DeviceAdvancedCapability.ATTR_DRIVERNAME));
-         assertEquals("1.0", message.getValue().getAttributes().get(DeviceAdvancedCapability.ATTR_DRIVERVERSION));
-      }
-      assertNull(messages.poll());
-
-      verify();
-   }
-   */
-
    private void expectLoadConsumerWithDriver(DeviceDriver driver) {
       device.setDriverId(driver.getDriverId());
       EasyMock

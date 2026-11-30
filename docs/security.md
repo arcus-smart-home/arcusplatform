@@ -63,7 +63,7 @@ When an account is created, the owner gets `accountOwner=true` with `permissions
 
 Each bridge binds one `Authorizer`, chosen by `authz.algorithm`. A client chooses the destination of every message, so authorization has to decide whether that destination is within the session's scope as well as whether the message is allowed.
 
-Clients may only send requests. `IrisNettyMessageUtil` answers a frame with `isRequest=false` with an error before the authorizer runs (session requests such as `SetActivePlace` are handled by the bridge itself before that), because services act on events from hubs, drivers and other services without the checks a request gets. The device service also drops device removal and device info events from a client, and a hub's removal of a device that isn't its own. The IPCD service only takes an add response from the device service and a connected event from ipcd-bridge. Hub and IPCD heartbeats travel on the intraservice bus, which clients can't reach.
+Clients may only send requests. `IrisNettyMessageUtil` answers a frame with `isRequest=false` with an error before the authorizer runs (session requests such as `SetActivePlace` are handled by the bridge itself before that), because services act on events from hubs, drivers and other services without the checks a request gets. The device service also drops device removal and device info events from a client, and a hub's removal of a device that isn't its own. Hub heartbeats travel on the intraservice bus, which clients can't reach.
 
 | Bridge | `authz.algorithm` | Runs |
 |---|---|---|
@@ -103,7 +103,6 @@ It doesn't look at where the destination belongs, so it isn't enough by itself: 
 | Hub registration (`place:RegisterHub`, `place:RegisterHubV2`) | `AbstractRegisterHubHandler`: only the place's account owner, checked against the account before the hub is looked up (`AccountOwnerCheck`, which the API key handlers use too). A place that already has another hub is refused, since pairing, the hub alarm and resyncs each go to a single hub |
 | Rules | `RuleService` — a rule address names its place, which must match the message |
 | Scenes, schedulers, pairing devices | Their handlers |
-| IPCD devices | `IpcdService` |
 | People | `PersonAccess` (see below) |
 | An account's places (`account:ListPlaces`) | `ListPlacesHandler`: anyone with a grant on the account may ask, and a person other than the owner gets only their own places there |
 

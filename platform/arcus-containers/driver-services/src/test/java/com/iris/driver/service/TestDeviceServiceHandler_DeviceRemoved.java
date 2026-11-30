@@ -29,7 +29,6 @@ import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PersonPlaceAssocDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.driver.pin.PlatformPinManager;
 import com.iris.driver.platform.PlatformDriverService;
 import com.iris.driver.service.executor.DriverExecutorRegistry;
@@ -47,7 +46,6 @@ import com.iris.test.Modules;
 
 @Mocks({
    DeviceDAO.class,
-   IpcdDeviceDao.class,
    HubDAO.class,
    PersonDAO.class,
    PersonPlaceAssocDAO.class,

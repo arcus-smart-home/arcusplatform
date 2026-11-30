@@ -92,7 +92,7 @@ public class TestPlatformMessageJsonSerialization {
             DeviceAdvancedCapability.KEY_ADDED.valueOf(new Date()),
             DeviceAdvancedCapability.KEY_DRIVERNAME.valueOf("DriverClass"),
             DeviceAdvancedCapability.KEY_DRIVERVERSION.valueOf("0.0.0"),
-            DeviceAdvancedCapability.KEY_PROTOCOL.valueOf("ipcd"),
+            DeviceAdvancedCapability.KEY_PROTOCOL.valueOf("MOCK"),
             DeviceAdvancedCapability.KEY_SUBPROTOCOL.valueOf("foobar"),
             DeviceConnectionCapability.KEY_LASTCHANGE.valueOf(new Date()),
             DeviceConnectionCapability.KEY_SIGNAL.valueOf(100),
@@ -119,7 +119,7 @@ public class TestPlatformMessageJsonSerialization {
                .buildMessage(
                      cmd,
                      Fixtures.createClientAddress(),
-                     Address.protocolAddress("IPCD", ProtocolDeviceId.hashDeviceId("Blackbox_Switch1_1"))
+                     Address.protocolAddress("MOCK", ProtocolDeviceId.hashDeviceId("Blackbox_Switch1_1"))
                )
                .create();
 
