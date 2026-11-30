@@ -27,14 +27,6 @@ ext.capabilityDir   = '../arcus-model/src/main/resources'
 ext.templateDir     = 'src/main/templates'
 ext.templateName    = 'protocol'
 
-// Support for ipcd messages
-ext.ipcdDefinitionFile = 'src/main/resources/definition/ipcd/ipcd-definition.xml'
-ext.ipcdTemplateName = 'ipcd/message/messages'
-
-// Support for aos adapter
-ext.aosDefinitionFile = 'src/main/resources/definition/ipcd/ipcd-aos.xml'
-ext.aosTemplateName = 'ipcd/adapter/aos'
-
 configurations {
     generator {
         description "Classpath for source generators"
@@ -60,12 +52,7 @@ sourceSets {
 
 dependencies {
    generator project(':common:arcus-model:capability-generator')
-   generator project(':common:protocol-generator')
    generator files(templateDir)
-   generator libraries.jaxb_api
-   generator libraries.jaxb_impl
-   generator libraries.javax_activation_api
-   generator libraries.javax_activation_impl
    generator libraries.slf4jNop
    
    api project(':common:arcus-client')
@@ -202,42 +189,10 @@ task generateSource(type: JavaExec) {
     }
 }
 
-task generateProtocolSource(type: JavaExec) {
-    dependsOn ':common:protocol-generator:jar'
-    inputs.dir templateDir
-
-    def outputDir = file(generatedSrcDir)
-    outputs.dir outputDir
-    classpath = configurations.generator
-    mainClass = 'com.iris.protocol.ipcd.definition.generator.ModelGenerator'
-    args '-t', ipcdTemplateName, '-i', ipcdDefinitionFile, '-o', generatedSrcDir
-
-    doFirst {
-        println "Generating templates from $ipcdTemplateName..."
-    }
-}
-
-task generateAosAdapterSource(type: JavaExec) {
-    dependsOn ':common:protocol-generator:jar'
-    inputs.dir templateDir
-
-    def outputDir = file(generatedSrcDir)
-    outputs.dir outputDir
-    classpath = configurations.generator
-    mainClass = 'com.iris.protocol.ipcd.definition.generator.AosGenerator'
-    args '-t', aosTemplateName, '-i', aosDefinitionFile, '-o', generatedSrcDir
-
-    doFirst {
-        println "Generating templates from $ipcdTemplateName..."
-    }
-}
-
 evaluationDependsOn(':common:arcus-protoc')
 compileJava.dependsOn tasks.getByPath(':common:arcus-protoc:classes')
-generateProtocolSource.dependsOn generateSource
-generateAosAdapterSource.dependsOn generateProtocolSource
 
-compileJava.dependsOn generateZWaveZigbeeSource, generateAosAdapterSource
-compileTestJava.dependsOn generateZWaveZigbeeSource, generateAosAdapterSource
-eclipseClasspath.dependsOn generateZWaveZigbeeSource, generateAosAdapterSource
+compileJava.dependsOn generateZWaveZigbeeSource, generateSource
+compileTestJava.dependsOn generateZWaveZigbeeSource, generateSource
+eclipseClasspath.dependsOn generateZWaveZigbeeSource, generateSource
 

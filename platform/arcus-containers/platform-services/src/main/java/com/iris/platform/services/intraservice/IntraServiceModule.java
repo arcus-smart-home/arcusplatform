@@ -17,13 +17,11 @@ package com.iris.platform.services.intraservice;
 
 import com.iris.bootstrap.guice.AbstractIrisModule;
 import com.iris.platform.services.intraservice.handlers.HubHeartbeatListener;
-import com.iris.platform.services.intraservice.handlers.IpcdHeartbeatListener;
 
 public class IntraServiceModule extends AbstractIrisModule {
    @Override
    protected void configure() {
       bind(HubHeartbeatListener.class).asEagerSingleton();
-      bind(IpcdHeartbeatListener.class).asEagerSingleton();
    }
 }
 

@@ -85,7 +85,6 @@ All containers are built from `arcus/java`, the base image.
 | `platform` | Platform messages (inter-service commands and events) |
 | `protocol_todriver` | Protocol messages routed to driver-services |
 | `protocol_tohub` | Protocol messages routed to hubs |
-| `protocol_ipcdtodevice` | IPCD protocol messages to IP-connected devices |
 | `test` | Test topic |
 
 Provisioning is idempotent — skipped if `/data/install/.eyeris-kafka` exists (use `-f` to force re-run).

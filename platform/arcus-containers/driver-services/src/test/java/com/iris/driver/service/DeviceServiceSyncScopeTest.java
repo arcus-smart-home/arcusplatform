@@ -47,7 +47,6 @@ import com.iris.core.dao.PlaceDAO;
 import com.iris.core.dao.PopulationDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.driver.platform.PlatformDriverService;
 import com.iris.driver.service.executor.DriverExecutorRegistry;
 import com.iris.driver.service.registry.DriverRegistry;
@@ -81,7 +80,6 @@ import com.iris.test.Modules;
 @Mocks({
    DeviceDAO.class,
    HubDAO.class,
-   IpcdDeviceDao.class,
    PersonDAO.class,
    PersonPlaceAssocDAO.class,
    DriverRegistry.class,
@@ -95,7 +93,6 @@ public class DeviceServiceSyncScopeTest extends IrisMockTestCase {
 
    @Inject private DeviceDAO deviceDao;
    @Inject private HubDAO hubDao;
-   @Inject private IpcdDeviceDao ipcdDeviceDao;
    @Inject private PersonDAO personDao;
    @Inject private PersonPlaceAssocDAO personPlaceAssocDao;
    @Inject private DeviceService service;
@@ -123,7 +120,7 @@ public class DeviceServiceSyncScopeTest extends IrisMockTestCase {
    }
 
    private DeviceServiceHandler handler() {
-      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, ipcdDeviceDao, personDao, personPlaceAssocDao, service, driverService);
+      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, personDao, personPlaceAssocDao, service, driverService);
    }
 
    private static Hub hub(String id, UUID place) {

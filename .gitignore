@@ -22,12 +22,10 @@ common/arcus-protoc/out/
 common/arcus-protocol/out/
 common/arcus-reflection/out/
 common/protocol-generator/out/
-common/protocol-generator/src/generated/
 platform/arcus-containers/billing-callback-server/out/
 platform/arcus-containers/client-bridge/out/
 platform/arcus-containers/driver-services/out/
 platform/arcus-containers/hub-bridge/out/
-platform/arcus-containers/ipcd-bridge/out/
 platform/arcus-containers/ivr-callback-server/out/
 platform/arcus-containers/ivr-fallback-server/out/
 platform/arcus-containers/notification-services/out/

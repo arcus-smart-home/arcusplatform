@@ -8,7 +8,6 @@
 |---------|---------|
 | `client-bridge` | WebSocket server for iOS/Android/Web clients; REST product catalog/invitation APIs |
 | `hub-bridge` | Bidirectional protocol gateway between hub hardware and platform |
-| `ipcd-bridge` | IPCD (Iris Protocol for Communication and Devices) edge protocol bridge |
 
 **Core Platform Services:**
 
@@ -47,9 +46,8 @@
 | `arcus-subscriptions` | User subscription plans and feature entitlements |
 | `arcus-hubsession` | WebSocket session management for hub connections |
 | `arcus-modelmanager` | Cassandra schema versioning CLI — applies XML-based changelogs to 3 keyspaces |
-| `arcus-platform-drivers` | Cucumber/BDD driver test infrastructure (Zigbee, Z-Wave, IPCD command builders) |
+| `arcus-platform-drivers` | Cucumber/BDD driver test infrastructure (Zigbee, Z-Wave command builders) |
 | `arcus-test` | Common test fixtures, Cassandra Unit support, Guice test bootstrap (`IrisTestCase`, `IrisMockTestCase`) |
-| `ipcd-common` | IPCD protocol Netty handlers |
 
 ---
 
@@ -101,7 +99,6 @@ Groovy DSL scripts in `driver-services/src/main/resources/`.
 **Naming convention:** `{PROTOCOL}_{Vendor}_{Device}_{Major}_{Minor}.driver`
 - `ZB_` — Zigbee (ZSmartSystems)
 - `ZW_` — Z-Wave (OpenHAB binding)
-- `IPCD_` — Iris Protocol for Communication and Devices
 - `MOCK_` — Test/simulator drivers
 
 See [driver-model.md](driver-model.md) and [driver-execution.md](driver-execution.md) for full details.

@@ -20,48 +20,12 @@ sourceSets.main.java.srcDirs += genSrcMain
 
 genSrcMain.mkdirs()
 
-// Support for ipcd binding generation
-ext.generatedSrcDir = genSrcMain
-ext.templateDir     = 'src/main/templates'
-ext.ipcdDefinitionFile = '../../arcus-protocol/src/main/resources/definition/ipcd/ipcd-definition.xml'
-ext.templateName    = 'ipcd/binding/bindings'
-
-configurations {
-    generator {
-        description "Classpath for source generators"
-        transitive true
-    }
-}
-
 dependencies {
-    generator project(':common:protocol-generator')
-    generator files(templateDir)
-    generator libraries.jaxb_api
-    generator libraries.jaxb_impl
-    generator libraries.javax_activation_api
-    generator libraries.javax_activation_impl
-   
     api project(':common:arcus-drivers:drivers-common')
     api project(':common:arcus-protoc-runtime')
     api project(':common:arcus-protoc').sourceSets.main.output
 
     implementation libraries.groovy
-}
-
-sourceSets {
-    main {
-        java {
-            srcDir generatedSrcDir
-        }
-    }
-    
-    // load it up as a source folder in eclipse,
-    // but don't include in the jar
-    generator {
-       resources {
-          srcDir templateDir
-       }
-    }
 }
 
 task generateZigbeeZclBindings(type:JavaExec) {
@@ -162,29 +126,9 @@ task generateZigbeeBindings {
 
 
 
-task generateIpcdSource(type: JavaExec) {
-    dependsOn ':common:protocol-generator:jar', cleanGeneratedSource
-    inputs.dir templateDir
-
-    // No outputs.dir: the Zigbee binding tasks write to the same folder
-    // without declaring it. On a checkout with no task history, Gradle
-    // deletes undeclared files in a task's output folder before running it,
-    // so if this task ran after generateZigbeeZclBindings the ZCL bindings
-    // were lost and compileJava failed. cleanGeneratedSource empties the
-    // folder on every build, so this task was never up to date anyway.
-    def outputDir = file(generatedSrcDir)
-    classpath = configurations.generator
-    mainClass = 'com.iris.protocol.ipcd.definition.generator.ModelGenerator'
-    args '-t', templateName, '-i', ipcdDefinitionFile, '-o', genSrcMain
-
-    doFirst {
-        outputDir.mkdirs()
-        println "Generating templates from $templateName..."
-    }
-}
-
 task generateSource() {
-    dependsOn generateIpcdSource
+    // empty the folder on every build, so bindings from removed sources don't linger
+    dependsOn cleanGeneratedSource
     dependsOn generateZigbeeBindings
 }
 

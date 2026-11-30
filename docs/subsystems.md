@@ -546,7 +546,7 @@ State machine managing device pairing workflows.
 - `GetKitInformationRequest` — Kit device information
 - `GetS2PinRequest`, `SubmitS2Pin`, `CancelS2Pin` — Z-Wave S2 PIN entry, see [zwave-s2-pin-pairing.md](zwave-s2-pin-pairing.md)
 
-**Protocols:** ZigBee, Z-Wave, WiFi, Bluetooth, IPCD, OAuth
+**Protocols:** ZigBee, Z-Wave, WiFi, Bluetooth, OAuth
 
 **Kit Support:** Maps ZigBee EUI-64 IDs to protocol addresses via `ManufactureKittingDao`.
 

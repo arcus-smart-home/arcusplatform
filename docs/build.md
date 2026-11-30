@@ -232,21 +232,14 @@ Reads capability XML and produces:
 - Platform message/event classes (`platform-messages`)
 - Client model classes (`platform-client`, published as `platform-client-all.jar` shadow JAR)
 
-### 3. IPCD Protocol Generation
-
-**Source:** `common/arcus-protocol/src/main/resources/definition/ipcd/`
-**Generator:** `common/protocol-generator/` (JAXB/XJC + Handlebars)
-
-XML schema → JAXB Java bindings for the IP-connected device protocol.
-
-### 4. Groovy Driver Bindings
+### 3. Groovy Driver Bindings
 
 **Source:** Generated protocol classes
 **Generator:** Part of `arcus-protoc`
 
 Produces Groovy DSL binding stubs (`groovy-bindings/`) that driver authors use in `.driver` files.
 
-### 5. Driver Compilation
+### 4. Driver Compilation
 
 **Source:** `platform/arcus-containers/driver-services/src/main/resources/*.driver`
 **Generator:** `common/arcus-drivers/reflex-generator/` (Shadow JAR)

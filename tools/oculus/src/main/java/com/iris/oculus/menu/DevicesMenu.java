@@ -46,7 +46,6 @@ public class DevicesMenu extends BaseComponentWrapper<JMenu> {
    protected JMenu createComponent() {
       JMenu menu = new JMenu(label);
       menu.add(new JMenuItem(controller.actionCreateMockDevice()));
-      menu.add(new JMenuItem(controller.actionRegisterIpDevice()));
       menu.add(new JMenuItem(Actions.build("Pairing Wizard", pairingController::showPairingWizard)));
       menu.add(new JMenuItem(Actions.build("Pairing Cart", pairingController::showPairingCart)));
       menu.add(new JMenuItem(controller.actionReload()));

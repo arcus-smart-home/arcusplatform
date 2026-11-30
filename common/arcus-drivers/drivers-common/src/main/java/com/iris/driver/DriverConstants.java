@@ -106,7 +106,7 @@ public interface DriverConstants {
    public static final AttributeDefinition DEVADV_ATTR_DEF_PROTOCOL = new AttributeDefinition(
          DEVADV_ATTR_PROTOCOL,
          EnumSet.of(AttributeFlag.READABLE),
-         "Protocol supported by the device; should initially be one of (zwave, zigbee, alljoyn, ipcd)",
+         "Protocol supported by the device; should initially be one of (zwave, zigbee, alljoyn)",
          null,
          StringType.INSTANCE);
 
