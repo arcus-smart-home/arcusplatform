@@ -15,11 +15,10 @@
  */
 package com.iris.agent.spy;
 
-import javax.servlet.http.HttpServletRequest;
-
 import com.google.common.base.Function;
+import com.iris.agent.http.HttpServerRequest;
 
-public interface SpyPlugIn extends Function<HttpServletRequest, Object> {
+public interface SpyPlugIn extends Function<HttpServerRequest, Object> {
       
    boolean showLink();
    

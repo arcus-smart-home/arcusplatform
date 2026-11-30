@@ -15,14 +15,13 @@
  */
 package com.iris.agent.zwave.spy;
 
-import javax.servlet.http.HttpServletRequest;
-
+import com.iris.agent.http.HttpServerRequest;
 import com.iris.agent.spy.SpyPlugIn;
 
 public class ZWSerialDumpPlugin implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
+   public Object apply(HttpServerRequest input) {
       StringBuffer sb = new StringBuffer();
       ZWSpy.INSTANCE.getZipMessagesAscending().forEach(m -> sb.append(m).append("\n"));
       return sb.toString();

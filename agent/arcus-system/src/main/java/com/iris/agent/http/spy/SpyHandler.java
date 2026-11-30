@@ -13,18 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.iris.agent.http.servlet;
+package com.iris.agent.http.spy;
 
 import com.iris.agent.spy.SpyService;
 
-public class SpyServlet extends AbstractSpyServlet {
-   private static final long serialVersionUID = -8339237275174978535L;
-   
+public class SpyHandler extends AbstractSpyHandler {
    public static final String LOAD_PAGE = "load";
    public static final String PLAT_MSG_PAGE = "platmsg";
    public static final String LED_PAGE = "led";
-   
-   public SpyServlet() {
+
+   public SpyHandler() {
       addDefaultPage(r -> {
          return render("spy", SpyService.INSTANCE.getContext());
       });

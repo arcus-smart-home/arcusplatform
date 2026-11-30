@@ -51,7 +51,5 @@ dependencies {
 
    api libraries.rxjava
    api libraries.rxjava_async
-
-   api libraries.jetty_servlet
 }
 
