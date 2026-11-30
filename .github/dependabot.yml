@@ -30,9 +30,6 @@ updates:
     commit-message:
       prefix: "deps"
     ignore:
-      # Closed-source jar vendored in libs/, not published to any repository.
-      - dependency-name: "ipcd-lib:ipcd-lib"
-
       # Cucumber is frozen at 6.10.4 because io.cucumber:cucumber-groovy was
       # discontinued: its last release is 6.10.4 (June 2021) and there is no
       # 7.x or 8.x artifact at all. cucumber-junit and cucumber-java have to
