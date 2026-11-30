@@ -38,7 +38,6 @@ dependencies {
 
    runtimeOnly project(":agent:arcus-agent")
    runtimeOnly project(":agent:arcus-hal:arcus-hal-hub-v2")
-   runtimeOnly libraries.ipcd
 }
 
 mainClassName = 'com.iris.agent.IrisAgent'
