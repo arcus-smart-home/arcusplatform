@@ -15,17 +15,16 @@
  */
 package com.iris.agent.zwave.spy;
 
-import javax.servlet.http.HttpServletRequest;
-
-import com.iris.agent.http.servlet.SpyApiServlet;
+import com.iris.agent.http.HttpServerRequest;
+import com.iris.agent.http.spy.SpyApiHandler;
 import com.iris.agent.spy.SpyPlugIn;
 import com.iris.agent.zwave.ZWServices;
 
 public class LoadNodesSpyPlugin implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
-      return SpyApiServlet.pack(ZWServices.INSTANCE.getNetwork().displayNodes());
+   public Object apply(HttpServerRequest input) {
+      return SpyApiHandler.pack(ZWServices.INSTANCE.getNetwork().displayNodes());
    }
 
    @Override
