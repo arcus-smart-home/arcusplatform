@@ -30,7 +30,7 @@ The Arcus platform uses Gradle 8.12 with a multi-project build spanning ~86 subp
 ./gradlew test
 
 # Start infrastructure (ZooKeeper, Kafka, Cassandra) + schema migration
-./gradlew :platform:arcus-khakis:startPlatform
+./gradlew :khakis:startPlatform
 
 # Start a platform service
 ./gradlew :platform:arcus-containers:driver-services:startService
@@ -39,7 +39,7 @@ The Arcus platform uses Gradle 8.12 with a multi-project build spanning ~86 subp
 ./gradlew :platform:arcus-containers:driver-services:stopService
 
 # Build Docker images
-./gradlew :platform:arcus-khakis:distDocker
+./gradlew :khakis:distDocker
 
 # Run Oculus debug tool
 ./gradlew :tools:oculus:run
@@ -278,20 +278,20 @@ See [tools.md](tools.md#arcus-captools) for details.
 
 ```bash
 # Build infrastructure images (ZooKeeper, Kafka, Cassandra, base Java)
-./gradlew :platform:arcus-khakis:distDocker
+./gradlew :khakis:distDocker
 
 # Start infrastructure + run schema migrations
-./gradlew :platform:arcus-khakis:startPlatform
+./gradlew :khakis:startPlatform
 
 # Stop infrastructure
-./gradlew :platform:arcus-khakis:stopPlatform
+./gradlew :khakis:stopPlatform
 ```
 
 ### Infrastructure Containers
 
 | Container | Base | Key Ports |
 |-----------|------|-----------|
-| `arcus/java` | Temurin JRE matching the build JDK, default 21 (Debian Bookworm) | — (base image) |
+| `arcus/java` | Temurin JRE matching the build JDK, default 21 (Debian Trixie) | — (base image) |
 | `arcus/zookeeper` | arcus/java | 2181, 2888, 3888 |
 | `arcus/kafka` | arcus/java (Kafka 2.8.2, Scala 2.12) | 9092 |
 | `arcus/cassandra` | arcus/java (Cassandra 4.0.21) | 9042, 9160, 7000, 7199 |

@@ -18,7 +18,7 @@ Java IoT platform (Iris by Lowe's fork). Gradle 8.12, Java 11/17/21 (agent + com
 ./gradlew jar                                # Build all
 ./gradlew test                               # Run all tests
 ./gradlew :platform:arcus-lib:test           # Test one module
-./gradlew :platform:arcus-khakis:startPlatform  # Start Docker infra
+./gradlew :khakis:startPlatform              # Start Docker infra
 ```
 
 Gradle must run on JDK 11, 17, or 21; on a newer JDK it fails with either the Arcus version error or `Unsupported class file major version`. On macOS, select one with `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`.

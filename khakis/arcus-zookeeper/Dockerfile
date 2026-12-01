@@ -1,4 +1,7 @@
-ARG ZOOKEEPER_VERSION=3.9.6
+ARG ZOOKEEPER_VERSION=3.9.7
+# SHA-256 of apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz. Change it with
+# the version, after checking the new tarball against Apache's .sha512 and .asc.
+ARG ZOOKEEPER_SHA256=d87db41fc53cf06966497489be6ee604b9bbd5f53871183a252371db75f7617c
 
 # Download and unpack Apache Zookeeper in a throwaway stage, so curl and its
 # libraries never reach the published image.
@@ -15,12 +18,14 @@ RUN \
     apt-get install -y --no-install-recommends ca-certificates curl
 # Declared after the apt step so a version bump doesn't rerun it.
 ARG ZOOKEEPER_VERSION
+ARG ZOOKEEPER_SHA256
 RUN \
     curl -fL --no-progress-meter --retry 5 --retry-all-errors --retry-delay 30 \
         --retry-max-time 900 --connect-timeout 90 \
         --speed-limit 262144 --speed-time 90 --max-time 420 \
         -o /tmp/zookeeper.tar.gz \
         https://archive.apache.org/dist/zookeeper/zookeeper-${ZOOKEEPER_VERSION}/apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz && \
+    echo "${ZOOKEEPER_SHA256}  /tmp/zookeeper.tar.gz" | sha256sum -c - && \
     mkdir /dist && \
     tar xfz /tmp/zookeeper.tar.gz -C /dist && \
     mv /dist/apache-zookeeper-${ZOOKEEPER_VERSION}-bin /dist/zookeeper-${ZOOKEEPER_VERSION}

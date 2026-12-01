@@ -112,7 +112,7 @@ export JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64
 $ cd # go to your home dir
 $ git clone https://github.com/arcus-smart-home/arcusplatform.git
 $ cd arcusplatform
-$ ./gradlew :platform:arcus-khakis:startPlatform
+$ ./gradlew :khakis:startPlatform
 $ ./gradlew startService
 ```
 
