@@ -138,7 +138,7 @@ In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in
 |------|-------------|
 | `distDocker` | Build all infrastructure Docker images (calls `bin/build.sh`) |
 | `startPlatformContainers` | Build the images, then start the containers and provision them (calls `bin/start.sh`) |
-| `startPlatform` | Start infrastructure + run schema migrations (`startPlatformContainers` + `:platform:arcus-modelmanager:run`) |
+| `startPlatform` | Start infrastructure + install the platform and history schemas (`startPlatformContainers` + `:platform:arcus-modelmanager:run-platform` and `run-history`) |
 | `stopPlatform` | Stop and delete the containers (calls `bin/stop.sh`) |
 | `tagDocker` | Tag images for registry (calls `bin/tag.sh`) |
 | `pushDocker` | Push images to registry (depends on `tagDocker`, calls `bin/push.sh`) |

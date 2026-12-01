@@ -26,7 +26,9 @@ task startPlatformContainers(type: Exec) {
     commandLine 'bin/start.sh'
 }
 
-task startPlatform(dependsOn: ['startPlatformContainers', ':platform:arcus-modelmanager:run']) {
+// The schema tasks, not modelmanager's run: run has no modelmanager.home, so it
+// fails once they're done.
+task startPlatform(dependsOn: ['startPlatformContainers', ':platform:arcus-modelmanager:run-platform', ':platform:arcus-modelmanager:run-history']) {
 }
 
 task stopPlatform(type: Exec) {
