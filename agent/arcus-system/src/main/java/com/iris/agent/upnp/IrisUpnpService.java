@@ -82,10 +82,7 @@ public final class IrisUpnpService {
       inets = getInets();
       uuid = upnpUuid;
 
-		HttpServer.Context ctx = HttpServer.registerContext("/upnp");
-		IrisUpnpServlet servlet = new IrisUpnpServlet();
-
-		ctx.addServlet("/*", servlet);
+		HttpServer.registerPrefix("/upnp", new IrisUpnpHandler());
    }
 
    private IrisUpnpService() {
