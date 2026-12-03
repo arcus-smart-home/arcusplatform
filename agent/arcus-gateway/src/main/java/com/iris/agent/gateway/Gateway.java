@@ -309,14 +309,20 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
    @Override
    @Nullable
    public Object recv(Port port, PlatformMessage message) throws Exception {
-      GatewayConnection conn = currentConnection.get();
+      sendOrQueue(currentConnection.get(), queue, message);
+      return null;
+   }
+
+   static void sendOrQueue(@Nullable GatewayConnection conn, GatewayOutboundQueue queue, PlatformMessage message) {
       if (conn == null || !conn.send(message)) {
          if (!queue.queueIfNeeded(message)) {
             log.trace("no gateway connection, dropping message: {}", message);
+         } else if (conn != null && conn.isAuthorized()) {
+            // The connection was authorized after the send failed, so the drain
+            // on authorization may have run before this was queued.
+            sendQueued(conn, queue);
          }
       }
-
-      return null;
    }
 
    @Override
@@ -481,6 +487,22 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       @Override public void onCompleted() { }
    }
    
+   private static void sendQueued(GatewayConnection conn, GatewayOutboundQueue queue) {
+      long time = System.nanoTime();
+      while (true) {
+         Object message = queue.take(time);
+         if (message == null) {
+            break;
+         }
+
+         if (message instanceof PlatformMessage) {
+            conn.send((PlatformMessage)message);
+         } else if (message instanceof ProtocolMessage) {
+            conn.send((ProtocolMessage)message);
+         }
+      }
+   }
+
    private final class HandleAuthorizedEvent implements rx.Observer<PlatformMessage> {
       private final GatewayConnection conn;
 
@@ -491,21 +513,7 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       @Override
       public void onNext(@Nullable PlatformMessage authorized) {
          pingSender.markAuthorized();
-
-         long time = System.nanoTime();
-         while (true) {
-            Object message = queue.take(time);
-            if (message == null) {
-               break;
-            }
-      
-            if (message instanceof PlatformMessage) {
-               conn.send((PlatformMessage)message);
-            } else if (message instanceof ProtocolMessage) {
-               conn.send((ProtocolMessage)message);
-            }
-         }
-
+         sendQueued(conn, queue);
          LifeCycleService.setState(LifeCycle.AUTHORIZED);
       }
 

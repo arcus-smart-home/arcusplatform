@@ -123,6 +123,10 @@ class GatewayHandler extends SimpleChannelInboundHandler<Object> {
       return connected && hctx != null && hctx.channel() != null && hctx.channel().isOpen();
    }
    
+   boolean isAuthorized() {
+      return authorized.get();
+   }
+
    long timeSinceLastPlatformMessage(TimeUnit unit) {
       return unit.convert(System.nanoTime() - lastPlatformMsg, TimeUnit.NANOSECONDS);
    }
