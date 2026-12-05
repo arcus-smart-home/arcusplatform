@@ -9,6 +9,7 @@
 | `client-bridge` | WebSocket server for iOS/Android/Web clients; REST product catalog/invitation APIs |
 | `hub-bridge` | Bidirectional protocol gateway between hub hardware and platform |
 | `ipcd-bridge` | IPCD (Iris Protocol for Communication and Devices) edge protocol bridge |
+| `api-bridge` | WebSocket server for API key clients (automation and integrations); see [api-bridge.md](api-bridge.md) |
 
 **Core Platform Services:**
 
@@ -21,7 +22,7 @@
 | `scheduler-service` | Schedules timed events, reminders, and recurring tasks |
 | `history-service` | Records device state changes and events for historical replay |
 | `notification-services` | Multi-channel notifications: phone calls (Twilio), email (Mailgun), push (APNS), webhooks |
-| `metrics-server` | Metrics collection and aggregation (Prometheus-compatible) |
+| `metrics-server` | Reads the services' metrics from the `metrics` Kafka topic and writes them to KairosDB |
 
 **IVR:**
 
@@ -46,7 +47,7 @@
 | `arcus-security` | Shiro-based authentication/authorization with Cassandra-backed DAOs |
 | `arcus-subscriptions` | User subscription plans and feature entitlements |
 | `arcus-hubsession` | WebSocket session management for hub connections |
-| `arcus-modelmanager` | Cassandra schema versioning CLI — applies XML-based changelogs to 3 keyspaces |
+| `arcus-modelmanager` | Cassandra schema versioning CLI — applies XML-based changelogs to the primary and `history` keyspaces |
 | `arcus-platform-drivers` | Cucumber/BDD driver test infrastructure (Zigbee, Z-Wave, IPCD command builders) |
 | `arcus-test` | Common test fixtures, Cassandra Unit support, Guice test bootstrap (`IrisTestCase`, `IrisMockTestCase`) |
 | `ipcd-common` | IPCD protocol Netty handlers |
@@ -64,7 +65,7 @@ Client Request (WebSocket)
   → Target service (e.g., driver-services)
       → Handler (subclass of AbstractPlatformMessageHandler)
       → Cassandra write / device command
-  → Response published back to Kafka reply topic
+  → Response published back to the `platform` Kafka topic
   → client-bridge → client
 ```
 
@@ -77,20 +78,20 @@ Client Request (WebSocket)
 
 ---
 
-## Cassandra Schema (3 Keyspaces)
+## Cassandra Schema
 
 Managed by `arcus-modelmanager` using XML changelog files (similar to Liquibase).
 
 | Keyspace | Data |
 |----------|------|
-| `platform` | Places, people, devices, rules, scenes, scheduler, subsystem state, authorization grants, pairing |
-| `history` | Device attribute change history and event analytics, partitioned by time for retention |
+| `dev` (default; set with `cassandra.keyspace`) | Places, people, devices, rules, scenes, scheduler, subsystem state, authorization grants, pairing |
+| `history` | Device attribute change history and event analytics, time-ordered with TTLs for retention |
 
 ```bash
-./gradlew :platform:arcus-modelmanager:run   # Apply schema migrations
+./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history   # Apply schema migrations
 ```
 
-Changelog files: `arcus-modelmanager/src/main/resources/changelogs/*.xml` (platform) and `arcus-modelmanager/src/dist/history-resources/changelogs/*.xml`
+Changelog files: `arcus-modelmanager/src/main/resources/changelogs/*.xml` (primary keyspace) and `arcus-modelmanager/src/dist/history-resources/changelogs/*.xml` (history)
 
 ---
 
@@ -99,8 +100,8 @@ Changelog files: `arcus-modelmanager/src/main/resources/changelogs/*.xml` (platf
 Groovy DSL scripts in `driver-services/src/main/resources/`.
 
 **Naming convention:** `{PROTOCOL}_{Vendor}_{Device}_{Major}_{Minor}.driver`
-- `ZB_` — Zigbee (ZSmartSystems)
-- `ZW_` — Z-Wave (OpenHAB binding)
+- `ZB_` — Zigbee
+- `ZW_` — Z-Wave
 - `IPCD_` — Iris Protocol for Communication and Devices
 - `MOCK_` — Test/simulator drivers
 
@@ -114,4 +115,4 @@ See [driver-model.md](driver-model.md) and [driver-execution.md](driver-executio
 - `arcus-prodcat/src/main/resources/schema/pairing_1.0.0.xsd` — Device pairing metadata schema
 - `arcus-lib/src/main/resources/schema/ota/device-ota-firmware.xsd` — OTA firmware format
 - `arcus-lib/src/main/resources/firmware.xsd` — Firmware version definitions
-- `notification-services/src/main/resources/*-notification-messages.properties` — Message templates per channel (email, SMS, push, APNS)
+- `notification-services/src/main/resources/*-notification-messages.properties` — Message templates per channel (email, APNS, GCM, log)

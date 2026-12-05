@@ -46,7 +46,6 @@ Start by deploying the following:
 #### Platform (services)
 The following services are critical to basic user functionality:
 
-* ui-service - shows the arcus web ui. Alternatively, you can run the nodejs server outside of a container.
 * client-bridge - hosts the main websocket server that users connect to (via web or mobile client)
 * platform-services - used to handle account registration and and other shared tasks
 * subsystem-service - used for a lot of functionality, including alarms, door locks, light switches, etc.
@@ -112,16 +111,18 @@ export JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64
 $ cd # go to your home dir
 $ git clone https://github.com/arcus-smart-home/arcusplatform.git
 $ cd arcusplatform
-$ ./gradlew :khakis:startPlatform
+$ ./gradlew :khakis:startPlatform   # build the arcus/* images, start ZooKeeper, Cassandra and Kafka, apply the schemas
 $ ./gradlew startService
 ```
 
+`./gradlew :khakis:stopPlatform` stops ZooKeeper, Cassandra and Kafka again. See [khakis.md](khakis.md) for details.
+
 Any known issues are documented as GitHub issues on https://github.com/arcus-smart-home/arcusplatform/issues
 
-Other gradle jobs can be listed with
+Other gradle tasks can be listed with
 
 ```
-$ ./gradlew jobs
+$ ./gradlew tasks
 ```
 
 You'll need to get at least the following services up to reach a usable system:
