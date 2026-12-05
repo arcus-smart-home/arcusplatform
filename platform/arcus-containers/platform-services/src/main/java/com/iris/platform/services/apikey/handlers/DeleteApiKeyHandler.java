@@ -33,6 +33,7 @@ import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.service.ApiKeyService;
 import com.iris.messages.model.Place;
+import com.iris.platform.services.AccountOwnerCheck;
 import com.iris.security.apikey.ApiKey;
 
 @Singleton
@@ -58,7 +59,7 @@ public class DeleteApiKeyHandler implements ContextualRequestMessageHandler<Plac
 
    @Override
    public MessageBody handleRequest(Place context, PlatformMessage msg) {
-      AccountOwnerCheck.requireAccountOwner(accountDao, context, msg);
+      AccountOwnerCheck.requireAccountOwner(accountDao, context, msg, "manage API keys");
 
       MessageBody body = msg.getValue();
 
