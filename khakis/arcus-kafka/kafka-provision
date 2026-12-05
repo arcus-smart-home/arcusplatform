@@ -43,13 +43,11 @@ export KAFKA_JVM_PERFORMANCE_OPTS="-client -Djava.awt.headless=true"
 RESULT=0	
 echo "Creating Kafka Topics..."
 
-"${KAFKA_HOME}/bin/kafka-topics.sh" --zookeeper "${ZOOKEEPER}" --create --partitions 32 --replication-factor ${KAFKA_REPLICATION} --topic "protocol_ipcdtodevice" & PID0=$!
 "${KAFKA_HOME}/bin/kafka-topics.sh" --zookeeper "${ZOOKEEPER}" --create --partitions 32 --replication-factor ${KAFKA_REPLICATION} --topic "protocol_todriver" & PID1=$!
 "${KAFKA_HOME}/bin/kafka-topics.sh" --zookeeper "${ZOOKEEPER}" --create --partitions 32 --replication-factor ${KAFKA_REPLICATION} --topic "protocol_tohub" & PID2=$!
 "${KAFKA_HOME}/bin/kafka-topics.sh" --zookeeper "${ZOOKEEPER}" --create --partitions 32 --replication-factor ${KAFKA_REPLICATION} --topic "platform" & PID3=$!
 "${KAFKA_HOME}/bin/kafka-topics.sh" --zookeeper "${ZOOKEEPER}" --create --partitions 32 --replication-factor ${KAFKA_REPLICATION} --topic "test" & PID4=$!
 
-wait $PID0; RESULT=$(($RESULT | $?))
 wait $PID1; RESULT=$(($RESULT | $?))
 wait $PID2; RESULT=$(($RESULT | $?))
 wait $PID3; RESULT=$(($RESULT | $?))

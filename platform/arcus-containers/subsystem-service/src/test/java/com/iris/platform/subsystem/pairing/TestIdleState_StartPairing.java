@@ -40,20 +40,6 @@ public class TestIdleState_StartPairing extends PairingSubsystemTestCase {
 	}
 	
 	@Test
-	public void testStartPairingCloudDevice() {
-		expectLoadProductAndReturn(productIpcd()).times(2);
-		replay();
-		
-		MessageBody response = startPairing().get();
-		assertEquals(StartPairingResponse.NAME, response.getMessageType());
-		assertEquals(StartPairingResponse.MODE_CLOUD, StartPairingResponse.getMode(response));
-		// FIXME validate form
-		// FIXME validate steps
-		
-		assertPairingStepsCloud(productAddress);
-	}
-
-	@Test
 	public void testStartPairingOauthDevice() {
 		expectLoadProductAndReturn(productOauth()).times(2);
 		replay();

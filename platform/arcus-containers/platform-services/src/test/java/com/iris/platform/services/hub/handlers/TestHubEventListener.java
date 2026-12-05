@@ -697,7 +697,7 @@ public class TestHubEventListener extends IrisMockTestCase {
    private Device createUniqueProtocolIdDevice(){
       Device device = Fixtures.createDevice();
       device.setProtocolid((UUID.randomUUID().toString()));
-      device.setProtocolAddress(Address.protocolAddress("Ipcd", ProtocolDeviceId.hashDeviceId(device.getProtocolid())).getRepresentation());
+      device.setProtocolAddress(Address.protocolAddress("MOCK", ProtocolDeviceId.hashDeviceId(device.getProtocolid())).getRepresentation());
       return device;
    }
 

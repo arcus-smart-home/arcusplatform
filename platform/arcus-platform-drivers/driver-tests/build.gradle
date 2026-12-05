@@ -108,7 +108,6 @@ task cucumber(type: JavaExec, dependsOn: compileCucumberGroovy) {
 	else {
 		cukeArgs << 'src/cucumber/resources/com/iris/driver/unit/zw'
 		cukeArgs << 'src/cucumber/resources/com/iris/driver/unit/zb'
-		cukeArgs << 'src/cucumber/resources/com/iris/driver/unit/ipcd'
 	}
 	//println cukeArgs
 	//println allJvmArgs

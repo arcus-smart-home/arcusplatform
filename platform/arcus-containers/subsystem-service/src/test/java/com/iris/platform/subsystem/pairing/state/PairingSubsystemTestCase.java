@@ -54,10 +54,8 @@ import com.iris.messages.model.Model;
 import com.iris.messages.model.SimpleModel;
 import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.model.test.ModelFixtures;
-import com.iris.messages.service.BridgeService.RegisterDeviceRequest;
 import com.iris.platform.manufacture.kitting.dao.ManufactureKittingDao;
 import com.iris.platform.pairing.PairingDeviceDao;
-import com.iris.platform.subsystem.pairing.BridgePairingInfo;
 import com.iris.platform.subsystem.pairing.PairingConfig;
 import com.iris.platform.subsystem.pairing.PairingSubsystem;
 import com.iris.platform.subsystem.pairing.PairingUtils;
@@ -109,10 +107,6 @@ public class PairingSubsystemTestCase extends SubsystemTestCase<PairingSubsystem
       commit();
    }
    
-   protected void stageFactoryResetIpcd() throws Exception {
-      stageFactoryReset(PairingSubsystemCapability.PAIRINGMODE_IDLE);
-   }
-
    protected Model stageFactoryResetHub() throws Exception {
       Model hub = addModel(ModelFixtures.buildHubAttributes().put(HubCapability.ATTR_STATE, HubCapability.STATE_NORMAL).create());
       stageFactoryReset(PairingSubsystemCapability.PAIRINGMODE_IDLE);
@@ -150,15 +144,6 @@ public class PairingSubsystemTestCase extends SubsystemTestCase<PairingSubsystem
       context.model().setSearchProductAddress(productAddress);
       PairingStateMachine.get(context).transition(PairingStateName.Searching.name());
       commit();
-   }
-
-   protected void stageSearchingIpcd() throws Exception {
-      BridgePairingInfo info = new BridgePairingInfo();
-      info.setAddress(Address.fromString("BRDG::IPCD"));
-      info.setMessage(RegisterDeviceRequest.NAME);
-      info.setAttributes(ProductFixtures.ipcdForm());
-      PairingUtils.setBridgePairingInfo(context, info);
-      stageSearching(PairingSubsystemCapability.PAIRINGMODE_CLOUD, productAddress, false);
    }
 
    protected Model stageSearchingHub() throws Exception {
@@ -285,21 +270,11 @@ public class PairingSubsystemTestCase extends SubsystemTestCase<PairingSubsystem
       assertContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of(UnpairingRequestRequest.ATTR_ACTIONTYPE, UnpairingRequestRequest.ACTIONTYPE_STOP_UNPAIRING));
    }
 
-   protected void assertBridgePairingRequest(SendAndExpect pairingRequest) {
-      assertEquals(Address.fromString("BRDG::IPCD"), pairingRequest.getRequestAddress());
-      assertEquals(RegisterDeviceRequest.NAME, pairingRequest.getMessage().getMessageType());
-      assertEquals(ProductFixtures.ipcdForm(), pairingRequest.getMessage().getAttributes().get(RegisterDeviceRequest.ATTR_ATTRS));
-   }
-
    protected ProductCatalogEntryBuilder productBuilder() {
       return ProductFixtures.buildProduct().withId("test");
    }
 
    protected ProductCatalogEntry productBridged() { return productBuilder().bridged().build(); }
-   
-   protected ProductCatalogEntry productIpcd() {
-      return productBuilder().ipcd().build();
-   }
    
    protected ProductCatalogEntry productOauth() {
       return productBuilder().oauth().build();

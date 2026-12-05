@@ -13,12 +13,11 @@ Shared between the platform and agent. Contains the core messaging framework, co
 | `arcus-model/platform-messages` | Platform | Generated platform message/event classes (uses "platform" template) |
 | `arcus-model/platform-client` | External/Tools | Standalone client library; published as `platform-client-all.jar` (shadowJar) for Oculus, Android SDK |
 | `arcus-model/model-query` | Platform | ANTLR 4 query DSL for model inspection |
-| `arcus-protocol` | Both | IRP and XML definitions for Zigbee (ZCL/ZDP/AME), Z-Wave, IPCD, and hub protocols |
+| `arcus-protocol` | Both | IRP and XML definitions for Zigbee (ZCL/ZDP/AME), Z-Wave, and hub protocols |
 | `arcus-protoc` | Build only | IRP compiler: ANTLR 4 parser → Java message classes + Groovy binding stubs |
 | `arcus-protoc-runtime` | Both | Netty `ByteBuf` serialization/deserialization support for protoc-generated code |
-| `protocol-generator` | Build only | Generates IPCD model classes from XML definitions via JAXB/XJC + Handlebars |
 | `arcus-drivers/drivers-common` | Agent | Base classes and protocols shared by all device drivers |
-| `arcus-drivers/groovy-bindings` | Agent | Generated Groovy DSL bindings for driver authors (Zigbee ZCL/ZDP/AME, IPCD) |
+| `arcus-drivers/groovy-bindings` | Agent | Generated Groovy DSL bindings for driver authors (Zigbee ZCL/ZDP/AME) |
 | `arcus-drivers/reflex-generator` | Agent | Generates hub-local reflex (rule) code |
 | `arcus-reflection` | Platform | `MethodInvoker`, `MethodDiscoverer`, `ArgumentResolverFactory` — used by service message dispatch |
 | `arcus-metrics` | Both | Dropwizard Metrics + HDR Histogram wrappers |
@@ -30,19 +29,19 @@ Shared between the platform and agent. Contains the core messaging framework, co
 The build runs a multi-stage code generation pipeline before compiling Java:
 
 ```
-Capability/Service XMLs          IRP files (Zigbee/Z-Wave)      IPCD XML definitions
-  (arcus-model/src/main/           (arcus-protocol/src/main/      (arcus-protocol/src/
-   resources/capability/,           irp/*.irp)                      main/resources/
-   service/, type/)                                                  definition/ipcd/)
-        │                                 │                                │
-        ▼                                 ▼                                ▼
- capability-generator            arcus-protoc (ANTLR 4)         protocol-generator
- (Handlebars templates)          Java + Binding + Naming         (JAXB/XJC + Handlebars)
-        │                                 │                                │
-   ┌────┴────┐                   ┌────────┴──────┐                        │
-   ▼         ▼                   ▼               ▼                        ▼
-platform-  platform-       arcus-protocol   groovy-bindings         IPCD model
-messages   client          (Zigbee/Z-Wave   (Driver DSL             classes
+Capability/Service XMLs          IRP files (Zigbee/Z-Wave)
+  (arcus-model/src/main/           (arcus-protocol/src/main/
+   resources/capability/,           irp/*.irp)
+   service/, type/)
+        │                                 │
+        ▼                                 ▼
+ capability-generator            arcus-protoc (ANTLR 4)
+ (Handlebars templates)          Java + Binding + Naming
+        │                                 │
+   ┌────┴────┐                   ┌────────┴──────┐
+   ▼         ▼                   ▼               ▼
+platform-  platform-       arcus-protocol   groovy-bindings
+messages   client          (Zigbee/Z-Wave   (Driver DSL
 (platform  (external       Java classes)    bindings)
  events)    SDK)
 ```
@@ -90,10 +89,6 @@ The generator produces bean classes, capability interfaces with attribute consta
 - `zwave-messages.irp` — Z-Wave
 
 `arcus-protoc` compiles these into Java message classes (in `arcus-protocol`) and Groovy binding classes (in `groovy-bindings`) that driver authors use in the Groovy DSL.
-
-**IPCD definitions** (`arcus-protocol/src/main/resources/definition/ipcd/`) use XML:
-- `ipcd-definition.xml` — full IPCD protocol spec (GetDeviceInfo, SetParameterValues, firmware update, etc.)
-- `ipcd-aos.xml` — A.O. Smith adapter mapping device-specific params to generic IPCD
 
 ---
 

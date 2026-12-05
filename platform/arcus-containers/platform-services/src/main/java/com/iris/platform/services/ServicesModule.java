@@ -26,7 +26,6 @@ import com.iris.platform.pairing.PairingDeviceServiceModule;
 import com.iris.platform.services.account.AccountServiceModule;
 import com.iris.platform.services.hub.HubServiceModule;
 import com.iris.platform.services.intraservice.IntraServiceModule;
-import com.iris.platform.services.ipcd.IpcdServiceModule;
 import com.iris.platform.services.mobiledevice.MobileDeviceServiceModule;
 import com.iris.platform.services.person.PersonServiceModule;
 import com.iris.platform.services.place.PlaceServiceModule;
@@ -44,7 +43,6 @@ import com.iris.bootstrap.annotations.Modules;
       AccountServiceModule.class,
       SubsystemDaoModule.class,
       HubServiceModule.class,
-      IpcdServiceModule.class,
       MobileDeviceServiceModule.class,
       PairingDeviceObjectModule.class,
       PairingDeviceServiceModule.class,

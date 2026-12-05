@@ -47,7 +47,7 @@ import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.DeviceConnectionCapability;
 import com.iris.messages.model.Device;
 import com.iris.messages.model.Fixtures;
-import com.iris.protocol.ipcd.IpcdProtocol;
+import com.iris.protocol.mock.MockProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
@@ -111,7 +111,7 @@ public class TestDeviceServiceLost extends IrisMockTestCase {
    
    @Test
    public void testLostTombstonedDevice() throws Exception {
-      device = getDevice(IpcdProtocol.NAME);
+      device = getDevice(MockProtocol.NAME);
       device.setProtocolAddress("PROT:ZWAV:YWEK");
       device.setState(Device.STATE_TOMBSTONED);
       // Use anyTimes() because the ForceRemoveRequest sent by start() for
