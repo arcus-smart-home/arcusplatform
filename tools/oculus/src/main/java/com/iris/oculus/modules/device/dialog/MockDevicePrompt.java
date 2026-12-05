@@ -96,8 +96,6 @@ public class MockDevicePrompt {
         "ElectricalMeter",
         "FanControl",
         "GarageDoor",
-        "GenieAladdinBridge",
-        "GenieAladdinGarageDoor",
         "GenieGarageDoor",
         "GlassBreakSensor",
         "Halo",
@@ -134,9 +132,7 @@ public class MockDevicePrompt {
         "TiltSensorWithContact",
         "TwinstarSpaceHeater",
         "Vent",
-        "WaterHeater",
         "WaterLeakDetector",
-        "WaterSoftener",
         "WaterValve",
         "ZWaveFallback",
         "Fallback / Unsupported Device"

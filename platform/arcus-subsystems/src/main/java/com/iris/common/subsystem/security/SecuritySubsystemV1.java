@@ -112,8 +112,7 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
    private final SecurityStateMachine stateMachine = new SecurityStateMachine();
    private final CallTree callTree = new CallTree(SecuritySubsystemCapability.ATTR_CALLTREE);
    private final KeypadState keypadState = new KeypadState();
-   //TODO - we are hard coding the product ids for now to avoid the delay to retreive the blacklisted product ids from platform-services
-   private final Set<String> blacklistedProductIds = ImmutableSet.<String> of ("aeda44");
+   private final Set<String> blacklistedProductIds = ImmutableSet.of();
    
    
 
