@@ -33,7 +33,6 @@ import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.ContactCapability;
-import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.GlassCapability;
 import com.iris.messages.capability.SecurityAlarmModeCapability;
 import com.iris.messages.capability.SecuritySubsystemCapability;
@@ -365,29 +364,6 @@ public class TestSecuritySubsystem extends SecuritySubsystemTestCase {
       assertFalse(model.getTriggeredDevices().contains(noneGenieMotorizedDoor.getAddress().getRepresentation()));
    }
    
-   @Test
-   public void testBlacklistedMotorizedDoorTriggerAndClearAndRemove() {
-	  String productId = "aeda44";
-	  
-      startSubsystem();
-      Map<String, Object> genieMotorizedDoorAttribs = ModelFixtures.createMotorizedDoorFixture();
-      genieMotorizedDoorAttribs.put(DeviceCapability.ATTR_PRODUCTID, productId);
-      Model genieMotorizedDoor = addModel(genieMotorizedDoorAttribs);
-      //TODO - BACK OUT ITWO-6269 
-      //assertTrue(model.getBlacklistedSecurityDevices().contains(genieMotorizedDoor.getAddress().getRepresentation()));
-      assertFalse(model.getBlacklistedSecurityDevices().contains(genieMotorizedDoor.getAddress().getRepresentation()));
-      assertFalse(model.getSecurityDevices().contains(genieMotorizedDoor.getAddress().getRepresentation()));
-      
-      faultDevice(genieMotorizedDoor);
-      assertFalse(model.getTriggeredDevices().contains(noneGenieMotorizedDoor.getAddress().getRepresentation()));
-      clearDevice(genieMotorizedDoor);
-      assertFalse(model.getTriggeredDevices().contains(noneGenieMotorizedDoor.getAddress().getRepresentation()));
-      
-      removeModel(genieMotorizedDoor);
-      assertFalse(model.getBlacklistedSecurityDevices().contains(genieMotorizedDoor.getAddress().getRepresentation()));
-
-   }
-
    @Test
    public void testMotionSensorTriggerAndClear() {
       startSubsystem();

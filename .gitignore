@@ -21,7 +21,6 @@ common/arcus-model/platform-messages/src/generated/
 common/arcus-protoc/out/
 common/arcus-protocol/out/
 common/arcus-reflection/out/
-common/protocol-generator/out/
 platform/arcus-containers/billing-callback-server/out/
 platform/arcus-containers/client-bridge/out/
 platform/arcus-containers/driver-services/out/
