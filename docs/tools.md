@@ -69,7 +69,7 @@ Each module appears as a tab in the main window:
 
 **Location:** `tools/eye-kat/`
 **Main class:** `com.iris.tools.kat.Main`
-**Run:** `./gradlew :tools:eye-kat:run` or build and use the script directly
+**Run:** build with `installDist` and use the script (`./gradlew :tools:eye-kat:run` doesn't work: the shared application setup passes `-c`, which eye-kat rejects)
 
 A CLI tool for tailing and filtering Kafka topics. Essential for debugging platform message flow, protocol traffic, and log streams.
 
@@ -78,16 +78,16 @@ A CLI tool for tailing and filtering Kafka topics. Essential for debugging platf
 Ensure `kafka.eyeris` resolves (add to `/etc/hosts` or use `-b` to override):
 
 ```bash
-./gradlew :tools:eye-kat:jar
-./tools/eye-kat/build/scripts/eye-kat -t platform
+./gradlew :tools:eye-kat:installDist
+./tools/eye-kat/build/install/eye-kat/bin/eye-kat -t platform
 ```
 
 ### CLI Arguments
 
 ```
 -t, --topics       Topics to subscribe to (required, comma-separated)
-                     platform, analytics, irisLog,
-                     protocol_todrivers, protocol_fromhub
+                     platform, irisLog, or any protocol_* topic
+                     (protocol_todriver, protocol_tohub, protocol_ipcdtodevice)
 -s, --start        Start offset (default: earliest)
                      'earliest', 'latest',
                      YYYY-MM-DDTHH:MM:SS, or relative: -30m, +2d, -1h30m
@@ -107,7 +107,7 @@ Ensure `kafka.eyeris` resolves (add to `/etc/hosts` or use `-b` to override):
 eye-kat -t platform --start -10m
 
 # Protocol messages in a time window
-eye-kat -t protocol_todrivers --start "2024-01-15T14:00:00" --end "2024-01-15T15:00:00"
+eye-kat -t protocol_todriver --start "2024-01-15T14:00:00" --end "2024-01-15T15:00:00"
 
 # Filter by place
 eye-kat -t platform -p 12345678-1234-1234-1234-123456789012
@@ -198,7 +198,7 @@ Same arguments as Swift. Templates in `objc/`:
 
 ### Template System
 
-All generators use Handlebars templates. Templates live alongside each generator's source code and are loaded from the classpath. Adding a new output language means writing new templates and a thin `Generator` subclass.
+All generators use Handlebars templates. Templates live in `tools/arcus-captools/src/main/resources/` (`js/`, `swift/`, `objc/`, with the HTML templates at the top level) and are loaded from the classpath. Adding a new output language means writing new templates and a thin `Generator` subclass.
 
 ---
 
@@ -257,7 +257,7 @@ IRIS_AGENT_REFLEX_LOGGING = y
 
 ```bash
 killall -9 irisagentd && killall -9 java   # Kill agent
-/etc/init.d/irisagent restart               # Restart agent
+/etc/init.d/irisagent                       # Start agent again
 sqlite3 /data/iris/db/iris.db ".tables"     # Inspect DB
 ```
 
