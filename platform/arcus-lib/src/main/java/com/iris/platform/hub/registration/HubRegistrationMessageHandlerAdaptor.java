@@ -42,6 +42,12 @@ public class HubRegistrationMessageHandlerAdaptor  {
    public void handleErrorEvent(String hubId, PlatformMessage message) {
 	   if(message.getValue() instanceof ErrorEvent) {
 		   ErrorEvent value = (ErrorEvent) message.getValue();
+         // every request the hub fails comes back as an Error, so only one answering the
+         // registry's FirmwareUpdateRequest is a failed upgrade
+         if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
+            logger.debug("Hub [{}] error [{}] answers [{}], not a firmware upgrade, ignoring", hubId, value.getCode(), message.getDestination());
+            return;
+         }
 		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, value.getCode(), value.getMessage());	
 	   }
    }
@@ -49,6 +55,11 @@ public class HubRegistrationMessageHandlerAdaptor  {
    public void handleFirmwareUpdateResponse(String hubId, PlatformMessage message) {
 	   String status = HubAdvancedCapability.FirmwareUpdateResponse.getStatus(message.getValue());	   
 	   if(!FirmwareUpdateResponse.STATUS_OK.equals(status)) {
+         // a refusal of an update someone else requested isn't the registry's upgrade failing
+         if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
+            logger.debug("Hub [{}] refused a firmware update requested by [{}], not by the registry, ignoring", hubId, message.getDestination());
+            return;
+         }
 		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, HubRegistrationErrors.REFUSED.getCode(), HubRegistrationErrors.REFUSED.getMessage());
 	   }
 		

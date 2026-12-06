@@ -210,12 +210,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       if (msgBody == null) {
     	  return false;
       }
-      PlatformMessage msg = PlatformMessage.buildMessage(
-         msgBody,
-         Address.platformService(PlatformConstants.SERVICE_HUB),
-         Address.fromString(hub.getAddress()))
-         .withPlaceId(hub.getPlace())
-         .create();
+      PlatformMessage msg = HubRegistrationRegistry.firmwareUpgradeRequest(msgBody, hub).create();
       sendToHub(session, msg);
    
       return true;
