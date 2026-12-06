@@ -223,6 +223,15 @@ public class HubRegistrationRegistry  {
             && FIRMWARE_UPGRADE_SOURCE.equals(message.getDestination());
    }
 
+   /**
+    * True if a progress event from a hub is about a request built by {@link #firmwareUpgradeRequest}.
+    * The agent sends progress to the request's source without its correlation id, so the address
+    * is all there is to go on; progress of an update a client requested goes to that client.
+    */
+   public static boolean isFirmwareUpgradeProgress(PlatformMessage message) {
+      return FIRMWARE_UPGRADE_SOURCE.equals(message.getDestination());
+   }
+
 	@Nullable
 	public MessageBody upgradeIfNeeded(Hub hub, String currentFirmwareVersion) {
 	   return upgradeIfNeeded(hub, currentFirmwareVersion, null);

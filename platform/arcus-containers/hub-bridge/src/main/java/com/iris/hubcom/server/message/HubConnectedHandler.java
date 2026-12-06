@@ -199,7 +199,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
             hub.getId(), hub.getModel(), connType, session.getChannel().remoteAddress(), hardwareVersion, firmwareVersion, agentVersion);
 
       if (firmwareVersion == null || firmwareVersion.equalsIgnoreCase("unknown")) {
-         log.warn("Hub [{}] firmware version is unkown.");
+         log.warn("Hub [{}] firmware version is unknown", hub.getId());
          return false;
       }
 

@@ -16,6 +16,7 @@
 package com.iris.platform.hub.registration;
 
 import static org.easymock.EasyMock.createMock;
+import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 
@@ -140,6 +141,21 @@ public class HubRegistrationMessageHandlerAdaptorTest {
       adaptor.handleFirmwareUpdateResponse(HUB_ID, hubReply(upgradeRequest(), ok));
    }
 
+   @Test
+   public void recordsProgressOfTheRegistrysUpgrade() {
+      expect(registry.updateFirmwareUpgradeProcess(HUB_ID, "DOWNLOADING", 0.5)).andReturn(true);
+      replay(registry);
+
+      adaptor.handleFirmwareUpgradeProcessEvent(HUB_ID, hubProgress(upgradeRequest()));
+   }
+
+   @Test
+   public void ignoresProgressOfAnUpdateAClientRequested() {
+      replay(registry);
+
+      adaptor.handleFirmwareUpgradeProcessEvent(HUB_ID, hubProgress(clientUpgradeRequest()));
+   }
+
    private PlatformMessage upgradeRequest() {
       return HubRegistrationRegistry.firmwareUpgradeRequest(upgradeBody(), hub).create();
    }
@@ -165,8 +181,20 @@ public class HubRegistrationMessageHandlerAdaptorTest {
    // the agent answers with PlatformMessage.buildResponse (Port.error / Port.reply), and hub-bridge
    // reads it back off the wire, so the destination and correlation id go through JSON
    private PlatformMessage hubReply(PlatformMessage request, MessageBody body) {
-      PlatformMessage reply = PlatformMessage.buildResponse(request, body, Address.hubService(HUB_ID, "hub")).create();
-      byte[] wire = JSON.createSerializer(PlatformMessage.class).serialize(reply);
+      return overTheWire(PlatformMessage.buildResponse(request, body, Address.hubService(HUB_ID, "hub")).create());
+   }
+
+   // progress is a plain send to the request's source (Port.send), with no correlation id
+   private PlatformMessage hubProgress(PlatformMessage request) {
+      MessageBody progress = HubAdvancedCapability.FirmwareUpgradeProcessEvent.builder()
+            .withStatus("DOWNLOADING")
+            .withPercentDone(0.5)
+            .build();
+      return overTheWire(PlatformMessage.buildMessage(progress, Address.hubService(HUB_ID, "hub"), request.getSource()).create());
+   }
+
+   private static PlatformMessage overTheWire(PlatformMessage message) {
+      byte[] wire = JSON.createSerializer(PlatformMessage.class).serialize(message);
       return JSON.createDeserializer(PlatformMessage.class).deserialize(wire);
    }
 }

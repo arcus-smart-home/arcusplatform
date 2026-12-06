@@ -45,7 +45,7 @@ public class HubRegistrationMessageHandlerAdaptor  {
          // every request the hub fails comes back as an Error, so only one answering the
          // registry's FirmwareUpdateRequest is a failed upgrade
          if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
-            logger.debug("Hub [{}] error [{}] answers [{}], not a firmware upgrade, ignoring", hubId, value.getCode(), message.getDestination());
+            logger.debug("Hub [{}] error [{}] to [{}] doesn't answer the registry's firmware upgrade request, not recording it", hubId, value.getCode(), message.getDestination());
             return;
          }
 		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, value.getCode(), value.getMessage());	
@@ -57,7 +57,7 @@ public class HubRegistrationMessageHandlerAdaptor  {
 	   if(!FirmwareUpdateResponse.STATUS_OK.equals(status)) {
          // a refusal of an update someone else requested isn't the registry's upgrade failing
          if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
-            logger.debug("Hub [{}] refused a firmware update requested by [{}], not by the registry, ignoring", hubId, message.getDestination());
+            logger.debug("Hub [{}] firmware update refusal to [{}] doesn't answer the registry's request, not recording it", hubId, message.getDestination());
             return;
          }
 		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, HubRegistrationErrors.REFUSED.getCode(), HubRegistrationErrors.REFUSED.getMessage());
@@ -66,6 +66,12 @@ public class HubRegistrationMessageHandlerAdaptor  {
    }
 
    public void handleFirmwareUpgradeProcessEvent(String hubId, PlatformMessage message) {
+      // filtered like the failures, or an update a client requested would leave hub_registration
+      // DOWNLOADING with no error when it fails
+      if(!HubRegistrationRegistry.isFirmwareUpgradeProgress(message)) {
+         logger.debug("Hub [{}] firmware progress to [{}] isn't about the registry's request, not recording it", hubId, message.getDestination());
+         return;
+      }
 	   MessageBody request = message.getValue();
 	   String upgradeStatus = HubAdvancedCapability.FirmwareUpgradeProcessEvent.getStatus(request);
 	   Double percentDone = HubAdvancedCapability.FirmwareUpgradeProcessEvent.getPercentDone(request);
