@@ -250,26 +250,42 @@ public class HubRegistrationRegistry  {
 		firmwareUpgradeFailed(hubReg, code, msg);
 	}
 
-	protected void timeout() {
-		logger.debug("HubRegistrationRegistry.timeout is called");
-		long currentTimeMs = System.currentTimeMillis();
-		for (HubRegistration hubReg : hubsInRegistration.values()) {		   
-			long stalenessMs = currentTimeMs - hubReg.getLastConnected().getTime();
-			logger.trace("Inspecting hub [{}] - [{}] - remove?-[{}]", hubReg.getId(), hubReg.getState(), stalenessMs > this.upgradeTimeoutMs);
-			if (stalenessMs > this.upgradeTimeoutMs) {
-				HubRegistration fromDb = hubRegistrationDao.findById(hubReg.getId());
-				if (fromDb != null && HubRegistration.RegistrationState.REGISTERED.equals(fromDb.getState())) {
-					hubsInRegistration.remove(hubReg.getId()); // hub registered, so succeed
-					logger.debug("Remove hub with id [{}] from cache because state is REGISTERED", hubReg.getId());
-				} else {
-					hubsInRegistration.remove(hubReg.getId()); // hub registration timed out
-					logger.warn(
-							"Hub with id [{}] has reached upgrade timeout limit, remove from cache.  Current state is [{}]",
-							hubReg.getId(), fromDb.getState());
-				}
-			}
-		}
-	}
+   protected void timeout() {
+      logger.debug("HubRegistrationRegistry.timeout is called");
+      long currentTimeMs = System.currentTimeMillis();
+      for (HubRegistration hubReg : hubsInRegistration.values()) {
+         // an exception escaping a scheduleWithFixedDelay task silently cancels every later run,
+         // and then nothing trims the cache again, so one bad entry must not end the watchdog
+         try {
+            expireIfStale(hubReg, currentTimeMs);
+         }
+         catch (Exception e) {
+            logger.warn("Could not check hub [{}] for the upgrade timeout, will retry", hubReg.getId(), e);
+         }
+      }
+   }
+
+   private void expireIfStale(HubRegistration hubReg, long currentTimeMs) {
+      // a row loaded at startup can have no lastConnected; dropping it is safe, since the hub's
+      // next online() loads it again
+      Date lastConnected = hubReg.getLastConnected();
+      boolean stale = lastConnected == null || currentTimeMs - lastConnected.getTime() > this.upgradeTimeoutMs;
+      logger.trace("Inspecting hub [{}] - [{}] - remove?-[{}]", hubReg.getId(), hubReg.getState(), stale);
+      if (!stale) {
+         return;
+      }
+      HubRegistration fromDb = hubRegistrationDao.findById(hubReg.getId());
+      hubsInRegistration.remove(hubReg.getId());
+      if (fromDb == null) {
+         // HubDeletedListener deletes the row when the hub is deleted
+         logger.debug("Remove hub with id [{}] from cache because it has no hub_registration row", hubReg.getId());
+      } else if (RegistrationState.REGISTERED.equals(fromDb.getState())) {
+         logger.debug("Remove hub with id [{}] from cache because state is REGISTERED", hubReg.getId());
+      } else {
+         logger.warn("Hub with id [{}] has reached upgrade timeout limit, remove from cache.  Current state is [{}]",
+               hubReg.getId(), fromDb.getState());
+      }
+   }
 
 	@Nullable
 	protected HubRegistration findHubRegistration(String hubId) {
