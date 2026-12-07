@@ -18,6 +18,7 @@ package com.iris.platform.hub.registration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -40,11 +41,14 @@ import com.iris.firmware.FirmwareResult;
 import com.iris.firmware.FirmwareURLBuilder;
 import com.iris.firmware.FirmwareUpdateResolver;
 import com.iris.messages.MessageBody;
+import com.iris.messages.PlatformMessage;
+import com.iris.messages.address.Address;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
 import com.iris.messages.model.HubRegistration.RegistrationState;
 import com.iris.messages.model.HubRegistrationErrors;
+import com.iris.messages.services.PlatformConstants;
 import com.iris.metrics.IrisMetrics;
 import com.iris.util.ThreadPoolBuilder;
 import com.iris.bootstrap.annotations.WarmUp;
@@ -52,6 +56,13 @@ import com.iris.bootstrap.annotations.WarmUp;
 @Singleton
 public class HubRegistrationRegistry  {
 	private static final Logger logger = LoggerFactory.getLogger(HubRegistrationRegistry.class);
+
+   // The hub answers every request it fails with an Error addressed to the request's source and
+   // carrying its correlation id, whatever the request was (an arm refused because a sensor is
+   // open, a SetAttributes it rejects). Tagging the FirmwareUpdateRequest this registry sends lets
+   // a reply to it be told apart from all of those, which reach hub-bridge as the same message type.
+   private static final Address FIRMWARE_UPGRADE_SOURCE = Address.platformService(PlatformConstants.SERVICE_HUB);
+   private static final String FIRMWARE_UPGRADE_CORRELATION_PREFIX = "hubfwupgrade-";
 
 	private final HubRegistrationDAO hubRegistrationDao;
 	private final ScheduledExecutorService executor;
@@ -190,6 +201,36 @@ public class HubRegistrationRegistry  {
             .build();
       return upgrade;
 	}
+
+   /**
+    * Wraps an upgrade from {@link #upgradeIfNeeded} in the message to send the hub, tagged so
+    * that {@link #isFirmwareUpgradeReply} recognizes the hub's answer to it.
+    */
+   public static PlatformMessage.Builder firmwareUpgradeRequest(MessageBody upgrade, Hub hub) {
+      return PlatformMessage.buildMessage(upgrade, FIRMWARE_UPGRADE_SOURCE, Address.fromString(hub.getAddress()))
+            .withCorrelationId(FIRMWARE_UPGRADE_CORRELATION_PREFIX + UUID.randomUUID())
+            .withPlaceId(hub.getPlace());
+   }
+
+   /**
+    * True if a message from a hub answers a request built by {@link #firmwareUpgradeRequest}.
+    * A reply to a firmware update someone else requested goes back to that requester instead.
+    */
+   public static boolean isFirmwareUpgradeReply(PlatformMessage message) {
+      String correlationId = message.getCorrelationId();
+      return correlationId != null
+            && correlationId.startsWith(FIRMWARE_UPGRADE_CORRELATION_PREFIX)
+            && FIRMWARE_UPGRADE_SOURCE.equals(message.getDestination());
+   }
+
+   /**
+    * True if a progress event from a hub is about a request built by {@link #firmwareUpgradeRequest}.
+    * The agent sends progress to the request's source without its correlation id, so the address
+    * is all there is to go on; progress of an update a client requested goes to that client.
+    */
+   public static boolean isFirmwareUpgradeProgress(PlatformMessage message) {
+      return FIRMWARE_UPGRADE_SOURCE.equals(message.getDestination());
+   }
 
 	@Nullable
 	public MessageBody upgradeIfNeeded(Hub hub, String currentFirmwareVersion) {
