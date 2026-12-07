@@ -377,7 +377,7 @@ When a hub becomes authorized, `HubConnectionSessionListener.onAuthorized()`:
 | Property | Default | Description |
 |----------|---------|-------------|
 | `web.socket.path` | `hub/1.0` | WebSocket upgrade path |
-| `web.socket.maxFrameSizeBytes` | `1048576` | Max WebSocket frame size (1 MB) |
+| `web.socket.maxFrameSizeBytes` | `1048576` | Max WebSocket frame size (1 MB). Also the max size of a whole message split into fragments; a larger one is closed with status 1009 |
 | `web.socket.pong.timeout` | `30` | Seconds to wait for pong response |
 | `bridge.name` | `hub` | Bridge identifier |
 | `port` | `8082` | Server listen port |

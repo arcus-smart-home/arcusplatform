@@ -738,7 +738,7 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 | `web.socket.ping.rate` | `30` | Seconds between server pings |
 | `web.socket.pong.timeout` | `0` | Seconds before pong timeout (0 = disabled) |
 | `web.socket.read.idle.close` | `false` | Close connection on read idle |
-| `web.socket.maxFrameSizeBytes` | `65535` | Maximum WebSocket frame size |
+| `web.socket.maxFrameSizeBytes` | `65535` | Maximum WebSocket frame size. Also the maximum size of a whole message split into fragments; a larger one is closed with status 1009 |
 | `auth.timeout` | `1209600` | Session timeout in seconds (~2 weeks) |
 | `message.prefix` | `CLNT:android:` | Prefix for client addresses |
 | `client.background.threads` | `100` | Background thread pool size for async handlers |
