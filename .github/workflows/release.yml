@@ -309,12 +309,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/modules-2/*
             ~/.gradle/wrapper/dists
             !~/.gradle/caches/modules-2/*.lock
             !~/.gradle/caches/modules-2/gc.properties
-          key: gradle-deps-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-deps-${{ runner.os }}-
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
       - name: Run tests
         run: ./gradlew test -x spotbugsMain -x spotbugsTest -x spotbugsJmh --no-daemon
 
@@ -346,12 +346,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/modules-2/*
             ~/.gradle/wrapper/dists
             !~/.gradle/caches/modules-2/*.lock
             !~/.gradle/caches/modules-2/gc.properties
-          key: gradle-deps-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-deps-${{ runner.os }}-
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
 
       - name: Log in to the Container registry
         uses: docker/login-action@v4
