@@ -187,3 +187,19 @@ These scenarios test the functionality of the ZWave Zooz ZEN34 Remote Switch dri
             And send to driver
         Then the driver should send Wake_Up no_more_information
             And the driver should not send Battery get
+
+    Scenario: A battery report the driver ignores doesn't put off the next battery get
+        When the device response with battery report
+            And with parameter level 0
+            And send to driver
+            And the device response with wake_up notification
+            And send to driver
+        Then the driver should send Battery get
+            And the driver should send Wake_Up no_more_information
+
+    Scenario: A battery report time in the future counts as stale
+        Given the millisecond driver variable LAST_BATTERY_REPORT_MSEC is 2 hours from now
+        When the device response with wake_up notification
+            And send to driver
+        Then the driver should send Battery get
+            And the driver should send Wake_Up no_more_information

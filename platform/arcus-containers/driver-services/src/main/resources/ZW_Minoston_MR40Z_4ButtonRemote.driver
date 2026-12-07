@@ -256,14 +256,19 @@ onZWaveMessage.central_scene.notification {
 }
 
 onZWaveMessage.battery.report {
-   vars.'LAST_BATTERY_REPORT_MSEC' = now().getTime()
+   // Only a level GenericZWaveBattery accepts (1-100, or 0xFF for low) counts as a report
+   int reportedLevel = (message.command.get('level') ?: 0) & 0xFF
+   if (reportedLevel == 0xFF || (reportedLevel >= 1 && reportedLevel <= 100)) {
+      vars.'LAST_BATTERY_REPORT_MSEC' = now().getTime()
+   }
    GenericZWaveBattery.handleBatteryReport(this, DEVICE_NAME, message)
 }
 
 onZWaveMessage.wake_up.notification {
    log.trace "Wakeup Notification"
-   long lastReport = (vars.'LAST_BATTERY_REPORT_MSEC' ?: 0) as long
-   if (now().getTime() - lastReport >= BATTERY_GET_AFTER_MSEC) {
+   // A stamp in the future (a clock that ran fast) counts as stale
+   long sinceReport = now().getTime() - ((vars.'LAST_BATTERY_REPORT_MSEC' ?: 0) as long)
+   if (sinceReport < 0 || sinceReport >= BATTERY_GET_AFTER_MSEC) {
       ZWave.battery.get()
    }
    ZWave.wake_up.no_more_information()
