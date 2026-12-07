@@ -237,15 +237,7 @@ public class Notifications {
       public static final String PARAM_DEVICE_NAME = "deviceName";
       public static final String PARAM_BATTERY_TYPE = "batteryType";
    }
-   
-   public static class TouchFailed {
-   	public static final String KEY = "logout.touch.failed"; 
-   	public static final String PARAM_OS_TYPE = "osType";
-   	public static final String PARAM_OS_VERSION = "osVersion";
-   	public static final String PARAM_DEVICE_VENDOR = "deviceVendor";
-   	public static final String PARAM_DEVICE_MODEL = "deviceModel";
-   }
-   
+
    public static Builder builder() { return new Builder(); }
 
    public static class Builder {

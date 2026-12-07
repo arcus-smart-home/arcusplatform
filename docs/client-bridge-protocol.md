@@ -700,12 +700,11 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 |---|---|---|---|
 | POST | `/i18n/LoadLocalizedStrings` | No | Load localized strings (fields: `locale`, `keys`). |
 
-### Session & Device
+### Session
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | POST | `/sess/Log` | No | Submit a client log entry. |
-| POST | `/sess/LockDevice` | Session | Lock a device and expire the session (fields: `deviceIdentifier`, `reason`). |
 
 ### App Launch / Deep Links
 
