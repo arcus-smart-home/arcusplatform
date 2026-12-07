@@ -54,6 +54,29 @@ Feature: ZWave Honeywell Thermostat Driver Test
 		  | therm:filterlifespanruntime | 720                    |
 		  | therm:filterlifespandays    | 180                    |
 
+	Scenario Outline: Setting the HVAC mode reads the mode back
+		When a base:SetAttributes command with the value of therm:hvacmode <mode> is placed on the platform bus
+		Then the driver should send thermostat_mode set
+			And with parameter mode <zwave-mode>
+			And the driver should schedule event GetThermostatMode in 2 seconds
+
+		Examples:
+			| mode | zwave-mode |
+			| OFF  | 0          |
+			| HEAT | 1          |
+			| COOL | 2          |
+			| AUTO | 3          |
+
+	Scenario: Turning on emergency heat reads the mode back
+		When a base:SetAttributes command with the value of therm:emergencyheat ON is placed on the platform bus
+		Then the driver should send thermostat_mode set
+			And with parameter mode 4
+			And the driver should schedule event GetThermostatMode in 2 seconds
+
+	Scenario: Setting an HVAC mode the thermostat lacks sends nothing
+		When a base:SetAttributes command with the value of therm:hvacmode ECO is placed on the platform bus
+		Then the driver should not send thermostat_mode set
+
 	Scenario: Make sure driver has implemented onThermostat.changeFilter 
 		When a therm:changeFilter command is placed on the platform bus
 		Then the platform attribute therm:dayssincefilterchange should change to 0
