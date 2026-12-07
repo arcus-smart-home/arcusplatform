@@ -95,7 +95,6 @@ public class DeviceDAOImpl extends BaseCassandraCRUDDao<UUID, Device> implements
 
    private static final Timer findByHubIdTimer = DaoMetrics.readTimer(DeviceDAO.class, "findByHubId");
    private static final Timer findByProtocolAddressTimer = DaoMetrics.readTimer(DeviceDAO.class, "findByProtocolAddress");
-   private static final Timer listDeviceAttributesByAccountIdTimer = DaoMetrics.readTimer(DeviceDAO.class, "listDeviceAttributesByAccountId");
    private static final Timer listDeviceAttributesByPlaceIdTimer = DaoMetrics.readTimer(DeviceDAO.class, "listDeviceAttributesByPlaceId");
    private static final Timer listDevicesByPlaceIdTimer = DaoMetrics.readTimer(DeviceDAO.class, "listDevicesByPlaceId");
    private static final Timer streamDeviceModelByPlaceIdTimer = DaoMetrics.readTimer(DeviceDAO.class, "streamDeviceModelByPlaceId");
@@ -198,7 +197,6 @@ public class DeviceDAOImpl extends BaseCassandraCRUDDao<UUID, Device> implements
    private PreparedStatement findByProtocolAddr;
    private PreparedStatement deleteProtocolAddrIndex;
    private PreparedStatement insertProtocolAddrIndex;
-   private PreparedStatement findByAccountId;
    private PreparedStatement loadState;
    private PreparedStatement insertPlaceIndex;
    private PreparedStatement deletePlaceIndex;
@@ -250,7 +248,6 @@ public class DeviceDAOImpl extends BaseCassandraCRUDDao<UUID, Device> implements
             .withConsistencyLevel(writeConsistency)
             .prepare(session);
 
-      findByAccountId = prepareFindByAccountId();
 
       loadState = CassandraQueryBuilder.select(TABLE)
             .addColumns(NonEntityColumns.ATTRIBUTES, NonEntityColumns.VARIABLES)
@@ -277,15 +274,6 @@ public class DeviceDAOImpl extends BaseCassandraCRUDDao<UUID, Device> implements
 
       this.attributeMapSerializer = JSON.createSerializer(AttributeMap.class);
       this.attributeMapDeserializer = JSON.createDeserializer(AttributeMap.class);
-   }
-
-   private PreparedStatement prepareFindByAccountId() {
-      CassandraQueryBuilder queryBuilder = CassandraQueryBuilder.select(TABLE)
-            .addColumns(BASE_COLUMN_ORDER)
-            .addColumns(COLUMN_ORDER)
-            .addWhereColumnEquals(DeviceEntityColumns.ACCOUNT_ID)
-            .withConsistencyLevel(readConsistency);
-      return selectNonEntityColumns(queryBuilder).prepare(session);
    }
 
    @Override
@@ -553,28 +541,6 @@ public class DeviceDAOImpl extends BaseCassandraCRUDDao<UUID, Device> implements
     	  UUID deviceId = row.getUuid("id");
     	  return findById(deviceId);
       }
-   }
-
-   @Override
-   public List<Map<String, Object>> listDeviceAttributesByAccountId(UUID accountId, boolean includeTombstoned) {
-      if(accountId == null) {
-         return Collections.<Map<String, Object>>emptyList();
-      }
-
-      BoundStatement boundStatement = findByAccountId.bind(accountId);
-      ResultSet results;
-      try(Context ctxt = listDeviceAttributesByAccountIdTimer.time()) {
-    	  results = session.execute(boundStatement);
-      }
-      List<Map<String, Object>> devices = new LinkedList<>();
-      for(Row row:  results) {
-         Map<String, Object> deviceAttributes = toAttributes(row, includeTombstoned);
-         if(deviceAttributes != null) {
-            addProtocolAttributes(row, deviceAttributes);
-            devices.add(deviceAttributes);
-         }
-      }
-      return devices;
    }
 
    @Override

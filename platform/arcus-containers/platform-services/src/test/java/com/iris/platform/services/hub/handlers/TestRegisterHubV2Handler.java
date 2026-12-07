@@ -449,6 +449,48 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       verify();
    }
 
+   // These two cases were covered only by RegisterHubHandlerTest, removed with v1
+
+   @Test
+   public void testRequestWithoutAnActorIsRefused() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      replay();
+
+      PlatformMessage msg = PlatformMessage.builder()
+            .withPayload(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build())
+            .from(msgSource)
+            .create();
+      try {
+         handler.handleRequest(place, msg);
+         fail("a request without an actor was handled");
+      } catch(ErrorEventException e) {
+         assertEquals(Errors.CODE_INVALID_REQUEST, e.getCode());
+      }
+      verify();
+   }
+
+   @Test
+   public void testReregisteringTheSameHubSucceeds() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      Hub hub = createHubFromHubRegistration(hubReg);
+      hub.setAccount(place.getAccount());
+      hub.setPlace(place.getId());
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      EasyMock.expect(hubDao.findById(hubReg.getId())).andReturn(hub);
+      // already registered here, so this only reports the hub (the handler may
+      // save the row again: it compares the registered state with getState())
+      EasyMock.expect(hubDao.save(hub)).andReturn(hub).anyTimes();
+      ModelEntity model = new ModelEntity();
+      model.setAttribute(HubCapability.ATTR_ID, hub.getId());
+      EasyMock.expect(hubDao.findHubModel(hubReg.getId())).andReturn(model);
+      replay();
+
+      MessageBody response = handler.handleRequest(place, request(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build()));
+      assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
+      assertEquals(RegisterHubV2Response.STATE_REGISTERED, RegisterHubV2Response.getState(response));
+      verify();
+   }
+
    private PlatformMessage request(MessageBody body) {
       return request(body, ownerId);
    }

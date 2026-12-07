@@ -166,6 +166,19 @@ public class RoleAuthorizerScopeTest {
       assertFalse(allowed(MessageConstants.MSG_CREATE_ACCOUNT, Address.platformService(AccountService.NAMESPACE)));
    }
 
+   // removed requests
+
+   @Test
+   public void testRemovedAccountListRequestsAreRefusedEvenForTheOwner() {
+      for(String type: new String[] {
+            AccountCapability.ListDevicesRequest.NAME,
+            AccountCapability.ListHubsRequest.NAME,
+      }) {
+         assertFalse(type, allowed(type, account(ownAccount)));
+         assertFalse(type, allowed(type, account(strangerAccount)));
+      }
+   }
+
    // mobile devices
 
    @Test

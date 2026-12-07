@@ -68,6 +68,15 @@ public class PlaceAddDevicesDialog extends Dialog<Integer> implements PlaceAddDe
       return super.prompt();
    }
 
+   /* (non-Javadoc)
+    * @see com.iris.oculus.widget.Dialog#onHide()
+    */
+   @Override
+   protected void onHide() {
+      controller.stopSearching();
+      super.onHide();
+   }
+
    @Override
    protected Component createContents() {
       JLabel label = new JLabel("Searching for devices to be added to the place, when pairing is successful you should hear the hub make a triple-beep");

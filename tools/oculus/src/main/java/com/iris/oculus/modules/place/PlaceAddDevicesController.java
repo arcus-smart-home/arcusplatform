@@ -19,11 +19,14 @@
 package com.iris.oculus.modules.place;
 
 import java.util.Map;
+import java.util.UUID;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
+import com.iris.capability.util.Addresses;
 import com.iris.client.IrisClientFactory;
+import com.iris.client.capability.PairingSubsystem;
 import com.iris.client.event.ListenerRegistration;
 import com.iris.client.model.DeviceModel;
 import com.iris.client.model.ModelAddedEvent;
@@ -76,6 +79,21 @@ public class PlaceAddDevicesController {
       }
    }
    
+   /**
+    * Stops the hub searching for devices, if the place is still pairing.
+    * Closing the pairing dialog used to send place:StopAddingDevices; this
+    * asks the pairing subsystem instead.
+    */
+   public void stopSearching() {
+      UUID placeId = IrisClientFactory.getClient().getActivePlace();
+      if(!pairing || placeId == null) {
+         return;
+      }
+      PairingSubsystem.StopSearchingRequest request = new PairingSubsystem.StopSearchingRequest();
+      request.setAddress(Addresses.toObjectAddress(PairingSubsystem.NAMESPACE, placeId.toString()));
+      IrisClientFactory.getClient().request(request);
+   }
+
    public ListenerRegistration addCallback(Callback callback) {
       return callbacks.register(callback);
    }
