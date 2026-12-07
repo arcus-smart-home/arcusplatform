@@ -84,7 +84,8 @@ The HubServer extends `BridgeServer` (from bridge-common) and loads these Guice 
 | 4 | `HttpObjectAggregator` | Aggregate chunked HTTP into complete requests |
 | 5 | `IdleStateHandler` | Detect read/write idle for keep-alive |
 | 6 | `ChunkedWriteHandler` | Handle large data (removed after WS upgrade) |
-| 7 | `Binary10WebSocketServerHandler` | WebSocket frame handling |
+| 7 | `OutboundBackPressureHandler` | Close a connection that doesn't take what it is sent |
+| 8 | `Binary10WebSocketServerHandler` | WebSocket frame handling |
 
 ### WebSocket Handshake
 
@@ -100,6 +101,17 @@ The HubServer extends `BridgeServer` (from bridge-common) and loads these Guice 
 - Server sends WebSocket ping frame
 - If no pong within `web.socket.pong.timeout` (default 30s), connection closed
 - `PingPong` class tracks timestamps per channel
+
+### Slow or Stalled Hubs
+
+Writes to a hub never block and are never dropped; they queue in memory until the hub takes them. `OutboundBackPressureHandler` (bridge-common, so the client and API bridges have it too) keeps that queue bounded by closing the connection, after which the hub reconnects and syncs again:
+
+- when more than `web.socket.write.pending.max.bytes` (8 MiB) is waiting to be sent. No message off the bus is over about 1 MiB, so this is several of the largest at once.
+- when the connection has been unwritable for `web.socket.unwritable.timeout` (120 s) without a break. A hub on a slow link that is still draining goes writable again each time the queue falls to the low mark, which starts the time over.
+
+Each close is logged and counted in `bridge.backpressure.closed.pending` or `bridge.backpressure.closed.unwritable`.
+
+The other bridges also stop reading from a connection while it is unwritable, so a client that sends requests without reading the replies stops producing more. Hub-bridge turns that off (`web.socket.unwritable.pause.reads=false`): what a hub sends doesn't make the bridge write back to it directly, and holding back an alarm or a pong because a download to the hub is slow would be worse.
 
 ---
 
@@ -383,6 +395,10 @@ When a hub becomes authorized, `HubConnectionSessionListener.onAuthorized()`:
 | `web.socket.path` | `hub/1.0` | WebSocket upgrade path |
 | `web.socket.maxFrameSizeBytes` | `1048576` | Max WebSocket frame size (1 MB). Also the max size of a whole message split into fragments; a larger one is closed with status 1009 |
 | `web.socket.pong.timeout` | `30` | Seconds to wait for pong response |
+| `web.socket.write.buffer.low.bytes` / `.high.bytes` | `32768` / `65536` | A connection is unwritable once more than the high mark is waiting to be sent, until that drains to the low mark |
+| `web.socket.write.pending.max.bytes` | `8388608` | Close a connection with more than this waiting to be sent (0 = no limit) |
+| `web.socket.unwritable.timeout` | `120` | Seconds a connection may stay unwritable without a break before it is closed (0 = no limit) |
+| `web.socket.unwritable.pause.reads` | `false` | Stop reading from a connection while it is unwritable. Off for hubs, see below |
 | `bridge.name` | `hub` | Bridge identifier |
 | `port` | `8082` | Server listen port |
 | `healthcheck.http.port` | `9082` | Health check HTTP port |
