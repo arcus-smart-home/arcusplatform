@@ -24,6 +24,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.ContinuationWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 
 import org.slf4j.Logger;
@@ -46,7 +47,8 @@ public class Binary10WebSocketServerHandler extends BaseWebSocketServerHandler {
    private static final Logger logger = LoggerFactory.getLogger(Binary10WebSocketServerHandler.class);
 	private static final Logger comlog = LoggerFactory.getLogger("COMLOG");
 
-	private CompositeByteBuf compositeByteBuf = null;
+   private CompositeByteBuf compositeByteBuf = null;
+   private boolean messageTooBig = false;
    protected final DeviceMessageHandler<ByteBuf> deviceMessageHandler;
 
    public Binary10WebSocketServerHandler(
@@ -67,46 +69,91 @@ public class Binary10WebSocketServerHandler extends BaseWebSocketServerHandler {
    }
 
    @Override
-	protected void handleWebSocketFrame(ChannelHandlerContext ctx, WebSocketFrame frame) {
-		if (frame instanceof CloseWebSocketFrame) {
-		   if (compositeByteBuf != null) {
-		      handleMessageCompleted(ctx, compositeByteBuf);
-			   compositeByteBuf = null;
-		   }
-		   terminateSocketSessionWithExtremePrejudice(ctx.channel());
-			closeWebSocket(ctx, (CloseWebSocketFrame)frame.retain());
-			return;
-		}
+   protected void handleWebSocketFrame(ChannelHandlerContext ctx, WebSocketFrame frame) {
+      if (messageTooBig) {
+         // The close for the oversized message is already on its way, ignore whatever was sent behind it.
+         return;
+      }
 
-		if (frame instanceof BinaryWebSocketFrame) {
-		   metrics.incFramesReceivedCounter();
-		   ByteBuf frameBuffer = frame.content().retain();
-			compositeByteBuf = ByteBufAllocator.DEFAULT.compositeBuffer();
-			compositeByteBuf.addComponent(frameBuffer);
-			compositeByteBuf.writerIndex(frameBuffer.readableBytes());
-		}
-		else if (frame instanceof ContinuationWebSocketFrame){
-		   metrics.incFramesReceivedCounter();
-			if (compositeByteBuf != null) {
-			   ByteBuf frameBuffer = frame.content().retain();
-				compositeByteBuf.addComponent(frameBuffer);
-				compositeByteBuf.writerIndex(compositeByteBuf.writerIndex() + frameBuffer.readableBytes());
-			}
-			else {
-				comlog.warn("Continuation frame received without initial frame.");
-			}
-		}
-		else {
-			super.handleWebSocketFrame(ctx, frame);
-			return;
-		}
+      if (frame instanceof CloseWebSocketFrame) {
+         // A message that never got its final fragment is incomplete, drop it.
+         releasePartialMessage();
+         terminateSocketSessionWithExtremePrejudice(ctx.channel());
+         closeWebSocket(ctx, (CloseWebSocketFrame)frame.retain());
+         return;
+      }
 
-		// Check if Text or Continuation Frame is final fragment and handle if needed.
-		if (compositeByteBuf != null && frame.isFinalFragment()) {
-			handleMessageCompleted(ctx, compositeByteBuf);
-			compositeByteBuf = null;
-		}
-	}
+      if (frame instanceof BinaryWebSocketFrame) {
+         metrics.incFramesReceivedCounter();
+         releasePartialMessage();
+         if (isMessageTooBig(0, frame)) {
+            closeMessageTooBig(ctx);
+            return;
+         }
+         ByteBuf frameBuffer = frame.content().retain();
+         compositeByteBuf = ByteBufAllocator.DEFAULT.compositeBuffer();
+         compositeByteBuf.addComponent(true, frameBuffer);
+      }
+      else if (frame instanceof ContinuationWebSocketFrame){
+         metrics.incFramesReceivedCounter();
+         if (compositeByteBuf != null) {
+            if (isMessageTooBig(compositeByteBuf.readableBytes(), frame)) {
+               closeMessageTooBig(ctx);
+               return;
+            }
+            ByteBuf frameBuffer = frame.content().retain();
+            compositeByteBuf.addComponent(true, frameBuffer);
+         }
+         else {
+            comlog.warn("Continuation frame received without initial frame.");
+         }
+      }
+      else {
+         super.handleWebSocketFrame(ctx, frame);
+         return;
+      }
+
+      // Check if Text or Continuation Frame is final fragment and handle if needed.
+      if (compositeByteBuf != null && frame.isFinalFragment()) {
+         ByteBuf message = compositeByteBuf;
+         compositeByteBuf = null;
+         handleMessageCompleted(ctx, message);
+      }
+   }
+
+   @Override
+   public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+      releasePartialMessage();
+      super.channelInactive(ctx);
+   }
+
+   @Override
+   public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
+      releasePartialMessage();
+      super.handlerRemoved(ctx);
+   }
+
+   /**
+    * The frame decoder only limits one frame, so a message split into fragments
+    * is held to the same limit here.
+    */
+   private boolean isMessageTooBig(int bytesSoFar, WebSocketFrame frame) {
+      return (long)bytesSoFar + frame.content().readableBytes() > serverConfig.getMaxFrameSize();
+   }
+
+   private void closeMessageTooBig(ChannelHandlerContext ctx) {
+      comlog.warn("Closing web socket, message is larger than {} bytes", serverConfig.getMaxFrameSize());
+      messageTooBig = true;
+      releasePartialMessage();
+      closeWebSocket(ctx, new CloseWebSocketFrame(WebSocketCloseStatus.MESSAGE_TOO_BIG));
+   }
+
+   private void releasePartialMessage() {
+      if (compositeByteBuf != null) {
+         compositeByteBuf.release();
+         compositeByteBuf = null;
+      }
+   }
 
 	protected void handleMessageCompleted(ChannelHandlerContext ctx, ByteBuf byteBuf) {
 	   try {
