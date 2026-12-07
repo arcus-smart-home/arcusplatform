@@ -59,6 +59,7 @@ Feature: ZWave Generic Thermostat Driver Test
 		When a base:SetAttributes command with the value of therm:hvacmode <mode> is placed on the platform bus
 		Then the driver should send thermostat_mode set
 			And with parameter mode <zwave-mode>
+			And the driver should schedule event DelayedReadSettings in 4 seconds
 
 		Examples:
 			| mode | zwave-mode |

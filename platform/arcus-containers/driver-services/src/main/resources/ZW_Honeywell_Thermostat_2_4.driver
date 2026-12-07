@@ -212,7 +212,11 @@ setAttributes('therm') {
 			break;
 		case Thermostat.emergencyheat:
 			if( attribute.value == 'ON' ) {
-				vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+				// keep the mode saved when emergency heat went on; while it's on,
+				// therm:hvacmode reads HEAT
+				if( Thermostat.EMERGENCYHEAT_ON != Thermostat.emergencyheat.get() ) {
+					vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+				}
 				ZWave.thermostat_mode.set( MODE_AUX );
 			} else {
 				// with no saved mode this falls back to OFF, as it always did
@@ -476,7 +480,11 @@ onZWaveMessage.thermostat_mode.report {
             Thermostat.maxsetpoint DEF_MAX_COOL
 		}
 		
-		vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+		// an AUX report sets therm:hvacmode to HEAT below, so saving it here on a
+		// second AUX report would lose the mode to go back to
+		if ( MODE_AUX != mode ) {
+			vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+		}
 		
 		if ( MODE_AUX == mode ) {
 			log.debug "Honeywell thermostat driver mapped HVAC mode (aux/emergency heat): {} to HVAC mode (heat): {}",  MODE_AUX, MODE_HEAT
