@@ -149,6 +149,14 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
          if (event.state() == IdleState.READER_IDLE) {
             logger.trace("Reader Idle");
 
+            if(!ctx.channel().config().isAutoRead()) {
+               // Reads are paused while the connection can't take more writes, so
+               // nothing was read on purpose. OutboundBackPressureHandler closes
+               // the connection if that goes on for too long.
+               super.userEventTriggered(ctx, evt);
+               return;
+            }
+
             if(serverConfig.isCloseOnReadIdle()) {
                logger.debug("closing channel {}, configured with closeOnReadIdle attribute", ctx.channel());
                ctx.close();
@@ -429,6 +437,13 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
             // so it needs to be removed from the pipeline since we are setting up
             // a websocket here.
             ctx.pipeline().remove(Bridge10ChannelInitializer.CHUNKED_WRITE_HANDLER);
+
+            // The HTTP decompressor has nothing to do on a websocket, and it asks
+            // for another read after every read while auto read is off, which
+            // would undo pausing reads on a connection that can't be written to.
+            if (ctx.pipeline().get(Bridge10ChannelInitializer.FILTER_DECOMPRESSOR) != null) {
+               ctx.pipeline().remove(Bridge10ChannelInitializer.FILTER_DECOMPRESSOR);
+            }
 
             // Only create the session after the handshake.
             // at this point the session is not fully initialized
