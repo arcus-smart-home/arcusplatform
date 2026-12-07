@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.iris.Utils;
+import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.HubDAO;
 import com.iris.core.dao.HubRegistrationDAO;
 import com.iris.core.platform.ContextualRequestMessageHandler;
@@ -55,10 +56,11 @@ public class RegisterHubHandler extends AbstractRegisterHubHandler implements Co
 
    @Inject
    public RegisterHubHandler(PlatformMessageBus bus, 
+         AccountDAO accountDao,
    		HubDAO hubDao,
    		HubRegistrationDAO hubRegistrationDao,
    		PlacePopulationCacheManager populationCacheMgr) {
-      super(bus, hubDao, hubRegistrationDao, populationCacheMgr);
+      super(bus, accountDao, hubDao, hubRegistrationDao, populationCacheMgr);
    }
 
    @Override
@@ -69,6 +71,7 @@ public class RegisterHubHandler extends AbstractRegisterHubHandler implements Co
    @Override
    public MessageBody handleRequest(Place context, PlatformMessage msg) {
       Utils.assertNotNull(context, "The place is required");
+      assertAccountOwner(context, msg);
 
       MessageBody message = msg.getValue();
       String hubId = (String) message.getAttributes().get("hubId");
@@ -90,6 +93,7 @@ public class RegisterHubHandler extends AbstractRegisterHubHandler implements Co
       }
 
       if(hub.getAccount() == null) {
+         assertNoOtherHub(context, hub);
          hub.setAccount(accountId);
          hub.setPlace(context.getId());
          hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);

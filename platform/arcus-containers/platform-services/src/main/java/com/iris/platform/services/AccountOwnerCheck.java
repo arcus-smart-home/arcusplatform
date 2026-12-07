@@ -13,10 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.iris.platform.services.apikey.handlers;
+package com.iris.platform.services;
 
 import java.util.Objects;
-import java.util.UUID;
 
 import com.iris.core.dao.AccountDAO;
 import com.iris.messages.PlatformMessage;
@@ -26,13 +25,19 @@ import com.iris.messages.model.Account;
 import com.iris.messages.model.Place;
 import com.iris.security.authz.AuthzUtil;
 
-/** Every apikey request is for the account owner only. */
-final class AccountOwnerCheck {
+/**
+ * For requests only the owner of the place's account may make, such as managing API keys or registering a hub.
+ * RoleAuthorizer lets anyone with a grant at the place send them, so the handler checks the owner here.
+ */
+public final class AccountOwnerCheck {
 
    private AccountOwnerCheck() {
    }
 
-   static void requireAccountOwner(AccountDAO accountDao, Place place, PlatformMessage msg) {
+   /**
+    * @param action what the request does, for the error message: "only the account owner can [action]"
+    */
+   public static void requireAccountOwner(AccountDAO accountDao, Place place, PlatformMessage msg, String action) {
       if (msg.getActor() == null) {
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "actor is required");
       }
@@ -42,9 +47,8 @@ final class AccountOwnerCheck {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "account not found");
       }
 
-      UUID actorId = (UUID) msg.getActor().getId();
-      if (!Objects.equals(actorId, account.getOwner())) {
-         throw new ErrorEventException(AuthzUtil.UNAUTHORIZED_CODE, "only the account owner can manage API keys");
+      if (!Objects.equals(msg.getActor().getId(), account.getOwner())) {
+         throw new ErrorEventException(AuthzUtil.UNAUTHORIZED_CODE, "only the account owner can " + action);
       }
    }
 }

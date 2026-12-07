@@ -38,6 +38,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.iris.Utils;
 import com.iris.client.model.device.ClientDeviceModel.Base;
+import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.HubDAO;
 import com.iris.core.dao.HubRegistrationDAO;
 import com.iris.core.platform.ContextualRequestMessageHandler;
@@ -80,7 +81,6 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
 
    public static final String HUB_ORPHANED_MSG = "Hub with Id [%s] is orphaned ";
    public static final String HUB_ALREADY_REGISTERED_MSG = "Hub with Id [%s] is already registered ";
-   public static final String HUB_REGISTER_ACTIVEHUB_MSG = "The place [%s] already has a hub associated with it";
    
    private final long upgradeErrorMaxAge;
 
@@ -89,13 +89,14 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
 
    @Inject
    public RegisterHubV2Handler(PlatformMessageBus bus, 
+           AccountDAO accountDao,
 		   HubDAO hubDao,
 		   ManufactureKittingDao kitDao,
 		   PairingDeviceDao pairingDeviceDao,
 		   HubRegistrationDAO hubRegistrationDao,
 		   HubRegistrationConfig config,
 		   PlacePopulationCacheManager populationCacheMgr) {
-      super(bus, hubDao, hubRegistrationDao, populationCacheMgr);
+      super(bus, accountDao, hubDao, hubRegistrationDao, populationCacheMgr);
       this.upgradeErrorMaxAge = TimeUnit.MINUTES.toMillis(config.getUpgradeErrorMaxAgeInMin());
       this.kitDao = kitDao;
       this.pairingDeviceDao = pairingDeviceDao;
@@ -109,6 +110,7 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
    @Override
    public MessageBody handleRequest(Place place, PlatformMessage msg) {
       Utils.assertNotNull(place, "The place is required");
+      assertAccountOwner(place, msg);
 
       MessageBody message = msg.getValue();
       String hubId = RegisterHubV2Request.getHubId(message);
@@ -131,12 +133,7 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
       }
 
       if(hub.getAccount() == null) {
-    	  //Make sure the place does not have an active hub already
-    	  Hub existingHub = hubDao.findHubForPlace(place.getId());
-    	  if(existingHub != null && !existingHub.getId().equals(hub.getId()) && HubCapability.REGISTRATIONSTATE_REGISTERED.equals(existingHub.getRegistrationState())) {
-    		  String errMsg = String.format(HUB_REGISTER_ACTIVEHUB_MSG, place.getId());
-    		  throw new ErrorEventException(Errors.fromCode(RegisterHubV2Response.CODE_ERROR_REGISTER_ACTIVEHUB, errMsg));
-    	  }  
+         assertNoOtherHub(place, hub);
     	  hub.setAccount(accountId);
 		  hub.setPlace(place.getId());
 		  hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
