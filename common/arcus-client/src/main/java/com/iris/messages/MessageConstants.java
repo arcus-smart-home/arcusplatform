@@ -59,7 +59,6 @@ public class MessageConstants {
    public static final String MSG_GET_HUB_RESPONSE = PlatformConstants.SERVICE_PLACES + ":GetHubResponse";
    public static final String MSG_PLACE_LIST_DEVICES = PlatformConstants.SERVICE_PLACES + ":ListDevices";
    public static final String MSG_PLACE_LIST_DEVICES_RESPONSE = PlatformConstants.SERVICE_PLACES + ":ListDevicesResponse";
-   public static final String MSG_REGISTER_HUB = PlatformConstants.SERVICE_PLACES + ":RegisterHub";
    public static final String MSG_HUB_CONNECTED_EVENT = "HubConnectedEvent";
    public static final String MSG_HUB_AUTHORIZED_EVENT = "HubAuthorizedEvent";
    public static final String MSG_HUB_REGISTERED_REQUEST = "HubRegisteredRequest";

@@ -100,7 +100,7 @@ It doesn't look at where the destination belongs, so it isn't enough by itself: 
 | Alarm incidents | Looked up by place, `ListIncidentHistoryEntriesHandler` |
 | Hubs | hub-bridge `acceptFromPlatform`, `OfflineHubRequestHandler`, `HubDeleteHandler`. `OfflineHubRequestHandler` answers for offline hubs and every hub delete. A client or hub has to send a place header (`assertSenderAtPlace`), since RoleAuthorizer lets a client send a ping without one. A hub at another place gets no answer, or not found for a delete, the same as an unknown hub id |
 | Device sync (`dev:SyncDevices`), which answers with every pin hash at the place, and degraded device reports (`dev:DevicesDegraded`) | `DeviceServiceHandler`: only from a hub registered to the place, so a client is refused |
-| Hub registration (`place:RegisterHub`, `place:RegisterHubV2`) | `AbstractRegisterHubHandler`: only the place's account owner, checked against the account before the hub is looked up (`AccountOwnerCheck`, which the API key handlers use too). A place that already has another hub is refused, since pairing, the hub alarm and resyncs each go to a single hub |
+| Hub registration (`place:RegisterHubV2`) | `AbstractRegisterHubHandler`: only the place's account owner, checked against the account before the hub is looked up (`AccountOwnerCheck`, which the API key handlers use too). A place that already has another hub is refused, since pairing, the hub alarm and resyncs each go to a single hub |
 | Rules | `RuleService` — a rule address names its place, which must match the message |
 | Scenes, schedulers, pairing devices | Their handlers |
 | IPCD devices | `IpcdService` |

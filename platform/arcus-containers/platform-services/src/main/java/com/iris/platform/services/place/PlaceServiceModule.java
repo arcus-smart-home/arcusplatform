@@ -44,7 +44,6 @@ import com.iris.platform.services.place.handlers.PlaceDeleteHandler;
 import com.iris.platform.services.place.handlers.PlaceGetAttributesHandler;
 import com.iris.platform.services.place.handlers.PlaceSetAttributesHandler;
 import com.iris.platform.services.place.handlers.PlaceUpdateAddressHandler;
-import com.iris.platform.services.place.handlers.RegisterHubHandler;
 import com.iris.platform.services.place.handlers.RegisterHubV2Handler;
 import com.iris.platform.services.place.handlers.SendInvitationHandler;
 import com.iris.platform.services.place.handlers.StartAddingDevicesHandler;
@@ -72,7 +71,6 @@ public class PlaceServiceModule extends AbstractIrisModule {
       handlerBinder.addBinding().to(PlaceSetAttributesHandler.class);
       handlerBinder.addBinding().to(ListDevicesHandler.class);
       handlerBinder.addBinding().to(GetHubHandler.class);
-      handlerBinder.addBinding().to(RegisterHubHandler.class);
       handlerBinder.addBinding().to(StartAddingDevicesHandler.class);
       handlerBinder.addBinding().to(StopAddingDevicesHandler.class);
       handlerBinder.addBinding().to(ListPersonsHandler.class);

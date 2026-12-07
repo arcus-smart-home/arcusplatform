@@ -50,7 +50,6 @@ import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
 import com.iris.messages.model.HubRegistration.RegistrationState;
 import com.iris.messages.model.Place;
-import com.iris.messages.type.Population;
 import com.iris.platform.hub.registration.HubRegistrationConfig;
 import com.iris.platform.model.ModelEntity;
 import com.iris.platform.services.place.handlers.RegisterHubV2Handler;
@@ -59,7 +58,6 @@ import com.iris.platform.manufacture.kitting.kit.Kit;
 import com.iris.platform.manufacture.kitting.kit.KitDevice;
 import com.iris.platform.pairing.PairingDevice;
 import com.iris.platform.pairing.PairingDeviceDao;
-import com.iris.population.PlacePopulationCacheManager;
 import com.iris.security.authz.AuthzUtil;
 import com.iris.test.HubRegistrationFixtures;
 import com.iris.test.IrisMockTestCase;
@@ -70,7 +68,6 @@ import com.iris.test.Modules;
    AccountDAO.class,
    HubDAO.class,
    HubRegistrationDAO.class, 
-   PlacePopulationCacheManager.class,
    PairingDeviceDao.class,
    ManufactureKittingDao.class  
 })
@@ -84,7 +81,6 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    @Inject private HubRegistrationDAO hubRegDao;
    @Inject private RegisterHubV2Handler handler;
    @Inject private HubRegistrationConfig config;
-   @Inject protected PlacePopulationCacheManager mockPopulationCacheMgr;
    
    private Place place;
    private ClientAddress msgSource;
@@ -102,8 +98,6 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       account.setId(place.getAccount());
       account.setOwner(ownerId);
       EasyMock.expect(accountDao.findById(place.getAccount())).andReturn(account).anyTimes();
-      
-      EasyMock.expect(mockPopulationCacheMgr.getPopulationByPlaceId(EasyMock.anyObject(UUID.class))).andReturn(Population.NAME_GENERAL).anyTimes();
    }
 
    @Override

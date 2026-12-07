@@ -26,7 +26,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.CancellationException;
 import java.util.zip.GZIPInputStream;
 
 import javax.inject.Inject;
@@ -34,8 +33,6 @@ import javax.inject.Singleton;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.JOptionPane;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -52,32 +49,22 @@ import com.iris.bootstrap.ServiceLocator;
 import com.iris.capability.definition.CapabilityDefinition;
 import com.iris.client.ClientEvent;
 import com.iris.client.ClientRequest;
-import com.iris.client.EmptyEvent;
 import com.iris.client.IrisClient;
 import com.iris.client.IrisClientFactory;
-import com.iris.client.capability.Capability.AddedEvent;
 import com.iris.client.capability.Hub;
 import com.iris.client.capability.HubSounds;
 import com.iris.client.capability.Place;
 import com.iris.client.capability.Place.GetHubRequest;
 import com.iris.client.capability.Place.GetHubResponse;
-import com.iris.client.capability.Place.RegisterHubRequest;
 import com.iris.client.event.ClientFuture;
 import com.iris.client.event.Listener;
 import com.iris.client.event.ListenerRegistration;
-import com.iris.client.exception.ErrorResponseException;
-import com.iris.client.message.ClientErrorCodes.HubRegistration;
 import com.iris.client.model.HubModel;
 import com.iris.client.model.PlaceModel;
-import com.iris.client.util.Result;
 import com.iris.oculus.Oculus;
-import com.iris.oculus.modules.hub.dialog.HubIdPrompt;
-import com.iris.oculus.modules.hub.dialog.HubRegistrationDialog;
 import com.iris.oculus.modules.hub.dialog.HubRegistrationV2Dialog;
 import com.iris.oculus.modules.place.PlaceController;
-import com.iris.oculus.modules.session.OculusSession;
 import com.iris.oculus.modules.session.SessionAwareController;
-import com.iris.oculus.modules.session.SessionController;
 import com.iris.oculus.util.Actions;
 import com.iris.oculus.util.DefaultSelectionModel;
 import com.iris.oculus.util.SelectionModel;
@@ -95,12 +82,9 @@ public class HubController extends SessionAwareController {
 
    private IrisClient        client;
 
-   private int registrationPollingIntervalMs = 5000;
-   private int registrationTimeoutMs         = 10000;
    private int pairingTimeoutMs              = 300000;
 
    private Action registerHub       = Actions.build("Register Hub...", this::promptForHubId); 
-   private Action registerHubLegacy = Actions.build("Register Hub (Deprecated)...", this::promptForHubIdLegacy); 
    private Action reloadHub         = Actions.build("Refresh Hub", this::reloadHub);
    private Action decodeHubInfo     = Actions.build("Decode Batch Number", this::decodeHubInfo);
 
@@ -114,10 +98,6 @@ public class HubController extends SessionAwareController {
 
    public Action actionRegisterHub() {
       return registerHub;
-   }
-
-   public Action actionRegisterHubLegacy() {
-      return registerHubLegacy;
    }
 
    public Action actionReloadHubs() {
@@ -290,30 +270,6 @@ public class HubController extends SessionAwareController {
       catch(Exception e) {
          Oculus.showError("Unable to Determine the Active Place (#reasons)", e);
       }
-   }
-
-   protected void promptForHubIdLegacy() {
-      HubIdPrompt
-         .prompt()
-         .onSuccess((hubId) -> registerHub(hubId))
-          // failure is a cancellation, ignore it
-         ;
-   }
-
-   protected void registerHub(String hubId) {
-      new HubRegistrationProcess(hubId).register().onSuccess((event) -> {
-            HubModel hub = (HubModel) IrisClientFactory.getModelCache().addOrUpdate(event.getAttributes());
-            Oculus.info("Successfully registered hub [" + hub.getId() + "]");
-            hubSelection.setSelection(hub);
-      });
-   }
-
-   protected ClientFuture<ClientEvent> sendRegisterRequest(OculusSession info, String hubId) {
-      RegisterHubRequest request = new RegisterHubRequest();
-      request.setAddress("SERV:" + Place.NAMESPACE + ":" + info.getPlaceId().toString());
-      request.setHubId(hubId);
-      request.setTimeoutMs(registrationTimeoutMs);
-      return client.request(request);
    }
 
    public void reloadHub() {
@@ -489,121 +445,6 @@ public class HubController extends SessionAwareController {
          client.request(request)
             .onFailure((error) -> Oculus.showError("Unable to quiet hub", error));
       }
-   }
-
-   private class HubRegistrationProcess extends Timer implements Listener<Result<ClientEvent>> {
-      private HubRegistrationDialog dialog;
-      private String                hubId;
-      private boolean               done = false;
-
-      public HubRegistrationProcess(String hubId) {
-         super(registrationPollingIntervalMs, null);
-         this.dialog = new HubRegistrationDialog();
-         this.hubId = hubId;
-         this.setRepeats(false);
-         this.addActionListener((event) -> tryRegister());
-      }
-
-      public ClientFuture<AddedEvent> register() {
-         SwingUtilities.invokeLater(() -> tryRegister());
-         return dialog.prompt().onCompletion((r) -> stop());
-      }
-
-      @Override
-      public void stop() {
-         this.done = true;
-         this.dialog.dispose();
-         super.stop();
-      }
-
-      public void tryRegister() {
-         if (done) {
-            return;
-         }
-         try {
-            OculusSession info = getSessionInfo();
-            tryRegister(info);
-         } catch (IllegalStateException e) {
-            dialog.setErrorMessage("Not currently logged in!", new AbstractAction("Login") {
-               @Override
-               public void actionPerformed(ActionEvent e) {
-                  ServiceLocator.getInstance(SessionController.class)
-                     .promptLogin()
-                     .onSuccess((info) -> tryRegister(getSessionInfo()))
-                     .onFailure((ex) -> dialog.dispose());
-               }
-            });
-         }
-      }
-
-      protected void tryRegister(OculusSession info) {
-         if (info.getPlaceId() == null) {
-            Oculus.warn("No place selected, can't start pairing");
-            return;
-         }
-         sendRegisterRequest(info, hubId).onCompletion(this);
-      }
-
-      @Override
-      public void onEvent(Result<ClientEvent> result) {
-         if (result.isError()) {
-            Throwable error = result.getError();
-            if (error instanceof ErrorResponseException) {
-               ErrorResponseException errorEvent = (ErrorResponseException) error;
-               switch (errorEvent.getCode()) {
-                  case HubRegistration.NOT_FOUND:
-                     showErrorAndRetry("Hub '" + hubId + "' is not registered.\nPlease connect your hub to the platform to begin pairing.\nWill retry shortly.");
-                     break;
-                  case HubRegistration.ALREADY_REGISTERED:
-                     // TODO just break here?
-                     showErrorAndRetry("Hub '" + hubId + "' is registered to another account.\nPlease disassociate it from that account.\nWill retry shortly.");
-                     break;
-                  case HubRegistration.MISSING_ARGUMENT:
-                     showErrorAndClose("Invalid request to the platform.  This is likely due to a version mis-match between Oculus and Iris, please check your versions");
-                     break;
-
-                  default:
-                     showErrorAndRetry(errorEvent.getMessage() + "\nWill retry shortly");
-               }
-            } else if (error instanceof CancellationException) {
-               showErrorAndRetry("Request timed out, is platform-services running?\nWill retry shortly.");
-            } else {
-               showErrorAndRetry("Error during registration request.\nDetails: " + error.getMessage());
-            }
-         } else {
-            ClientEvent body = result.getValue();
-            if (body == null || body instanceof EmptyEvent) {
-               // TODO some sort of progress update?
-               clearErrorAndRetry();
-            } else if (body instanceof AddedEvent) {
-               this.dialog.submit((AddedEvent) body);
-               this.stop();
-            }
-            // TODO hopefully this is temporary
-            else if (AddedEvent.NAME.equals(body.getType())) {
-               this.dialog.submit(new AddedEvent(body));
-               this.stop();
-            } else {
-               showErrorAndRetry("Unexpected response: " + body);
-            }
-         }
-      }
-
-      private void showErrorAndClose(String message) {
-         this.stop();
-         JOptionPane.showMessageDialog(null, message, "Registration Failed", JOptionPane.ERROR_MESSAGE);
-      }
-
-      private void clearErrorAndRetry() {
-         this.dialog.clearErrorMessage();
-         this.start();
-      }
-
-      private void showErrorAndRetry(String message) {
-         this.dialog.setErrorMessage("[" + new Date() + "]\n" + message);
-         this.start();
-      }
-
    }
 
    public ListenerRegistration addHubSelectedListener(Listener<HubModel> l) {

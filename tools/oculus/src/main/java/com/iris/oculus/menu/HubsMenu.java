@@ -37,7 +37,6 @@ public class HubsMenu extends BaseComponentWrapper<JMenu> {
 
    private HubController hubController;
    private JMenuItem registerHub;
-   private JMenuItem registerHubLegacy;
    private JMenuItem reloadHub;
    private JMenuItem decodeHubInfo;
 
@@ -50,7 +49,6 @@ public class HubsMenu extends BaseComponentWrapper<JMenu> {
    protected JMenu createComponent() {
       JMenu menu = new JMenu(label);
       registerHub = new JMenuItem(hubController.actionRegisterHub());
-      registerHubLegacy = new JMenuItem(hubController.actionRegisterHubLegacy());
       reloadHub = new JMenuItem(hubController.actionReloadHubs());
       decodeHubInfo = new JMenuItem(hubController.actionDecodeHubInfo());
 
@@ -64,7 +62,6 @@ public class HubsMenu extends BaseComponentWrapper<JMenu> {
    private void rebuild(Store<HubModel> hubs, JMenu menu) {
       menu.removeAll();
       menu.add(registerHub);
-      menu.add(registerHubLegacy);
       menu.add(reloadHub);
       menu.addSeparator();
       menu.add(decodeHubInfo);
