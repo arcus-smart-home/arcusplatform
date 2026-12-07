@@ -268,8 +268,12 @@ The `authorized()` method on `DirectMessageHandler`:
 |------|----------|
 | `PLATFORM` | Deserialize, filter, timestamp → platform bus |
 | `PROTOCOL` | Filter (hub authorized, source belongs to the hub) → protocol bus |
-| `LOG` | Route to hub logger with place ID |
-| `METRICS` | Tagged → Kafka metrics topic; Aggregated → HdrHistogram collection |
+| `LOG` | `AUTHORIZED` hubs only. Route to hub logger with place ID |
+| `METRICS` | `AUTHORIZED` hubs only. Tagged → Kafka metrics topic; Aggregated → HdrHistogram collection |
+
+`LOG` and `METRICS` don't go through `HubMessageFilter`; `HubMessageHandler` drops them itself until the session is `AUTHORIZED` (counters `bridge.hub.message.unauthorized.log.dropped` and `.unauthorized.metrics.dropped`). A hub sends logs as soon as its socket is up, so what it sends before it is authorized, or while it is unregistered, is not kept.
+
+Aggregated metrics are kept in one histogram per name for all hubs, so only the names in `IrisHubMetrics.HUB_METRIC_*_NAMES` are taken, each under its own reporting period. Any other name is counted in `bridge.hub.message.unknown.metric.dropped` and logged at most once a minute. A new aggregated metric in the agent has to be added to that list too.
 
 ### Direct Message Handlers
 

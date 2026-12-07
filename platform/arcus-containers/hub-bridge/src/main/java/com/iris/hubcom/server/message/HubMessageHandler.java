@@ -21,11 +21,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.annotation.PreDestroy;
 
@@ -37,6 +39,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.codahale.metrics.Counter;
 import com.google.common.base.Charsets;
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
@@ -67,6 +70,8 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.HubConnectionCapability;
 import com.iris.metrics.IrisHubMetrics;
+import com.iris.metrics.IrisMetricSet;
+import com.iris.metrics.IrisMetrics;
 import com.iris.population.PlacePopulationCacheManager;
 import com.iris.protocol.ProtocolMessage;
 import com.iris.util.MdcContext.MdcContextReference;
@@ -80,12 +85,21 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
 
    private static final String METRICS_TOPIC = "metrics";
 
+   private static final long UNKNOWN_METRIC_WARNING_INTERVAL_MS = TimeUnit.MINUTES.toMillis(1);
+   private static final int MAX_LOGGED_METRIC_NAME = 64;
+
+   private static final IrisMetricSet METRICS = IrisMetrics.metrics("bridge.hub.message");
+   private static final Counter UNAUTHORIZED_LOG_DROPPED = METRICS.counter("unauthorized.log.dropped");
+   private static final Counter UNAUTHORIZED_METRICS_DROPPED = METRICS.counter("unauthorized.metrics.dropped");
+   private static final Counter UNKNOWN_METRIC_DROPPED = METRICS.counter("unknown.metric.dropped");
+
    private final HubLogger hubLogger;
    private final KafkaProducer<Void, JsonObject> irisMetricsSender;
 
    private final ConcurrentMap<String,DoubleRecorder> fastAggregatedMetrics;
    private final ConcurrentMap<String,DoubleRecorder> mediumAggregatedMetrics;
    private final ConcurrentMap<String,DoubleRecorder> slowAggregatedMetrics;
+   private final AtomicLong lastUnknownMetricWarning = new AtomicLong(0);
 
    private final PlatformBusService platformBusService;
    private final ProtocolBusService protocolBusService;
@@ -171,12 +185,22 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          break;
 
       case LOG:
-         hubLogger.log(msgObj, session.getActivePlace(), session.getClientToken().getRepresentation());
+         if(isAuthorized(session)) {
+            hubLogger.log(msgObj, session.getActivePlace(), session.getClientToken().getRepresentation());
+         } else {
+            UNAUTHORIZED_LOG_DROPPED.inc();
+            logger.debug("Dropping log message because hub is not authorized yet: {}", session);
+         }
          break;
 
       case METRICS:
-         JsonObject metrics = bytesToMetrics(msgObj.getPayload(), session.getActivePlace());
-         handleMetricsMessage(metrics, session.getActivePlace(), session.getClientToken());
+         if(isAuthorized(session)) {
+            JsonObject metrics = bytesToMetrics(msgObj.getPayload(), session.getActivePlace());
+            handleMetricsMessage(metrics, session.getActivePlace(), session.getClientToken());
+         } else {
+            UNAUTHORIZED_METRICS_DROPPED.inc();
+            logger.debug("Dropping metrics message because hub is not authorized yet: {}", session);
+         }
          break;
 
       default:
@@ -184,6 +208,10 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
       }
 
       return null;
+   }
+
+   private static boolean isAuthorized(Session session) {
+      return ((HubSession) session).getState() == State.AUTHORIZED;
    }
 
    private void handleMetricsMessage(JsonObject metrics, String placeId, ClientToken token) {
@@ -226,23 +254,52 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          String name = gauge.get("n").getAsString();
          String interval = gauge.get("i").getAsString();
 
-         DoubleRecorder recorder;
+         // The histograms are shared by every hub and kept for the life of the bridge,
+         // so only the names the agent is known to report get one.
+         Set<String> known;
+         ConcurrentMap<String,DoubleRecorder> aggregated;
          switch (interval) {
          case "f":
-            recorder = fastAggregatedMetrics.computeIfAbsent(name, (n) -> new DoubleRecorder(2));
+            known = IrisHubMetrics.HUB_METRIC_FAST_NAMES;
+            aggregated = fastAggregatedMetrics;
             break;
          case "m":
-            recorder = mediumAggregatedMetrics.computeIfAbsent(name, (n) -> new DoubleRecorder(2));
+            known = IrisHubMetrics.HUB_METRIC_MEDIUM_NAMES;
+            aggregated = mediumAggregatedMetrics;
             break;
          case "s":
-            recorder = slowAggregatedMetrics.computeIfAbsent(name, (n) -> new DoubleRecorder(2));
+            known = IrisHubMetrics.HUB_METRIC_SLOW_NAMES;
+            aggregated = slowAggregatedMetrics;
             break;
          default:
             continue;
          }
 
+         if (!known.contains(name)) {
+            UNKNOWN_METRIC_DROPPED.inc();
+            warnUnknownMetric(name, interval, token);
+            continue;
+         }
+
+         DoubleRecorder recorder = aggregated.computeIfAbsent(name, (n) -> new DoubleRecorder(2));
          recorder.recordValue(gauge.get("v").getAsDouble());
       }
+   }
+
+   private void warnUnknownMetric(String name, String interval, ClientToken token) {
+      long now = System.currentTimeMillis();
+      long last = lastUnknownMetricWarning.get();
+      if (now - last < UNKNOWN_METRIC_WARNING_INTERVAL_MS || !lastUnknownMetricWarning.compareAndSet(last, now)) {
+         return;
+      }
+
+      logger.warn("discarding aggregated metric with an unknown name from hub: name={}, interval={}, hub={}",
+         StringUtils.abbreviate(name, MAX_LOGGED_METRIC_NAME), interval, token.getRepresentation());
+   }
+
+   // for tests
+   int getAggregatedMetricCount() {
+      return fastAggregatedMetrics.size() + mediumAggregatedMetrics.size() + slowAggregatedMetrics.size();
    }
 
    private void handleTaggedMetricsReport(JsonObject metrics, String placeId, ClientToken token, long ts) {
