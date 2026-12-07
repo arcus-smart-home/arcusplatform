@@ -49,6 +49,9 @@ jobs:
           restore-keys: gradle-deps-${{ runner.os }}-
       - name: Run tests
         run: ./gradlew test --no-daemon
+      # Only master saves. github.ref is 'refs/pull/N/merge' on a pull_request
+      # run, so a pull request, a fork's included, can never write the cache
+      # that a later master run restores.
       - name: Save Gradle dependencies
         if: ${{ !cancelled() && github.ref == 'refs/heads/master' && matrix.java-version == '21' && steps.gradle-deps.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
