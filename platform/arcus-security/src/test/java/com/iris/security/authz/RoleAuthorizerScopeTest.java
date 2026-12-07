@@ -131,8 +131,6 @@ public class RoleAuthorizerScopeTest {
             AccountCapability.AddPlaceRequest.NAME,
             AccountCapability.SignupTransitionRequest.NAME,
             AccountCapability.SkipPremiumTrialRequest.NAME,
-            AccountCapability.ListDevicesRequest.NAME,
-            AccountCapability.ListHubsRequest.NAME,
       }) {
          assertTrue(type, allowed(type, account(ownAccount)));
          assertFalse(type, allowed(type, account(strangerAccount)));

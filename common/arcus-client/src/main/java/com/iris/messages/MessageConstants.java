@@ -55,8 +55,6 @@ public class MessageConstants {
    public static final String MSG_CREATE_ACCOUNT_RESPONSE = PlatformConstants.SERVICE_ACCOUNTS + ":CreateAccountResponse";
    public static final String MSG_ACCOUNT_LIST_DEVICES = PlatformConstants.SERVICE_ACCOUNTS + ":ListDevices";
    public static final String MSG_ACCOUNT_LIST_DEVICES_RESPONSE = PlatformConstants.SERVICE_ACCOUNTS + ":ListDevicesResponse";
-   public static final String MSG_LIST_HUBS = PlatformConstants.SERVICE_ACCOUNTS + ":ListHubs";
-   public static final String MSG_LIST_HUBS_RESPONSE = PlatformConstants.SERVICE_ACCOUNTS + ":ListHubsResponse";
    public static final String MSG_GET_HUB = PlatformConstants.SERVICE_PLACES + ":GetHub";
    public static final String MSG_GET_HUB_RESPONSE = PlatformConstants.SERVICE_PLACES + ":GetHubResponse";
    public static final String MSG_PLACE_LIST_DEVICES = PlatformConstants.SERVICE_PLACES + ":ListDevices";

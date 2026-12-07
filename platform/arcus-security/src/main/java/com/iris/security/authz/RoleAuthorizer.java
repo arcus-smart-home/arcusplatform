@@ -108,9 +108,6 @@ public class RoleAuthorizer implements Authorizer {
       case AccountCapability.UpdateBillingInfoCCRequest.NAME:
       case AccountCapability.UpdateServicePlanRequest.NAME:
       // NOTE AccountCapability.ListPlaces is allowed by anyone, it is re-interpreted to mean ListAvailablePlaces associated with this account
-      //// deprecated but I suppose account owner's are allowed
-      case AccountCapability.ListDevicesRequest.NAME:
-      case AccountCapability.ListHubsRequest.NAME:
       //// sensitive
       case PlaceCapability.DeleteRequest.NAME:
 
