@@ -1,29 +1,35 @@
 # Client Bridge
 
-The client bridge allows the user to interact with the Arcus Platform. The client bridge provides a handful of RESTful APIs for things like getting the product catalog, inviting users, etc. Additionally, the client bridge hosts a websocket server that the clients (e.g. iOS, Android, and Web applications) use to send messages to the Platform bus.
+The client bridge is the entry point for the web and mobile apps and Oculus. Clients log in over HTTP, then open a WebSocket to send requests to the platform and receive its events. It also serves REST endpoints for things such as the product catalog, invitations, password reset and passkeys. The protocol is described in [docs/client-bridge-protocol.md](../../../docs/client-bridge-protocol.md).
 
-You can run a single instance of the client-bridge, or run multiple and configure different message prefixes depending on the class of user or application.
+The main class is `com.iris.client.server.ClientServer`.
 
-How to run the server:
-=====================
-  * Method 1:
-com.iris.bus.NettoSphereServer is the server class. If you are in Eclipse/STS, I just right click on it and choose "run as Java application". It was an example, and I haven't made it better yet, so to quit you just type "quit" in the Eclipse/STS console.
-  * Method 2:
-I've added a gradle task, so type 'gradle run' to execute the server, and Ctrl-C to end it.
+## Configuration
 
-###How to run the test (Yes, we need something better...):
-  1. Start the platform with "gradle startPlatform"  
-  2. connect to Cassandra. Here's how I do it  
-  /Applications/apache-cassandra-2.1.2/bin/cqlsh cassandra.eyeris  
-  3. create the keyspace  
-  CREATE KEYSPACE dev WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};  
-  quit  
-  4. Run ModelManager to create the schema  
-  cd \[wherever_you_have_i2_checked_out\]/platform/arcus-modelmanager/  
-  gradle installApp  
-  cd build/install/modelmanager/bin  
-  ./modelmanager -P dev  
-  Y  
-  5. Add the test user either via oculus or mobile App  
-  6. Run the test  
-  gradle --info cleanTest test  
+Defaults are in `src/dist/conf/client-bridge.properties` (port 8081, WebSocket path, cookie name, and so on). Any property can be overridden with an environment variable named after it, with underscores for dots: `CORS_ORIGINS` sets `cors.origins`. Upper-case names only match all-lower-case keys, so keep the case for mixed-case ones (`cassandra_contactPoints`). In the Docker image the file is at `/client-bridge-<version>/conf/client-bridge.properties`.
+
+## Building and running
+
+The client bridge needs ZooKeeper, Kafka and Cassandra with the schemas applied. By default it looks for them at the khakis containers' host names (`cassandra.eyeris`, `kafka.eyeris`, `kafkaops.eyeris`). See [docs/khakis.md](../../../docs/khakis.md):
+
+```
+./gradlew :khakis:startPlatform
+```
+
+Then run it from Gradle:
+
+```
+./gradlew :platform:arcus-containers:client-bridge:run
+```
+
+or build the `arcus/client-bridge` Docker image:
+
+```
+./gradlew :platform:arcus-containers:client-bridge:distDocker
+```
+
+The unit tests don't need any of the services running:
+
+```
+./gradlew :platform:arcus-containers:client-bridge:test
+```

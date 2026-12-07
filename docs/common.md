@@ -47,7 +47,7 @@ messages   client          (Zigbee/Z-Wave   (Driver DSL             classes
  events)    SDK)
 ```
 
-All generated code lands in `src/generated/java/` within each module and is excluded from version control.
+Most generated code lands in `src/generated/java/` within each module; the ANTLR parsers and some protocol classes go under `build/generated-src/`. None of it is checked in.
 
 ---
 
@@ -68,7 +68,7 @@ Device capabilities (switch, dimmer, lock, thermostat, etc.) and platform servic
 Definition files live in:
 - `arcus-model/src/main/resources/capability/` — 100+ device capability XMLs
 - `arcus-model/src/main/resources/service/` — 20+ platform service XMLs
-- `arcus-model/src/main/resources/type/` — 100+ shared type XMLs
+- `arcus-model/src/main/resources/type/` — 60+ shared type XMLs
 
 The generator produces bean classes, capability interfaces with attribute constants, and event/response classes. At runtime, `StaticDefinitionRegistry` provides a `CapabilityRegistry` for lookups.
 

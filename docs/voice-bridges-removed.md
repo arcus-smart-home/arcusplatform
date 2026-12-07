@@ -43,8 +43,8 @@ by depending on `project(':platform:arcus-oauth')` and binding a
 ## Restoring from git
 
 ```bash
-git log --all --oneline -- platform/arcus-alexa | head -1
-# then: git checkout <commit> -- platform/arcus-alexa platform/arcus-google ...
+git log --all --oneline -- platform/arcus-alexa | head -1   # the commit that removed it
+# then restore from its parent: git checkout <commit>^ -- platform/arcus-alexa platform/arcus-google ...
 ```
 
 You'd also need to restore the service XMLs (`alexaservice.xml`, `googleservice.xml`,

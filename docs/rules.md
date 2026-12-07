@@ -127,14 +127,15 @@ interface Condition {
 | Trigger | Description |
 |---------|-------------|
 | `ValueChangeTrigger` | Fires on attribute value change matching old/new constraints |
-| `QueryChangeTrigger` | Fires when a query predicate transitions from false → true |
-| `ReceivedMessageTrigger` | Fires on specific message type to specific address |
-| `ThresholdTrigger` | Fires when value crosses a threshold |
+| `ReceivedMessageCondition` | Fires on specific message type to specific address |
+| `TimeOfDayTrigger` | Fires at a time of day (schedules its own wake-up) |
 
 **Stateful Conditions** — Maintain internal state machines:
 
 | Condition | Description |
 |-----------|-------------|
+| `QueryChangeTrigger` | Fires when a query predicate transitions from false → true |
+| `ThresholdTrigger` | Fires when value crosses a threshold |
 | `DurationTrigger` | Fires when a matcher matches continuously for a specified duration. States: `InactiveState` → `TriggeredState` (schedules wake-up event) |
 | `StatefulCondition` | Base class with `State` implementations that have `transitionsOnEventOfType()` and `isFiring()` methods |
 
@@ -154,9 +155,9 @@ Filters wrap conditions to add time-based constraints:
 
 ```java
 interface ContextMatcher {
-    boolean isSatisfiable(ConditionContext ctx);
-    boolean matches(ConditionContext ctx, Model model);
-    Set<RuleEventType> reevaluateOnEventsOfType();
+    boolean isSatisfiable(Context ctx);
+    boolean matches(Context ctx);
+    Set<RuleEventType> reevaluteOnEventsOfType();   // sic
 }
 ```
 
@@ -168,8 +169,8 @@ interface ContextMatcher {
 |------|-------------|-----------|
 | `value-change` | `ValueChangeConfig` | `ValueChangeTrigger` |
 | `duration` | `DurationConfig` | `DurationTrigger` |
-| `time-of-day` | `TimeOfDayConfig` | `TimeOfDayFilter` |
-| `received-message` | `ReceivedMessageConfig` | `ReceivedMessageTrigger` |
+| `time-of-day` | `TimeOfDayConfig` | `TimeOfDayTrigger` |
+| `received-message` | `ReceivedMessageConfig` | `ReceivedMessageCondition` |
 | `or` | `OrConfig` | `OrCondition` (combines multiple) |
 
 ---
@@ -194,8 +195,8 @@ interface Action {
 interface StatefulAction {
     boolean isSatisfiable(ActionContext ctx);
     void activate(ActionContext ctx);
-    ActionState execute(ActionContext ctx);  // Returns INACTIVE, FIRING, or COMPLETE
-    ActionState keepFiring(ActionContext ctx, RuleEvent event);
+    ActionState execute(ActionContext ctx);  // Returns FIRING or IDLE
+    ActionState keepFiring(ActionContext ctx, RuleEvent event, boolean conditionMatches);
     void deactivate(ActionContext ctx);
 }
 ```
@@ -205,7 +206,7 @@ interface StatefulAction {
 | Action | Description |
 |--------|-------------|
 | `SendAction` | Sends a message to a device address. Attributes can be static or templated from context variables. |
-| `SetAndRestore` | Sets an attribute value, then restores it after a duration. States: `INACTIVE` → `SETTING` → `RESTORING` → `COMPLETE` |
+| `SetAndRestore` | Sets an attribute value, then restores it after a duration. Reports `FIRING` while a restore is pending and `IDLE` once it is done |
 | `DelayAction` | Waits a specified duration before firing the next action |
 | `ForEachModelAction` | Iterates over models matching a predicate, applies action to each |
 | `SequentialActionList` | Executes multiple actions in sequence |
@@ -307,7 +308,6 @@ Variables are resolved when:
 |----------|---------|
 | `CoerceFunction` | Type conversion |
 | `GetAttributeValue` | Read model attribute |
-| `ToAddressFunction` | String → Address |
 | `ParseQueryFunction` | Parse query string |
 | `CreateStringPredicateFunction` | String matching predicate |
 | `CreateAddressPredicateFunction` | Address matching predicate |
@@ -365,7 +365,7 @@ Components:
 3. `RuleTemplate.create()` instantiates `StatefulRuleDefinition`
 4. Variables templated into description
 5. `ConditionConfig` and `ActionConfig` generated from template
-6. `RuleDao.save()` persists to Cassandra (sequenceId=-1, Cassandra assigns next ID)
+6. `RuleDao.save()` persists to Cassandra (sequenceId=-1, so the DAO takes the next ID from the place's rule sequence with a conditional update)
 
 ### Activation
 
@@ -392,7 +392,7 @@ Components:
 
 ### Suspension / Disabling
 
-1. User calls `Rule.Disable()` or system disables (e.g., downgrade from premium)
+1. User calls `Rule.Disable()` or system disables (e.g., downgrade from premium, or the rule becomes unsatisfiable)
 2. `RuleHandler.disable()` called
 3. `Rule.deactivate()` clears state, cancels scheduled events
 4. `RuleDefinition.disabled` flag set
@@ -400,10 +400,9 @@ Components:
 
 ### Deletion
 
-1. User calls `Rule.Delete()` or rule becomes permanently unsatisfiable
-2. `RuleHandler` stops handling events
-3. `Rule.deactivate()` cleanup
-4. `RuleDao.delete()` removes from database
+1. User calls `Rule.Delete()` (rules are only deleted on request; an unsatisfiable rule is disabled instead)
+2. `RuleService` runs the delete on the place's executor: `RuleDao.delete()` removes it from the database and `base:Deleted` is broadcast
+3. The place's executor is reloaded without the rule
 
 ### Variable Updates
 
@@ -454,12 +453,12 @@ Executes all rules and scenes for a single place:
 |-----------|---------|
 | `SingleThreadDispatcher` | Queues events for sequential execution |
 | `RuleModelStore` | Thread-safe cache of device models for the place |
-| `Map<PlaceEventHandler>` | `RuleHandler` and `SceneHandler` instances |
+| `List<PlaceEventHandler>` | `RuleHandler` and `SceneHandler` instances |
 
 Methods:
 - `setHandlers()` — late-bind handlers (avoids circular dependency)
 - `onEvent()` — route event to matching handlers
-- `start()` / `stop()` / `reload()` — handler lifecycle
+- `start()` / `stop()` — handler lifecycle (reloads go through `PlaceExecutorRegistry.reload()`)
 
 ### PlaceExecutorRegistry
 
@@ -492,11 +491,11 @@ Thread-safe cache of device models for a place:
 | `save(RuleDefinition)` | Create or update rule |
 | `updateVariables(id, variables, modified)` | Update only context variables |
 | `delete(placeId, actionId)` | Delete rule |
-| `create(Place, RuleDefinition)` | Optimized creation flow |
+| `create(Place, RuleDefinition)` | Sets the place and sequenceId=-1, then `save()` |
 
 ### Cassandra Schema
 
-`RuleDaoImpl` stores rules in the `RuleEnvironmentTable`:
+`RuleDaoImpl` stores rules in the `RuleEnvironment` table (columns defined in `RuleEnvironmentTable`; rule columns are stored as `ruleDisabled`, `ruleTemplate2`, `ruleVariables`, etc.):
 
 | Column | Description |
 |--------|-------------|

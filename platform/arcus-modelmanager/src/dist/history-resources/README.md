@@ -3,5 +3,5 @@ SCHEMA FOR HISTORY
 
 Dedicated keyspace for history logs.  To install schema run:
 
-  gradle run-history
+  ./gradlew :platform:arcus-modelmanager:run-history
 

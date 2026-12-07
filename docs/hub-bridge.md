@@ -22,7 +22,7 @@ The hub-bridge is the WebSocket gateway that connects physical Iris hubs to the 
 ## Architecture Overview
 
 ```
-Hub (WiFi/3G)
+Hub (Ethernet/Wi-Fi)
     │
     │  WebSocket (wss://...:8082/hub/1.0)
     │  Mutual TLS
@@ -67,6 +67,7 @@ The HubServer extends `BridgeServer` (from bridge-common) and loads these Guice 
 | `CassandraResourceBundleDAOModule` | Cassandra persistence |
 | `PopulationAwareFirmwareModule` | Firmware upgrade management |
 | `MetricsTopicReporterBuilderModule` | Metrics reporting |
+| `MetricsExporterBuilderModule` | Prometheus metrics HTTP endpoint |
 | `HttpHealthCheckModule` | Health checks (port 9082) |
 
 ---
@@ -128,8 +129,8 @@ Hub-bridge uses mutual TLS — both server and hub present certificates.
 
 ```properties
 tls.server=true
-tls.server.ciphers=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,...
-tls.server.protocols=TLSv1.2
+tls.server.ciphers=TLS_AES_256_GCM_SHA384,TLS_AES_128_GCM_SHA256,...
+tls.server.protocols=TLSv1.3,TLSv1.2
 tls.need.client.auth=true
 tls.max.concurrent.handshakes=500
 ```
@@ -266,7 +267,7 @@ The `authorized()` method on `DirectMessageHandler`:
 | Type | Handling |
 |------|----------|
 | `PLATFORM` | Deserialize, filter, timestamp → platform bus |
-| `PROTOCOL` | Filter by place → protocol bus |
+| `PROTOCOL` | Filter (hub authorized, source belongs to the hub) → protocol bus |
 | `LOG` | Route to hub logger with place ID |
 | `METRICS` | Tagged → Kafka metrics topic; Aggregated → HdrHistogram collection |
 
@@ -380,7 +381,7 @@ When a hub becomes authorized, `HubConnectionSessionListener.onAuthorized()`:
 | `web.socket.pong.timeout` | `30` | Seconds to wait for pong response |
 | `bridge.name` | `hub` | Bridge identifier |
 | `port` | `8082` | Server listen port |
-| `healthcheck.port` | `9082` | Health check HTTP port |
+| `healthcheck.http.port` | `9082` | Health check HTTP port |
 | `tls.need.client.auth` | `true` | Require client certificates |
 | `tls.max.concurrent.handshakes` | `500` | Max concurrent TLS handshakes |
 | `kafka.group` | `hub-bridge` | Kafka consumer group |
