@@ -49,8 +49,9 @@ import com.iris.test.Modules;
 
 /**
  * person:AcceptInvitation lets a logged-in person in once per invitation, and only while the
- * person who sent the invitation still has access to the place. The DAOs are strict mocks, so a
- * refused request that saved a grant or an acceptance fails the test.
+ * person who sent the invitation still has access to the place. The DAO mocks fail on any call
+ * they don't expect, and the refusal tests expect no writes, so a refused request that saved a
+ * grant or an acceptance fails the test.
  */
 @Mocks({InvitationDAO.class, PlaceDAO.class, AuthorizationGrantDAO.class})
 @Modules({InMemoryMessageModule.class, AttributeMapTransformModule.class})

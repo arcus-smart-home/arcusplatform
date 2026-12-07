@@ -55,8 +55,8 @@ import com.iris.test.Modules;
 /**
  * The unauthenticated accept endpoint only asks for an invitation code and its invitee email, so
  * it must let one person in per invitation, as the invitee, and only while the inviter still has
- * access. The DAOs are strict mocks, so a refused request that created a person, a grant or an
- * acceptance fails the test.
+ * access. The DAO mocks fail on any call they don't expect, and the refusal tests expect no
+ * writes, so a refused request that created a person, a grant or an acceptance fails the test.
  */
 @Mocks({InvitationDAO.class, PersonDAO.class, PlaceDAO.class, AuthorizationGrantDAO.class, BridgeMetrics.class})
 @Modules({InMemoryMessageModule.class, AttributeMapTransformModule.class})
