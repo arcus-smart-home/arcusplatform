@@ -95,6 +95,15 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
       }
 
+      // an invitation lets one person in, the same as person:AcceptInvitation
+      if(invite.getAccepted() != null || invite.getRejected() != null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
+      }
+
+      if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
+      }
+
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
 
       if(place == null) {
@@ -102,6 +111,12 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       }
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
+      // the code and invitee email are all this endpoint asks for, so the login it creates is tied to
+      // the address the invitation was sent to. logins are unique by email, so this also keeps two
+      // requests racing on one code from creating two logins
+      if(!StringUtils.equalsIgnoreCase(person.getEmail(), invite.getInviteeEmail())) {
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "pers:email must be the email address invitation " + code + " was sent to");
+      }
       person.setHasLogin(true);
       person.setOwner(false);
       person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));

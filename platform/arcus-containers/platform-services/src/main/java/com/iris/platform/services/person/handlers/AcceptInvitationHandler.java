@@ -103,6 +103,10 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
          return PersonCapability.AcceptInvitationResponse.instance();
       }
 
+      if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
+      }
+
       InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, context, place);
       invitationDao.accept(invite.getCode(), context.getId());
 
