@@ -22,15 +22,49 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Keep the MIT-licensed caching provider: gradle/actions v6 moved the
+          # setup-gradle's own caching is off. gradle/actions v6 moved its
           # default 'enhanced' provider into the closed-source
           # gradle-actions-caching component, covered by Gradle's commercial
-          # Terms of Use rather than the MIT License. 'basic' is a thin
-          # wrapper over actions/cache and stays open source.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          # Terms of Use rather than the MIT License, and the open 'basic'
+          # provider only restores an exact key: any change to a build file
+          # started every job from nothing, all downloading from Maven Central
+          # at once, which answered 429 Too Many Requests.
+          #
+          # So the dependency cache is plain actions/cache (MIT). Every job
+          # restores the newest entry for the current build files, or failing
+          # that the newest one at all, and downloads only what changed. Only
+          # this job saves, on master, because 'test' resolves nearly
+          # everything the other jobs need. Only downloads are kept, not the
+          # build cache or transforms. Bump the v1 in the key to start fresh.
+          cache-disabled: true
+      - name: Restore Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
       - name: Run tests
         run: ./gradlew test --no-daemon
+      # Only master saves, and only after a passing run, so a run cut short
+      # (by a 429, say) can't store a partial set under the exact key. The key
+      # is the one the restore step computed before the build wrote anything.
+      # If pull_request runs are ever added, github.ref is 'refs/pull/N/merge'
+      # there, so a pull request can't write the cache master restores.
+      - name: Save Gradle dependencies
+        if: ${{ success() && github.ref == 'refs/heads/master' && matrix.java-version == '21' && steps.gradle-deps.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
 
   # Unit tests build each service's pieces on their own; this starts the
   # services themselves, from the images a release would ship, against real
@@ -54,9 +88,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          # See the note on the Test job: 'basic' keeps the MIT-licensed cache.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          # See the note on the Test job about the dependency cache.
+          cache-disabled: true
+      - name: Restore Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
       - name: Build the images and start every service
         run: khakis/smoke-test/run.sh --build
       - name: Upload container logs
@@ -103,9 +147,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          # See the note on the Test job: 'basic' keeps the MIT-licensed cache.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          # See the note on the Test job about the dependency cache.
+          cache-disabled: true
+      - name: Restore Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
       - name: Run driver cucumber tests
         run: ./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber --no-daemon
 
@@ -124,8 +178,18 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          # See the note on the Test job: 'basic' keeps the MIT-licensed cache.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          # See the note on the Test job about the dependency cache.
+          cache-disabled: true
+      - name: Restore Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-deps-v1-${{ runner.os }}-
       - name: Run driver setAttributes smoke test
         run: ./gradlew :platform:arcus-platform-drivers:driver-tests:test -PincludeDriverSmokeTest --no-daemon
