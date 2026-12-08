@@ -19,6 +19,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Collections;
 import java.util.Date;
 
 import org.easymock.EasyMock;
@@ -26,8 +27,12 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
+import com.datastax.oss.driver.api.core.cql.Row;
+import com.google.common.collect.ImmutableMap;
 import com.iris.capability.registry.CapabilityRegistry;
 import com.iris.core.dao.cassandra.RecordingCqlSession.Bound;
+import com.iris.io.json.JSON;
+import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.HubConnectionCapability;
 import com.iris.platform.partition.Partitioner;
 
@@ -78,6 +83,50 @@ public class HubDAOImplTest {
    }
 
    @Test
+   public void testConnectedAsOfRunsAtLocalSerial() {
+      assertTrue(dao.connectedAsOf(HUB_ID, new Date(), "1765000000000"));
+
+      Bound write = assertLocalSerial(" IF attributes['hubconn:lastchange'] = ?");
+      // hub:state and hubconn:state in the one write
+      assertTrue(write.query, write.query.startsWith("UPDATE hub SET state = ?, attributes['hubconn:state'] = ?, "));
+      assertEquals(HubCapability.STATE_NORMAL, write.values.get(0));
+      assertEquals(JSON.toJson(HubConnectionCapability.STATE_ONLINE), write.values.get(1));
+   }
+
+   @Test
+   public void testConnectedAsOfIfExistsRunsAtLocalSerial() {
+      assertTrue(dao.connectedAsOf(HUB_ID, new Date(), null));
+
+      Bound write = assertLocalSerial(" IF EXISTS");
+      assertTrue(write.query, write.query.startsWith("UPDATE hub SET state = ?, attributes['hubconn:state'] = ?, "));
+   }
+
+   @Test
+   public void testFindConnectionStateReadsHubStateWithIt() {
+      String lastChange = JSON.toJson(new Date(1765000000000L));
+      Row row = EasyMock.createNiceMock(Row.class);
+      EasyMock.expect(row.getString("state")).andReturn(HubCapability.STATE_DOWN);
+      EasyMock.expect(row.getMap("attributes", String.class, String.class)).andReturn(ImmutableMap.of(
+            HubConnectionCapability.ATTR_STATE, JSON.toJson(HubConnectionCapability.STATE_OFFLINE),
+            HubConnectionCapability.ATTR_LASTCHANGE, lastChange,
+            "hub:name", JSON.toJson("a hub")
+      ));
+      EasyMock.replay(row);
+      cassandra.results = bound -> RecordingCqlSession.result(true, Collections.singletonList(row));
+
+      assertEquals(
+            ImmutableMap.of(
+                  HubCapability.ATTR_STATE, JSON.toJson(HubCapability.STATE_DOWN),
+                  HubConnectionCapability.ATTR_STATE, JSON.toJson(HubConnectionCapability.STATE_OFFLINE),
+                  HubConnectionCapability.ATTR_LASTCHANGE, lastChange
+            ),
+            dao.findConnectionState(HUB_ID)
+      );
+      // one read for both
+      assertEquals("SELECT attributes, state FROM hub WHERE id = ?", executed().query);
+   }
+
+   @Test
    public void testTheRecordedLevelIsTheExecutedStatements() {
       // guards the assertions above: a statement nobody set a level on records none,
       // which is what a write that dropped the returned statement would execute
@@ -86,11 +135,12 @@ public class HubDAOImplTest {
       assertNull(executed().serialConsistency);
    }
 
-   private void assertLocalSerial(String condition) {
+   private Bound assertLocalSerial(String condition) {
       Bound write = executed();
       assertTrue(write.query, write.query.startsWith("UPDATE hub SET ") && write.query.endsWith(condition));
       assertTrue(write.toString(), write.values.contains(HUB_ID));
       assertEquals(write.query, DefaultConsistencyLevel.LOCAL_SERIAL, write.serialConsistency);
+      return write;
    }
 
    private Bound executed() {

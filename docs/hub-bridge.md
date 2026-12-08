@@ -355,10 +355,12 @@ The `HubSessionRegistry` runs a scheduled heartbeat:
 
 1. Every 1 second (configurable via `hub.heartbeat.intervalMs`)
 2. Collects connected hub IDs per partition
-3. Sends `HeartbeatMessage` with connected hub list
+3. Sends `HeartbeatMessage` with connected hub list (`connectedHubIds`), and which of those have an `AUTHORIZED` session (`authorizedHubIds`)
 4. Batches of 1000 hubs per message
 5. Rotates through partition subset each cycle
 6. Hub-service uses heartbeats to reconcile connection state
+
+The connected list includes sessions that are still registering or were refused, so it doesn't mean a hub is online. platform-services' `HubRegistry` notes the hubs reported as authorized and, on its periodic connected check (`hub.connectedCheckIntervalMin`, default 5), sets one `ONLINE` if its record says otherwise, e.g. because the write failed when it connected. That write is ordered by `hubconn:lastchange` like the others (`HubConnectionState`), so a newer `HANDSHAKE` or `OFFLINE` is kept. A hub-bridge from before `authorizedHubIds` doesn't send it, and its hubs only get the older check that corrects a record marked `DOWN`.
 
 ### Attribute Updates on Authorization
 

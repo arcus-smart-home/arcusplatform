@@ -185,6 +185,8 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private PreparedStatement findAttributes;
    private PreparedStatement updateConnectionState;
    private PreparedStatement updateConnectionStateIfExists;
+   private PreparedStatement connectedAsOf;
+   private PreparedStatement connectedAsOfIfExists;
 
    private final PreparedStatement listPaged;
 
@@ -252,7 +254,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       findAttributes =
             CassandraQueryBuilder
                .select(TABLE)
-               .addColumns(ATTRIBUTES_COLUMN)
+               .addColumns(ATTRIBUTES_COLUMN, HubEntityColumns.STATE)
                .addWhereColumnEquals(HubEntityColumns.ID)
                .prepare(session);
 
@@ -272,6 +274,32 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
             CassandraQueryBuilder
                .update(TABLE)
                .addColumns(
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
+                     BaseEntityColumns.MODIFIED
+               )
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .ifExists()
+               .prepare(session);
+
+      connectedAsOf =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumns(
+                     HubEntityColumns.STATE,
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
+                     BaseEntityColumns.MODIFIED
+               )
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .ifClause(String.format("%s['%s'] = ?", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE))
+               .prepare(session);
+
+      connectedAsOfIfExists =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumns(
+                     HubEntityColumns.STATE,
                      String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
                      String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
                      BaseEntityColumns.MODIFIED
@@ -497,11 +525,19 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
          // serial, so a conditional write from another instance is visible and the
          // caller's condition on lastchange isn't checked against a stale value
          Row row = session.execute(findAttributes.bind(hubId).setConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL)).one();
-         Map<String, String> attributes = row != null ? row.getMap(ATTRIBUTES_COLUMN, String.class, String.class) : null;
-         if(attributes == null) {
+         if(row == null) {
             return ImmutableMap.of();
          }
          Map<String, String> state = new HashMap<>();
+         String hubState = row.getString(HubEntityColumns.STATE);
+         if(hubState != null) {
+            // a column, not an attribute; as JSON to match the attributes
+            state.put(HubCapability.ATTR_STATE, JSON.toJson(hubState));
+         }
+         Map<String, String> attributes = row.getMap(ATTRIBUTES_COLUMN, String.class, String.class);
+         if(attributes == null) {
+            return state;
+         }
          for(String name: new String[] { HubConnectionCapability.ATTR_STATE, HubConnectionCapability.ATTR_LASTCHANGE }) {
             if(attributes.get(name) != null) {
                state.put(name, attributes.get(name));
@@ -579,6 +615,18 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       BoundStatement bs = connectionStateWrite(expectedLastChange != null
             ? updateConnectionState.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId, expectedLastChange)
             : updateConnectionStateIfExists.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId));
+      try(Context ctx = updateConnectionStateTimer.time()) {
+         return session.execute(bs).wasApplied();
+      }
+   }
+
+   @Override
+   public boolean connectedAsOf(String hubId, Object lastChange, String expectedLastChange) {
+      Date ts = new Date();
+      String online = JSON.toJson(HubConnectionCapability.STATE_ONLINE);
+      BoundStatement bs = connectionStateWrite(expectedLastChange != null
+            ? connectedAsOf.bind(HubCapability.STATE_NORMAL, online, JSON.toJson(lastChange), ts.toInstant(), hubId, expectedLastChange)
+            : connectedAsOfIfExists.bind(HubCapability.STATE_NORMAL, online, JSON.toJson(lastChange), ts.toInstant(), hubId));
       try(Context ctx = updateConnectionStateTimer.time()) {
          return session.execute(bs).wasApplied();
       }

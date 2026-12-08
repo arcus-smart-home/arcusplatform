@@ -17,6 +17,7 @@ package com.iris.platform.services.hub;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -29,6 +30,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.annotation.PreDestroy;
 
@@ -164,6 +166,30 @@ public class HubRegistry implements PartitionListener {
          logger.warn("Unable to mark hub [{}] as online", hubId, e);
       }
    }
+
+   /**
+    * A heartbeat from a hub-bridge that says whether the hub's session is authorized.
+    * Like {@link #online(String, int, String)}, and it is also noted for the next
+    * connected check, which repairs a hub that is authorized but not stored as ONLINE.
+    * The heartbeat itself costs no database access.
+    *
+    * @param authorized
+    *    Whether the hub's session on that bridge is authorized.  Connected hubs
+    *    include sessions that are still registering or were refused.
+    * @param reportedAt
+    *    When the bridge sent the heartbeat, by its clock: the same basis as the
+    *    hubconn:lastchange the bridge writes, which this is compared with.
+    */
+   public void online(String hubId, int partitionId, String hubBridge, boolean authorized, long reportedAt) {
+      try {
+         HubState state = hubs.computeIfAbsent(hubId, (ha) -> this.connected(hubId, partitionId));
+         state.updateHeartbeat(hubBridge, clock.millis());
+         state.reported(authorized, reportedAt);
+      }
+      catch(Exception e) {
+         logger.warn("Unable to mark hub [{}] as online", hubId, e);
+      }
+   }
    
    public void offline(String hubId, String hubBridge) {
       HubState state = hubs.get(hubId);
@@ -217,7 +243,13 @@ public class HubRegistry implements PartitionListener {
    /**
     * Periodically re-asserts that tracked hubs are marked connected in the
     * database.  This corrects stale disconnect writes that may have replicated
-    * from another datacenter after a failover.
+    * from another datacenter after a failover, and a hub that is authorized on a
+    * hub-bridge while its record says something else, e.g. because the write of
+    * ONLINE failed when it connected.
+    * <p>
+    * A hub costs one database round per check either way: the serial read of
+    * {@link #repairAuthorized} if a bridge reported it authorized since the last
+    * check, the conditional write of {@link #assertConnected} if not.
     */
    protected void recheckConnectedState() {
       long now = clock.millis();
@@ -225,7 +257,15 @@ public class HubRegistry implements PartitionListener {
          if(now - state.lastConnectedCheck > connectedCheckIntervalMs) {
             state.lastConnectedCheck = now;
             try {
-               assertConnected(state.getHubId());
+               long authorizedAsOf = state.takeAuthorizedAsOf();
+               if(authorizedAsOf > 0) {
+                  repairAuthorized(state.getHubId(), new Date(authorizedAsOf));
+               }
+               else {
+                  // not known to be authorized, e.g. its hub-bridge is an older one that
+                  // doesn't say: all that can be corrected is a hub marked DOWN
+                  assertConnected(state.getHubId());
+               }
             }
             catch(Exception e) {
                logger.warn("Error re-checking connected state for hub [{}]", state.getHubId(), e);
@@ -278,6 +318,40 @@ public class HubRegistry implements PartitionListener {
             MessageBody vc = MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, event);
             broadcast(address, hub.getPlace(), vc);
          }
+      }
+   }
+
+   /**
+    * Sets a hub ONLINE that a hub-bridge reported as authorized but whose record says
+    * otherwise.  {@link #assertConnected} can't: it only applies to a record marked
+    * DOWN, and a hub whose ONLINE was lost is left at NORMAL / HANDSHAKE.
+    * <p>
+    * The write is ordered by hubconn:lastchange like every other connection state
+    * write, see {@link HubConnectionState#ensureOnline}: a state stored after
+    * authorizedAsOf, e.g. the HANDSHAKE of a later reconnect or the OFFLINE of a
+    * disconnect, is left alone.
+    */
+   private void repairAuthorized(String hubId, Date authorizedAsOf) {
+      HubConnectionState.Online result = HubConnectionState.ensureOnline(hubDao, hubId, authorizedAsOf, false);
+      switch(result.outcome) {
+      case REPAIRED:
+         logger.warn(
+               "Hub [{}] is authorized on a hub-bridge but stored as [{}] / [{}], setting ONLINE",
+               hubId, result.stored.hubState, result.stored.state
+         );
+         metrics.onRepaired();
+         Hub hub = hubDao.findById(hubId);
+         if(hub != null) {
+            Address address = Address.hubService(hubId, HubCapability.NAMESPACE);
+            MessageBody vc = MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, result.changes);
+            broadcast(address, hub.getPlace(), vc);
+         }
+         break;
+      case CONTENDED:
+         logger.warn("Unable to set authorized hub [{}] ONLINE, its state kept changing", hubId);
+         break;
+      default:
+         break;
       }
    }
 
@@ -371,6 +445,11 @@ public class HubRegistry implements PartitionListener {
       private final Map<String, Long> heartbeats;
       private volatile long lastHeartbeat;
       private volatile long lastConnectedCheck;
+      // the newest heartbeat since the last connected check that reported the hub
+      // authorized, by the bridge's clock; 0 if none did
+      private final AtomicLong authorizedAsOf = new AtomicLong();
+      // whether a heartbeat since the last connected check reported an unauthorized session
+      private volatile boolean unauthorizedReported;
 
       HubState(String hubId, int partitionId) {
          this.hubId = hubId;
@@ -405,6 +484,30 @@ public class HubRegistry implements PartitionListener {
          }
       }
       
+      void reported(boolean authorized, long reportedAt) {
+         if(authorized) {
+            authorizedAsOf.accumulateAndGet(reportedAt, Math::max);
+         }
+         else {
+            unauthorizedReported = true;
+         }
+      }
+
+      /**
+       * When the hub was last reported authorized since the previous call, or 0 if it
+       * can't be taken for authorized: no bridge said so in that time, or one also
+       * reported a session that isn't.  The latter happens while a hub reconnects, and
+       * when it moved to another bridge and the first hasn't noticed its connection
+       * is dead, where the newer session is the one that isn't authorized yet.  It is
+       * decided afresh on every check, so a report never outlives the interval.
+       */
+      long takeAuthorizedAsOf() {
+         long asOf = authorizedAsOf.getAndSet(0);
+         boolean unauthorized = unauthorizedReported;
+         unauthorizedReported = false;
+         return unauthorized ? 0 : asOf;
+      }
+
       boolean offline(String hubBridge, long expirationTime) {
          synchronized(heartbeats) {
             this.lastHeartbeat = 0;
@@ -432,9 +535,11 @@ public class HubRegistry implements PartitionListener {
    private class HubRegistryMetrics {
       private final Counter timedout;
       private final Counter disconnected;
+      private final Counter repaired;
       
       HubRegistryMetrics(IrisMetricSet metrics) {
          disconnected = metrics.counter("disconnected");
+         repaired = metrics.counter("repaired");
          timedout = metrics.counter("timedout");
          metrics.gauge("online", (Supplier<Integer>) () -> getOnlineHubs());
          metrics.gauge("heartbeat.stale", (Supplier<Integer>) () -> getStaleHeartbeatHubs());
@@ -446,6 +551,10 @@ public class HubRegistry implements PartitionListener {
       
       public void onTimeout() {
          timedout.inc();
+      }
+
+      public void onRepaired() {
+         repaired.inc();
       }
       
    }

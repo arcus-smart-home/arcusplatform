@@ -64,6 +64,10 @@ public interface HubDAO extends CRUDDao<String, Hub> {
 	 * keyed by attribute name, for use with {@link #updateConnectionState}. Read at serial
 	 * consistency, so it reflects conditional writes from other instances. Empty if the
 	 * hub doesn't exist or has no connection state.
+	 * <p>
+	 * Also holds hub:state, as JSON text like the others, from the same read: it's written
+	 * together with the connection state (NORMAL/ONLINE, DOWN/OFFLINE), and a caller that
+	 * repairs one needs to see the other.
 	 */
 	Map<String, String> findConnectionState(String hubId);
 
@@ -105,6 +109,20 @@ public interface HubDAO extends CRUDDao<String, Hub> {
 	 * @return true if the write was applied
 	 */
 	boolean updateConnectionState(String hubId, String state, Object lastChange, String expectedLastChange);
+
+	/**
+	 * Sets
+	 *  hub:state NORMAL
+	 *  hubconn:state ONLINE
+	 *  hubconn:lastchange lastChange
+	 * in one write, under the same condition as {@link #updateConnectionState}. Unlike
+	 * {@link #connected(String)} it is ordered by hubconn:lastchange, so it doesn't replace
+	 * a connection state written since the caller's read.
+	 *
+	 * @param expectedLastChange the stored hubconn:lastchange as returned by findConnectionState, or null if none
+	 * @return true if the write was applied
+	 */
+	boolean connectedAsOf(String hubId, Object lastChange, String expectedLastChange);
 
 	ModelEntity findHubModelForPlace(UUID placeId);
 	ModelEntity findHubModel(String id);

@@ -15,9 +15,11 @@
  */
 package com.iris.hubcom.server.session;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
 
@@ -29,6 +31,7 @@ import com.google.inject.Inject;
 import com.google.inject.Provides;
 import com.iris.bootstrap.ServiceLocator;
 import com.iris.bridge.server.client.ClientFactory;
+import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionListener;
 import com.iris.core.dao.HubDAO;
 import com.iris.core.messaging.memory.InMemoryIntraServiceMessageBus;
@@ -133,6 +136,92 @@ public class TestHubSessionRegistry extends IrisMockTestCase {
       assertEquals(hubIdsByPartition.get(0), HeartbeatMessage.getConnectedHubIds(messages.get(2).getValue().getAttributes()));
       assertEquals(hubIdsByPartition.get(1), HeartbeatMessage.getConnectedHubIds(messages.get(3).getValue().getAttributes()));
       messages.clear();
+   }
+
+   @Test
+   public void testHeartbeatSaysWhichHubsAreAuthorized() throws Exception {
+      // sessions start out CONNECTED: an empty set is sent, not no attribute
+      registry.heartbeat();
+      for(PlatformMessage message: takeHeartbeats(4)) {
+         Map<String, Object> attributes = message.getValue().getAttributes();
+         assertTrue(HeartbeatMessage.reportsAuthorizedHubIds(attributes));
+         assertEquals(ImmutableSet.of(), HeartbeatMessage.getAuthorizedHubIds(attributes));
+      }
+
+      // skip to the heartbeat that starts at partition 0 again (9 partitions, 4 a time)
+      for(int i=0; i<8; i++) {
+         registry.heartbeat();
+         takeHeartbeats(4);
+      }
+
+      Set<String> authorized = new HashSet<>();
+      HubSession.State[] states = HubSession.State.values();
+      int i = 0;
+      for(Session session: registry.getSessions()) {
+         HubSession hs = (HubSession) session;
+         hs.setState(states[i++ % states.length]);
+         if(hs.getState() == HubSession.State.AUTHORIZED) {
+            authorized.add(hs.getHubId());
+         }
+      }
+
+      registry.heartbeat();
+      List<PlatformMessage> messages = takeHeartbeats(4);
+      for(int partition=0; partition<4; partition++) {
+         Map<String, Object> attributes = messages.get(partition).getValue().getAttributes();
+         Set<String> expected = new HashSet<>(hubIdsByPartition.get(partition));
+         // every session is still listed as connected
+         assertEquals(expected, HeartbeatMessage.getConnectedHubIds(attributes));
+         expected.retainAll(authorized);
+         assertFalse(expected.isEmpty());
+         assertEquals(expected, HeartbeatMessage.getAuthorizedHubIds(attributes));
+      }
+   }
+
+   @Test
+   public void testAuthorizedHubsAreBatchedWithTheirConnectedHubs() throws Exception {
+      Field batchSize = HubSessionRegistry.class.getDeclaredField("batchSize");
+      batchSize.setAccessible(true);
+      batchSize.setInt(registry, 2);
+
+      Set<String> authorized = new HashSet<>();
+      int i = 0;
+      for(Session session: registry.getSessions()) {
+         HubSession hs = (HubSession) session;
+         if(i++ % 2 == 0) {
+            hs.setState(HubSession.State.AUTHORIZED);
+            authorized.add(hs.getHubId());
+         }
+      }
+
+      registry.heartbeat();
+
+      Set<String> connectedSeen = new HashSet<>();
+      Set<String> authorizedSeen = new HashSet<>();
+      int messages = 0;
+      for(PlatformMessage message = intraServiceBus.poll(); message != null; message = intraServiceBus.poll()) {
+         messages++;
+         Map<String, Object> attributes = message.getValue().getAttributes();
+         Set<String> connectedIds = HeartbeatMessage.getConnectedHubIds(attributes);
+         Set<String> authorizedIds = HeartbeatMessage.getAuthorizedHubIds(attributes);
+         // never an authorized hub in one message and its connection in another
+         assertTrue(connectedIds.containsAll(authorizedIds));
+         for(String hubId: connectedIds) {
+            assertEquals(hubId, authorized.contains(hubId), authorizedIds.contains(hubId));
+         }
+         connectedSeen.addAll(connectedIds);
+         authorizedSeen.addAll(authorizedIds);
+      }
+
+      // 8 hubs in each of 4 partitions, split up
+      assertTrue("messages: " + messages, messages > 4);
+      Set<String> expected = new HashSet<>();
+      for(int partition=0; partition<4; partition++) {
+         expected.addAll(hubIdsByPartition.get(partition));
+      }
+      assertEquals(expected, connectedSeen);
+      expected.retainAll(authorized);
+      assertEquals(expected, authorizedSeen);
    }
 
    private List<PlatformMessage> takeHeartbeats(int count) throws InterruptedException, TimeoutException {

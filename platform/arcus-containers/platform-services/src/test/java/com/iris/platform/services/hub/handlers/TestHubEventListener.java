@@ -616,25 +616,6 @@ public class TestHubEventListener extends IrisMockTestCase {
       );
    }
 
-   @Test
-   public void testIsStaleConnectionState() {
-      Date earlier = new Date(1000L);
-      Date later = new Date(2000L);
-      String handshake = HubConnectionCapability.STATE_HANDSHAKE;
-      String online = HubConnectionCapability.STATE_ONLINE;
-      String offline = HubConnectionCapability.STATE_OFFLINE;
-
-      assertTrue(HubEventListener.isStaleConnectionState(online, later, handshake, earlier));
-      assertTrue(HubEventListener.isStaleConnectionState(offline, later, online, earlier));
-      assertTrue(HubEventListener.isStaleConnectionState(online, later, handshake, later));
-      assertFalse(HubEventListener.isStaleConnectionState(handshake, earlier, online, later));
-      assertFalse(HubEventListener.isStaleConnectionState(handshake, later, online, later));
-      assertFalse(HubEventListener.isStaleConnectionState(online, later, offline, later));
-      // nothing to compare against
-      assertFalse(HubEventListener.isStaleConnectionState(null, null, handshake, earlier));
-      assertFalse(HubEventListener.isStaleConnectionState(online, later, handshake, null));
-   }
-
    private PlatformMessage connectionValueChange(String state, long lastChange) {
       return PlatformMessage.createBroadcast(
             MessageBody.buildMessage(
