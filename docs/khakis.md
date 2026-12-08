@@ -24,9 +24,9 @@ Anything that runs on the host rather than in a linked container, including the 
 127.0.0.1 cassandra.eyeris kafka.eyeris kafkaops.eyeris
 ```
 
-To apply the schemas on their own, run `./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history`. Don't use `:platform:arcus-modelmanager:run`: it runs those two first and then starts its own copy without `modelmanager.home`, which fails.
+The schema step also needs the keys one of its changesets re-encrypts stored secrets with, and stops at that changeset without them. Set `IRIS_AES_SECRET`, `IRIS_AES_IV` and `QUESTIONS_AES_SECRET` in the environment, with the values the platform services will use.
 
-**Known issue:** Cassandra started by `bin/start.sh` (and so by `startPlatform`) has been seen to exit with "Unable to gossip with any peers". `cassandra-cmd` looks up its seed with `dig $(hostname)`, which doesn't read `/etc/hosts`. On Docker's default bridge network, which `start.sh` uses, that lookup finds nothing, so the seed falls back to `127.0.0.1` while Cassandra listens on the container's own address.
+To apply the schemas on their own, run `./gradlew :platform:arcus-modelmanager:run-platform :platform:arcus-modelmanager:run-history`. Don't use `:platform:arcus-modelmanager:run`: it runs those two first and then starts its own copy without `modelmanager.home`, which fails.
 
 ---
 
@@ -132,11 +132,11 @@ Then `startPlatform` runs `arcus-modelmanager` to apply schema migrations to Cas
 |-----------|-----------|--------|
 | ZooKeeper | 4 | 512m |
 | Kafka | 4 | 768m |
-| Cassandra | 4 | 768m |
+| Cassandra | 4 | 1536m |
 
 ### Container Linking
 
-Kafka links to ZooKeeper via `--link eyeris-zookeeper:zookeeper.eyeris`.
+Kafka links to ZooKeeper via `--link eyeris-zookeeper:zookeeper.eyeris`, and runs with `--hostname=kafka.eyeris` so the address it advertises also resolves inside its own container, where its controller connects to it.
 
 In developer mode (`EYERIS_DEVELOPER_MODE=true`, the default), Cassandra runs in single-node mode (`CASSANDRA_SINGLE_NODE=true`).
 
@@ -187,7 +187,7 @@ Defined in `khakis/build.gradle` (project `:khakis`):
 | `CASSANDRA_CPUSHARES` | `4` | Cassandra CPU shares |
 | `ZOOKEEPER_MEMORY` | `512m` | ZooKeeper memory limit |
 | `KAFKA_MEMORY` | `768m` | Kafka memory limit |
-| `CASSANDRA_MEMORY` | `768m` | Cassandra memory limit |
+| `CASSANDRA_MEMORY` | `1536m` | Cassandra memory limit |
 
 ### Image Overrides
 
@@ -215,7 +215,10 @@ Defined in `khakis/build.gradle` (project `:khakis`):
 | `CASSANDRA_HEAPSIZE` | `512` | Cassandra heap size (MB) |
 | `CASSANDRA_SINGLE_NODE` | `true` (dev) | Skip cluster discovery |
 | `CASSANDRA_KEYSPACE` | `dev` | Primary keyspace name |
-| `CASSANDRA_HOSTNAME` | `$HOSTNAME` | Cassandra listen address |
+| `CASSANDRA_HOSTNAME` | `$HOSTNAME` | Host `cassandra-provision` connects to with cqlsh |
+| `CASSANDRA_LISTEN_ADDRESS` | (unset: listen on `eth0`) | Listen and RPC address |
+| `CASSANDRA_SEEDS` | (looked up) | Seed addresses, separated by spaces or commas. Unset, `cassandra-cmd` uses the addresses DNS returns for `CASSANDRA_HOST`. If DNS has none and `CASSANDRA_HOST` was left unset, the node seeds itself: `CASSANDRA_LISTEN_ADDRESS` if set, otherwise its own hostname. Otherwise `127.0.0.1` |
+| `CASSANDRA_HOST` | `$(hostname)` | Name looked up for the seeds when `CASSANDRA_SEEDS` is unset |
 
 ### Registry Configuration
 
