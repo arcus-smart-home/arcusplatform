@@ -67,10 +67,12 @@ To stop a specific container:
 ./khakis/bin/connect.sh <container-name> [command]
 ```
 
-If a command is not given then the script will start a bash shell by default. For example:
+If a command is not given then the script will start a bash shell by default.
+
+For a CQL shell, give `cqlsh` the container's address, since Cassandra doesn't listen on localhost:
 
 ```
-./khakis/bin/connect.sh eyeris-cassandra cqlsh
+docker exec -it eyeris-cassandra sh -c 'cqlsh $HOSTNAME'
 ```
 
 ## Versioning, Tagging, and Pushing

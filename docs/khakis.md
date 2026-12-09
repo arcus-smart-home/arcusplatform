@@ -204,7 +204,7 @@ Defined in `khakis/build.gradle` (project `:khakis`):
 | `KAFKA_REPLICATION` | `1` (dev) / `3` (prod) | Topic replication factor |
 | `KAFKAOPS_REPLICATION` | `1` | Operations topic replication |
 | `KAFKA_HSIZE` | `512` | Kafka heap size (MB) |
-| `ADVERTISED_HSTN` | `kafka.eyeris` | Kafka advertised hostname |
+| `ADVERTISED_HSTN` | (unset: the container's hostname) | Kafka advertised hostname. `start.sh` and the smoke test pass `kafka.eyeris` |
 | `ZOOKEEPER` | `zookeeper.eyeris:2181` | ZooKeeper connection string |
 
 ### Cassandra Configuration
@@ -213,11 +213,11 @@ Defined in `khakis/build.gradle` (project `:khakis`):
 |----------|---------|-------------|
 | `CASSANDRA_REPLICATION` | `1` (dev) / `3` (prod) | Keyspace replication factor |
 | `CASSANDRA_HEAPSIZE` | `512` | Cassandra heap size (MB) |
-| `CASSANDRA_SINGLE_NODE` | `true` (dev) | Skip cluster discovery |
+| `CASSANDRA_SINGLE_NODE` | `true` (dev) | Run as a cluster of one: one token, no bootstrap, and the node seeds itself when no seeds are found |
 | `CASSANDRA_KEYSPACE` | `dev` | Primary keyspace name |
 | `CASSANDRA_HOSTNAME` | `$HOSTNAME` | Host `cassandra-provision` connects to with cqlsh |
 | `CASSANDRA_LISTEN_ADDRESS` | (unset: listen on `eth0`) | Listen and RPC address |
-| `CASSANDRA_SEEDS` | (looked up) | Seed addresses, separated by spaces or commas. Unset, `cassandra-cmd` uses the addresses DNS returns for `CASSANDRA_HOST`. If DNS has none and `CASSANDRA_HOST` was left unset, the node seeds itself: `CASSANDRA_LISTEN_ADDRESS` if set, otherwise its own hostname. Otherwise `127.0.0.1` |
+| `CASSANDRA_SEEDS` | (looked up) | Seed addresses, separated by spaces or commas. Unset, `cassandra-cmd` uses the addresses DNS returns for `CASSANDRA_HOST`. If DNS has none and `CASSANDRA_SINGLE_NODE` is set, the node seeds itself: `CASSANDRA_LISTEN_ADDRESS` if set, otherwise its own hostname if that resolves (for example through `/etc/hosts`). Otherwise `127.0.0.1`, and a node that isn't at that address won't start |
 | `CASSANDRA_HOST` | `$(hostname)` | Name looked up for the seeds when `CASSANDRA_SEEDS` is unset |
 
 ### Registry Configuration
@@ -271,8 +271,8 @@ docker exec eyeris-kafka kafka-provision -f
 # Force re-provision Cassandra keyspaces
 docker exec eyeris-cassandra cassandra-provision -f
 
-# CQL shell
-docker exec -it eyeris-cassandra cqlsh
+# CQL shell (Cassandra listens on the container's address, not localhost)
+docker exec -it eyeris-cassandra sh -c 'cqlsh $HOSTNAME'
 
 # Check Kafka topics
 docker exec eyeris-kafka /opt/kafka/bin/kafka-topics.sh --zookeeper zookeeper.eyeris:2181 --list

@@ -43,27 +43,25 @@ cassandra_init() {
    local CID=$(cat /data/clusterid 2>/dev/null)
    [ -z "${CID}" ] && CID="eyeris_prod"
 
-   local OWN_NAME=""
    if [[ -z "${CASSANDRA_HOST}" ]]; then
        CASSANDRA_HOST=$(hostname) # for local docker
-       OWN_NAME=1
    fi
 
    local SEEDS="${CASSANDRA_SEEDS}"
    [ -z "${SEEDS}" ] && SEEDS=$(dig +nocomments +noauthority +noadditional +nostats $CASSANDRA_HOST |grep -v '^;' |grep . |awk '{print $5}')
    # dig only asks DNS, and on Docker's default bridge network (bin/start.sh)
-   # the container's own name is only in /etc/hosts. When the name looked up
-   # was this node's own, make the node its own seed, because a node missing
-   # from its seed list exits with "Unable to gossip with any peers". Seed with
-   # CASSANDRA_LISTEN_ADDRESS if set, otherwise with the name itself, which
-   # Cassandra resolves on every start, so a container restarted with a new IP
-   # still finds itself. A shared CASSANDRA_HOST that doesn't resolve still
-   # gets 127.0.0.1 and fails, instead of starting a separate one-node cluster.
-   if [[ -z "${SEEDS}" && -n "${OWN_NAME}" ]]; then
+   # the container's own name is only in /etc/hosts. A single node has to be
+   # its own seed, or it exits with "Unable to gossip with any peers", so in
+   # single-node mode seed with CASSANDRA_LISTEN_ADDRESS if set, otherwise with
+   # the container's hostname, which Cassandra resolves on every start, so a
+   # container restarted with a new IP still finds itself. Outside single-node
+   # mode, missing seeds still get 127.0.0.1 and fail, instead of the node
+   # quietly starting a cluster of its own.
+   if [[ -z "${SEEDS}" && -n "${CASSANDRA_SINGLE_NODE}" ]]; then
        if [[ -n "${CASSANDRA_LISTEN_ADDRESS}" ]]; then
            SEEDS="${CASSANDRA_LISTEN_ADDRESS}"
-       elif getent ahostsv4 "${CASSANDRA_HOST}" >/dev/null; then
-           SEEDS="${CASSANDRA_HOST}"
+       elif getent ahostsv4 "$(hostname)" >/dev/null; then
+           SEEDS="$(hostname)"
        fi
    fi
    [ -z "${SEEDS}" ] && SEEDS="127.0.0.1"
