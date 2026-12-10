@@ -64,6 +64,9 @@ import com.iris.platform.hubbridge.HeartbeatMessage;
 import com.iris.platform.partition.DefaultPartition;
 import com.iris.platform.partition.Partitioner;
 import com.iris.platform.partition.PlatformPartition;
+import com.iris.protocol.ProtocolMessage;
+import com.iris.protocol.zwave.ZWaveProtocol;
+import com.iris.messages.address.ProtocolDeviceId;
 import com.iris.population.PlacePopulationCacheManager;
 
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -160,10 +163,29 @@ public class HubSessionRevokeTest {
       List<PlatformMessage> heard = heard();
       assertEquals("only the disconnect: " + heard, 1, heard.size());
       assertEquals(HubCapability.HubDisconnectedEvent.NAME, heard.get(0).getMessageType());
-      assertEquals(placeId, heard.get(0).getPlaceId());
+      // it lost its place when it was revoked, since it stayed registered
+      assertNull(heard.get(0).getPlaceId());
       assertEquals(1, offline.get());
       assertNull(registry.getSession(session.getClientToken()));
       assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void nothingPassesEitherWayOnARevokedSession() {
+      // every path the filter guards, while the session is still registered (a delayed close)
+      EmbeddedChannel channel = new EmbeddedChannel();
+      HubSession session = authorized(connect(channel));
+      assertTrue(filter.acceptFromHub(session, report()));
+      assertTrue(filter.acceptFromHub(session, deviceReport()));
+      assertTrue(filter.acceptFromPlatform(session, getAttributes()));
+      assertTrue(filter.acceptFromProtocol(session, deviceCommand()));
+
+      session.revoke(RevokeCause.DEREGISTERED, 1000, 3, TimeUnit.MINUTES);
+
+      assertFalse(filter.acceptFromHub(session, report()));
+      assertFalse(filter.acceptFromHub(session, deviceReport()));
+      assertFalse(filter.acceptFromPlatform(session, getAttributes()));
+      assertFalse(filter.acceptFromProtocol(session, deviceCommand()));
    }
 
    @Test
@@ -260,6 +282,20 @@ public class HubSessionRevokeTest {
       return PlatformMessage.buildEvent(
             MessageBody.buildMessage(Capability.EVENT_REPORT, Collections.singletonMap(HubAdvancedCapability.ATTR_AGENTVER, (Object) "2.13.0")),
             HUB).create();
+   }
+
+   // what one of the hub's devices sends, and a driver's command to it
+   private static ProtocolMessage deviceReport() {
+      return ProtocolMessage
+            .buildProtocolMessage(Address.hubProtocolAddress(HUB_ID, ZWaveProtocol.NAMESPACE, ProtocolDeviceId.fromBytes(new byte[] { 5 })), Address.broadcastAddress(), ZWaveProtocol.NAMESPACE, new byte[] { 0x20 })
+            .create();
+   }
+
+   private ProtocolMessage deviceCommand() {
+      return ProtocolMessage
+            .buildProtocolMessage(Address.platformDriverAddress(UUID.randomUUID()), HUB, ZWaveProtocol.NAMESPACE, new byte[] { 0x63, 0x01 })
+            .withPlaceId(placeId)
+            .create();
    }
 
    private PlatformMessage getAttributes() {

@@ -52,6 +52,9 @@ import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.services.PlatformConstants;
+import com.iris.core.protocol.ProtocolMessageBus;
+import com.iris.protocol.ProtocolMessage;
+import com.iris.protocol.zwave.ZWaveProtocol;
 
 import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -128,6 +131,28 @@ public class HubPlatformBusListenerTest {
       assertFalse(channel.isOpen());
       assertEquals(State.CONNECTED, session.getState());
       assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void aDeregisteredHubIsSentNoDeviceCommandsWhileItsSocketStaysOpen() {
+      // e.g. a Z-Wave user code set, which carries a PIN
+      registry.destroySession(session);
+      expectLastCall().anyTimes();
+      replay(registry);
+      ProtocolMessageBus protocolBus = createNiceMock(ProtocolMessageBus.class);
+      replay(protocolBus);
+      HubProtocolBusListener devices = new HubProtocolBusListener(protocolBus, filter, registry);
+      devices.onMessage(session.getClientToken(), deviceCommand());
+      assertTrue("written while the hub is registered", channel.readOutbound() instanceof BinaryWebSocketFrame);
+      channel.freezeTime();
+
+      listener.onMessage(session.getClientToken(), deregistration(placeId));
+      channel.readOutbound();
+      devices.onMessage(session.getClientToken(), deviceCommand());
+
+      assertTrue("still open", channel.isOpen());
+      assertNull("nothing written", channel.readOutbound());
+      assertFalse(filter.acceptFromProtocol(session, deviceCommand()));
    }
 
    @Test
@@ -271,6 +296,14 @@ public class HubPlatformBusListenerTest {
    private static PlatformMessage registrationAnswer() {
       return PlatformMessage.buildMessage(
             MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_RESPONSE, ImmutableMap.of()), HUB, HUB_SERVICE)
+            .create();
+   }
+
+   // a driver's command to one of the hub's devices, for the hub's place
+   private ProtocolMessage deviceCommand() {
+      return ProtocolMessage
+            .buildProtocolMessage(Address.platformDriverAddress(UUID.randomUUID()), Address.hubAddress(HUB_ID), ZWaveProtocol.NAMESPACE, new byte[] { 0x63, 0x01 })
+            .withPlaceId(placeId)
             .create();
    }
 

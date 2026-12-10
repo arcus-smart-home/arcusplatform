@@ -52,6 +52,11 @@ public class HubSessionFactory implements SessionFactory {
 
          @Override
          protected void stateChanged(State state) {
+            // called outside the session's lock, so a change made just before a revoke can get here
+            // after it; a revoked session acts for no place, and is told nothing more
+            if(isRevoked()) {
+               return;
+            }
             fire(getMethod(state), this);
          }
 

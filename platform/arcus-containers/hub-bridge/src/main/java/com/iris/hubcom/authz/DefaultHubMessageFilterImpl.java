@@ -249,6 +249,10 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromProtocol(HubSession session, ProtocolMessage msg) {
+      // device commands for the place, Z-Wave user codes among them
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String placeId = msg.getPlaceId();
       if(placeId != null && placeId.equals(session.getActivePlace())) {
          return true;
