@@ -29,6 +29,7 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
 import com.iris.security.apikey.ApiKeyPrincipal;
@@ -104,6 +105,17 @@ public class LayeredAuthorizerTest extends IrisTestCase {
    public void testWildcardKeyCannotUseOwnerOnlyRequests() {
       assertFalse(allowed(key("*:*:*"), AccountCapability.DeleteRequest.NAME, ImmutableMap.of(), Address.platformService(accountId, AccountCapability.NAMESPACE)));
       assertFalse(allowed(key("*:*:*"), PlaceCapability.DeleteRequest.NAME, ImmutableMap.of(), Address.platformService(placeId, PlaceCapability.NAMESPACE)));
+   }
+
+   // the device installs whatever the URL serves; only the place monitor subsystem sends these
+   @Test
+   public void testWildcardKeyCannotUpdateADevicesFirmware() {
+      Map<String, Object> update = DeviceOtaCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/firmware.ota")
+            .build()
+            .getAttributes();
+      assertFalse(allowed(key("*:*:*"), DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID())));
+      assertFalse(allowed(key("devota:*:*"), DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID())));
    }
 
    @Test

@@ -33,6 +33,7 @@ import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
@@ -85,6 +86,17 @@ public class RoleAuthorizerTest {
       PlatformMessage message = request(NotificationCapability.NotifyRequest.NAME, ImmutableMap.of(), Address.platformService(NotificationCapability.NAMESPACE));
       assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
       assertDenied("supportrequest", message, "activePlace=" + placeId, "requestedPlace=null");
+   }
+
+   @Test
+   public void testDeviceFirmwareUpdateDenied() {
+      metrics.onUnauthorizedSupport();
+      EasyMock.replay(metrics);
+
+      Map<String, Object> update = DeviceOtaCapability.FirmwareUpdateRequest.builder().withUrl("https://example.com/firmware.ota").build().getAttributes();
+      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID()));
+      assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
+      assertDenied("supportrequest", message, "activePlace=" + placeId);
    }
 
    @Test

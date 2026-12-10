@@ -74,7 +74,7 @@ Clients may only send requests. `IrisNettyMessageUtil` answers a frame with `isR
 
 Scope checks, using only the session's grants:
 
-- Certain messages (e.g., `IssueInvoiceRefundRequest`, population changes) are always denied to clients (reserved for internal support)
+- Certain messages (e.g., `IssueInvoiceRefundRequest`, population changes) are always denied to clients (reserved for internal support). So is a device firmware update (`devota:FirmwareUpdate`): the device installs whatever its URL serves, and only the place monitor subsystem sends one, with a URL from the firmware catalog
 - Account-mutating messages (billing, place deletion) require `accountOwner=true`, on the addressed account when the destination is an account
 - "Self" methods (add mobile device, delete login, invitations) require the message actor to match the destination
 - Place, account and mobile device destinations require a grant on that place or account, or for a mobile device to be the actor's own

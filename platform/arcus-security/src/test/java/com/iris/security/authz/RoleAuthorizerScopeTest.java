@@ -34,6 +34,7 @@ import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
 import com.iris.messages.capability.AlarmSubsystemCapability;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.MobileDeviceCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
@@ -237,6 +238,39 @@ public class RoleAuthorizerScopeTest {
       assertFalse(allowed(PopulationService.RemovePlacesRequest.NAME, population));
    }
 
+   // device firmware: the device installs whatever the URL in the request serves, and only the
+   // place monitor subsystem sends one, so no client may, owner or not
+
+   private static Address device() {
+      return Address.platformDriverAddress(UUID.randomUUID());
+   }
+
+   private static Map<String, Object> firmwareUpdate() {
+      return DeviceOtaCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/firmware.ota")
+            .withPriority(DeviceOtaCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
+            .build()
+            .getAttributes();
+   }
+
+   @Test
+   public void testOwnerCannotUpdateADevicesFirmware() {
+      assertFalse(allowed(DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), device()));
+   }
+
+   @Test
+   public void testGuestCannotUpdateADevicesFirmware() {
+      assertFalse(authorizer.isAuthorized(context, guestPlace.toString(), request(actor, DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), device())));
+   }
+
+   @Test
+   public void testOtherDeviceCommandsAreStillAllowed() {
+      assertTrue(allowed(Capability.CMD_SET_ATTRIBUTES, ImmutableMap.of("swit:state", "ON"), device()));
+      assertTrue(allowed(Capability.CMD_GET_ATTRIBUTES, device()));
+      assertTrue(allowed(DeviceOtaCapability.FirmwareUpdateCancelRequest.NAME, device()));
+      assertTrue(authorizer.isAuthorized(context, guestPlace.toString(), request(actor, Capability.CMD_SET_ATTRIBUTES, ImmutableMap.of("swit:state", "ON"), device())));
+   }
+
    // API keys
 
    private final UUID keyId = UUID.randomUUID();
@@ -290,5 +324,10 @@ public class RoleAuthorizerScopeTest {
    public void testKeyCanStillControlTheAlarmAndDevices() {
       assertTrue(keyAllowed(AlarmSubsystemCapability.DisarmRequest.NAME, Address.platformService(ownPlace, AlarmSubsystemCapability.NAMESPACE)));
       assertTrue(keyAllowed("swit:switch", Address.platformDriverAddress(UUID.randomUUID())));
+   }
+
+   @Test
+   public void testKeyCannotUpdateADevicesFirmware() {
+      assertFalse(authorizer.isAuthorized(keyContext, ownPlace.toString(), request(keyActor, DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), device())));
    }
 }

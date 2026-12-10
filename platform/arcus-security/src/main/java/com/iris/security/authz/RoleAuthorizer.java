@@ -93,6 +93,9 @@ public class RoleAuthorizer implements Authorizer {
       case PopulationService.RemovePlacesRequest.NAME:
       //// clients create accounts through /account/CreateAccount, which doesn't come through here
       case MessageConstants.MSG_CREATE_ACCOUNT:
+      //// the device installs whatever the URL in the request serves, fetched by the hub for ZigBee
+      //// devices. Only the place monitor subsystem sends these, with a URL from the firmware catalog
+      case DeviceOtaCapability.FirmwareUpdateRequest.NAME:
    		this.metrics.onUnauthorizedSupport();
          return deny("supportrequest", placeId, null, message);
       
