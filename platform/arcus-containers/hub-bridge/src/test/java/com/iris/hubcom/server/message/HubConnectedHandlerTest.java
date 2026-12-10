@@ -369,6 +369,73 @@ public class HubConnectedHandlerTest {
       assertFalse(toPlatform.hasCaptured());
    }
 
+   @Test
+   public void closesAnAuthorizedSessionWhoseRepeatedConnectFindsNoRow() {
+      // e.g. the hub was deleted after it was authorized: before, the session stayed authorized for
+      // the old place while an orphaned row was created
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(null);
+      Capture<Hub> saved = EasyMock.newCapture();
+      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      replay(hubDao);
+      HubSession session = authenticatedSession(State.AUTHORIZED);
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertEquals(HubCapability.REGISTRATIONSTATE_ORPHANED, saved.getValue().getRegistrationState());
+      assertClosedAfterRepeatedConnect();
+   }
+
+   @Test
+   public void closesAnAuthorizedSessionWhoseRepeatedConnectIsRefused() {
+      // e.g. its row is at another place than the one an earlier connect authorized it for
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession(State.AUTHORIZED);
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, claimedPlace.toString())));
+
+      verify(hubDao);
+      assertEquals(UnauthorizedReason.INVALID_PLACE, unauthReason.getValue());
+      assertClosedAfterRepeatedConnect();
+   }
+
+   @Test
+   public void closesAnAuthorizedSessionWhoseRepeatedConnectIsBelowTheMinimumFirmware() {
+      upgrade = upgradeRequest();
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession(State.AUTHORIZED);
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertEquals(UnauthorizedReason.BELOW_MIN_FW, unauthReason.getValue());
+      assertClosedAfterRepeatedConnect();
+   }
+
+   @Test
+   public void keepsAnAuthorizedSessionWhoseRepeatedConnectAuthorizesItAgain() {
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession(State.AUTHORIZED);
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertFalse(closed.hasCaptured());
+      assertEquals(State.AUTHORIZED, state.getValue());
+      assertEquals(storedPlace.toString(), place.getValue());
+   }
+
    private static final String OTHER_HUB_ID = "VIC-9999";
    private static final PlatformPartition STORED_PARTITION = new DefaultPartition(1);
    private static final PlatformPartition CLAIMED_PARTITION = new DefaultPartition(2);
@@ -389,6 +456,15 @@ public class HubConnectedHandlerTest {
    private final Capture<Integer> closed = EasyMock.newCapture();
    private final Capture<byte[]> toHub = EasyMock.newCapture(CaptureType.ALL);
    private final Capture<PlatformMessage> toPlatform = EasyMock.newCapture(CaptureType.ALL);
+   // what the firmware registry answers, null when the hub's firmware is new enough
+   private MessageBody upgrade = null;
+
+   private void assertClosedAfterRepeatedConnect() {
+      assertTrue("session closed", closed.hasCaptured());
+      assertEquals(HubConnectedHandler.CLOSE_REFUSED, closed.getValue().intValue());
+      assertFalse("not authorized again", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse("no place set", place.hasCaptured());
+   }
 
    private void assertRefused() {
       assertTrue("session closed", closed.hasCaptured());
@@ -449,6 +525,11 @@ public class HubConnectedHandlerTest {
    }
 
    private HubSession authenticatedSession() {
+      return authenticatedSession(State.CONNECTED);
+   }
+
+   // a session in the given state, as an earlier connect may have left it
+   private HubSession authenticatedSession(State current) {
       Channel channel = createNiceMock(Channel.class);
       expect(channel.isActive()).andReturn(true).anyTimes();
       expect(channel.isOpen()).andReturn(true).anyTimes();
@@ -459,6 +540,7 @@ public class HubConnectedHandlerTest {
       expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
       expect(session.getChannel()).andReturn(channel).anyTimes();
       expect(session.getClient()).andReturn(client).anyTimes();
+      expect(session.getState()).andReturn(current).anyTimes();
       session.setActivePlace(capture(place));
       expectLastCall().anyTimes();
       session.setState(capture(state));
@@ -469,7 +551,7 @@ public class HubConnectedHandlerTest {
       expectLastCall().anyTimes();
       session.sendMessage(capture(toHub));
       expectLastCall().anyTimes();
-      session.disconnect(EasyMock.captureInt(closed));
+      session.revoke(EasyMock.captureInt(closed));
       expectLastCall().anyTimes();
       replay(channel, client, session);
       return session;
@@ -496,6 +578,7 @@ public class HubConnectedHandlerTest {
       expect(partitioner.getPartitionForPlaceId(claimedPlace)).andReturn(CLAIMED_PARTITION).anyTimes();
       expect(partitioner.getPartitionForHubId(HUB_ID)).andReturn(HUB_PARTITION).anyTimes();
       HubRegistrationRegistry registry = createNiceMock(HubRegistrationRegistry.class);
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), anyObject(String.class), anyObject(String.class))).andReturn(upgrade).anyTimes();
       HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
       PlacePopulationCacheManager placePopulations = createNiceMock(PlacePopulationCacheManager.class);
       expect(placePopulations.getPopulationByPlaceId(storedPlace)).andReturn(STORED_POPULATION).anyTimes();
@@ -521,6 +604,14 @@ public class HubConnectedHandlerTest {
       all.putAll(attributes);
       MessageBody body = MessageBody.buildMessage(MessageConstants.MSG_HUB_CONNECTED_EVENT, all);
       return PlatformMessage.buildMessage(body, source, Address.platformService(PlatformConstants.SERVICE_HUB)).create();
+   }
+
+   private static MessageBody upgradeRequest() {
+      return HubAdvancedCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/hubOS.bin")
+            .withPriority(HubAdvancedCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
+            .withType(HubAdvancedCapability.FirmwareUpdateRequest.TYPE_FIRMWARE)
+            .build();
    }
 
    private static PlatformMessage overTheWire(PlatformMessage message) {

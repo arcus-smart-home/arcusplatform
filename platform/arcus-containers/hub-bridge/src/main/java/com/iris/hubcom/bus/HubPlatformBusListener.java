@@ -30,11 +30,14 @@ import com.iris.io.Serializer;
 import com.iris.io.json.JSON;
 import com.iris.messages.HubMessage;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.util.MdcContext.MdcContextReference;
 
 public class HubPlatformBusListener implements PlatformBusListener {
    private final static Logger logger = LoggerFactory.getLogger(HubPlatformBusListener.class);
+   // WebSocket close status for a normal closure
+   static final int CLOSE_DEREGISTERED = 1000;
 
    private final HubMessageFilter filter;
    private final SessionRegistry sessionRegistry;
@@ -72,6 +75,15 @@ public class HubPlatformBusListener implements PlatformBusListener {
          byte[] payload = platformSerializer.serialize(msg);
          byte[] message = hubSerializer.serialize(HubMessage.createPlatform(payload));
          session.sendMessage(message);
+
+         if (HubAdvancedCapability.DeregisterEvent.NAME.equals(msg.getMessageType())) {
+            // The platform sends this when it deletes the hub, just before it removes the hub's row
+            // (HubDeleteHandler). The agent factory resets on it. Closing the session as well means a
+            // hub that ignores it can't go on acting for its old place on this connection; its next
+            // connect finds no row. The close is written after the deregistration, so that arrives.
+            logger.info("Closing the session of hub [{}], which was deregistered", ((HubSession) session).getHubId());
+            ((HubSession) session).revoke(CLOSE_DEREGISTERED);
+         }
       }
    }
 
