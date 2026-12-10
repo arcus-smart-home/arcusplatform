@@ -22,6 +22,7 @@ import static org.easymock.EasyMock.eq;
 import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.expectLastCall;
 import static org.easymock.EasyMock.replay;
+import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -45,7 +46,9 @@ import com.iris.hubcom.authz.HubMessageFilter;
 import com.iris.hubcom.server.session.HubClient;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
+import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.messages.MessageBody;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
@@ -54,6 +57,7 @@ import com.iris.messages.capability.HubCapability;
 import com.iris.messages.model.Hub;
 import com.iris.messages.services.PlatformConstants;
 import com.iris.platform.hub.registration.HubRegistrationRegistry;
+import com.iris.platform.model.ModelEntity;
 import com.iris.platform.partition.Partitioner;
 import com.iris.population.HubPopulationResolver;
 import com.iris.population.PlacePopulationCacheManager;
@@ -119,26 +123,67 @@ public class HubConnectedHandlerFilterTest {
    }
 
    @Test
-   public void aRepeatedConnectThatIsRefusedStopsTheHubActingForItsOldPlace() {
-      // the row moves to another place after the hub was authorized, and the hub reconnects on
-      // the same session reporting the place it had
-      Hub row = row(storedPlace);
-      expect(hubDao.findById(HUB_ID)).andReturn(row).andReturn(row(otherPlace));
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row).times(2);
-      hubDao.updateAttributes(eq(HUB_ID), anyObject());
-      expectLastCall().times(2);
-      replay(hubDao);
+   public void aSecondConnectClosesTheSessionBeforeAnythingIsRead() {
+      // the row is read once, for the first connect
+      expectRow(storedPlace, 1);
       HubSession session = session(HUB_ID, true);
       receive(session, connected(HUB, storedPlace));
       assertEquals(storedPlace.toString(), session.getActivePlace());
 
-      receive(session, connected(HUB, storedPlace));
+      receive(session, connected(HUB, otherPlace));
 
+      verify(hubDao);
+      assertTrue(session.isRevoked());
       assertEquals(State.CONNECTED, session.getState());
       assertNull(session.getActivePlace());
       assertFalse("closed", channel.isOpen());
       assertFalse(filter.acceptFromHub(session, report()));
+      assertFalse(filter.acceptFromHub(session, connected(HUB, storedPlace)));
       assertFalse(filter.acceptFromPlatform(session, request(storedPlace)));
+   }
+
+   @Test
+   public void aRegistrationAnswerNobodyAskedForIsNotForwarded() {
+      // otherwise HubRegisteredResponseHandler would authorize a hub that connect refused
+      expectRow(storedPlace, 1);
+      HubSession session = session(HUB_ID, true);
+      receive(session, connected(HUB, otherPlace));
+      assertEquals(UnauthorizedReason.INVALID_PLACE, session.getUnauthReason());
+
+      assertFalse(filter.acceptFromHub(session, registrationAnswer()));
+      // and the handler ignores one that gets to it anyway
+      registeredHandler().handle(session, registrationAnswer());
+
+      assertEquals(State.CONNECTED, session.getState());
+      assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void anAnswerToTheRegistrationHubBridgeSentAuthorizesTheHubForItsRow() {
+      // a registered hub that lost its data reports no account, and is sent its registration again
+      Hub row = row(storedPlace);
+      expect(hubDao.findById(HUB_ID)).andReturn(row);
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(row);
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      expect(hubDao.findHubModel(HUB_ID)).andReturn(new ModelEntity(ImmutableMap.<String, Object>of(
+            Capability.ATTR_ADDRESS, HUB.getRepresentation(),
+            Capability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+      replay(hubDao);
+      HubSession session = session(HUB_ID, true);
+      receive(session, HubConnectedHandlerTest.connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+      assertEquals(State.PENDING_REG_ACK, session.getState());
+
+      assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+      registeredHandler().handle(session, registrationAnswer());
+
+      verify(hubDao);
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(storedPlace.toString(), session.getActivePlace());
+      // answered once
+      assertFalse(filter.acceptFromHub(session, registrationAnswer()));
    }
 
    @Test
@@ -157,6 +202,23 @@ public class HubConnectedHandlerFilterTest {
 
       assertFalse(filter.acceptFromHub(session, connected(HUB, storedPlace)));
       assertEquals(State.CONNECTED, session.getState());
+   }
+
+   // what the agent sends back to a registration (Gateway.HandleRegisteredEvent), to the hub service
+   private static PlatformMessage registrationAnswer() {
+      return PlatformMessage.buildMessage(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_RESPONSE, ImmutableMap.of()),
+            HUB,
+            Address.platformService(PlatformConstants.SERVICE_HUB))
+            .create();
+   }
+
+   private HubRegisteredResponseHandler registeredHandler() {
+      PlatformBusService bus = createNiceMock(PlatformBusService.class);
+      Partitioner partitioner = createNiceMock(Partitioner.class);
+      PlacePopulationCacheManager placePopulations = createNiceMock(PlacePopulationCacheManager.class);
+      replay(bus, partitioner, placePopulations);
+      return new HubRegisteredResponseHandler(bus, hubDao, partitioner, placePopulations);
    }
 
    // what HubMessageHandler does with a platform message from the hub

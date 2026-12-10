@@ -123,7 +123,7 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
-   public void refusesAConnectOnAnUnauthenticatedSession() {
+   public void refusesARealHubsConnectOnAnUnauthenticatedSession() {
       // A hub without a valid certificate gets a session for AAA-0000, so its connect names another
       // hub. The filter drops it first (see HubConnectedHandlerFilterTest); this doesn't rely on it.
       HubDAO hubDao = createMock(HubDAO.class);
@@ -456,9 +456,10 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
-   public void closesAnAuthorizedSessionWhoseRepeatedConnectFindsNoRow() {
-      // e.g. the hub was deleted after it was authorized: before, the session stayed authorized for
-      // the old place while an orphaned row was created
+   public void closesAnAlreadyAuthorizedSessionWhoseConnectFindsNoRow() {
+      // A session can be authorized before its connect is handled, by an answer to a registration the
+      // platform sent. If the row has gone since, the session mustn't stay authorized for that place.
+      // (A second connect on a session is refused outright; see refusesASecondConnect...)
       HubDAO hubDao = createMock(HubDAO.class);
       expect(hubDao.findById(HUB_ID)).andReturn(null);
       Capture<Hub> saved = EasyMock.newCapture();
@@ -474,12 +475,12 @@ public class HubConnectedHandlerTest {
 
       verify(hubDao);
       assertEquals(HubCapability.REGISTRATIONSTATE_ORPHANED, saved.getValue().getRegistrationState());
-      assertClosedAfterRepeatedConnect();
+      assertClosedAfterConnect();
    }
 
    @Test
-   public void closesAnAuthorizedSessionWhoseRepeatedConnectIsRefused() {
-      // e.g. its row is at another place than the one an earlier connect authorized it for
+   public void closesAnAlreadyAuthorizedSessionWhoseConnectIsRefused() {
+      // e.g. its row is at another place than the one it was authorized for
       HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
       HubSession session = authenticatedSession(State.AUTHORIZED);
 
@@ -489,11 +490,11 @@ public class HubConnectedHandlerTest {
 
       verify(hubDao);
       assertEquals(UnauthorizedReason.INVALID_PLACE, unauthReason.getValue());
-      assertClosedAfterRepeatedConnect();
+      assertClosedAfterConnect();
    }
 
    @Test
-   public void closesAnAuthorizedSessionWhoseRepeatedConnectIsBelowTheMinimumFirmware() {
+   public void closesAnAlreadyAuthorizedSessionWhoseConnectIsBelowTheMinimumFirmware() {
       upgrade = upgradeRequest();
       HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
       HubSession session = authenticatedSession(State.AUTHORIZED);
@@ -504,11 +505,26 @@ public class HubConnectedHandlerTest {
 
       verify(hubDao);
       assertEquals(UnauthorizedReason.BELOW_MIN_FW, unauthReason.getValue());
-      assertClosedAfterRepeatedConnect();
+      assertClosedAfterConnect();
    }
 
    @Test
-   public void keepsAnAuthorizedSessionWhoseRepeatedConnectAuthorizesItAgain() {
+   public void refusesASecondConnectBeforeReadingAnything() {
+      // the agent sends one per connection, and a second one would race the first
+      firstConnect = false;
+      HubDAO hubDao = createMock(HubDAO.class);
+      replay(hubDao);
+      HubSession session = authenticatedSession(State.AUTHORIZED);
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      assertRevokedBeforeAnythingWasRead(hubDao);
+   }
+
+   @Test
+   public void keepsAnAlreadyAuthorizedSessionWhoseConnectAuthorizesIt() {
       HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
       HubSession session = authenticatedSession(State.AUTHORIZED);
 
@@ -591,12 +607,21 @@ public class HubConnectedHandlerTest {
    private final Capture<PlatformMessage> toPlatform = EasyMock.newCapture(CaptureType.ALL);
    // what the firmware registry answers, null when the hub's firmware is new enough
    private MessageBody upgrade = null;
+   // false for a session that has already had a connect
+   private boolean firstConnect = true;
 
-   private void assertClosedAfterRepeatedConnect() {
+   private void assertClosedAfterConnect() {
       assertTrue("session closed", closed.hasCaptured());
       assertEquals(HubConnectedHandler.CLOSE_REFUSED, closed.getValue().intValue());
       assertFalse("not authorized again", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
       assertFalse("no place set", place.hasCaptured());
+   }
+
+   private void assertRevokedBeforeAnythingWasRead(HubDAO hubDao) {
+      verify(hubDao);
+      assertClosedAfterConnect();
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertFalse("nothing sent for the hub", toPlatform.hasCaptured());
    }
 
    private void assertRefused() {
@@ -702,6 +727,7 @@ public class HubConnectedHandlerTest {
       expect(session.getChannel()).andReturn(channel).anyTimes();
       expect(session.getClient()).andReturn(client).anyTimes();
       expect(session.getState()).andReturn(current).anyTimes();
+      expect(session.firstConnect()).andReturn(firstConnect).anyTimes();
       session.setActivePlace(capture(place));
       expectLastCall().anyTimes();
       session.setState(capture(state));

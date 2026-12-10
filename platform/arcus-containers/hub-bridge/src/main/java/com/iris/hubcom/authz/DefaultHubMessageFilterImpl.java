@@ -58,6 +58,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    private static final Counter PLACE_MISMATCH_PROTOCOL = METRICS.counter("place.mismatch.protocol");
    private static final Counter S2_PIN_REJECTED = METRICS.counter("s2pin.rejected");
    private static final Counter CLOSED_SESSION_DROPPED = METRICS.counter("closed.session.dropped");
+   private static final Counter UNSOLICITED_REGISTRATION_DROPPED = METRICS.counter("unsolicited.registration.dropped");
 
    public static final String ADMIN_ADDRESS_PROP = "hub.bridge.admin.address.predicate";
    public static final String ADMIN_ONLY_MESSAGES_PROP = "hub.bridge.admin.only.message.predicate";
@@ -116,10 +117,25 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
          return false;
       }
 
+      // An answer to a registration, which HubRegisteredResponseHandler authorizes the hub on. Only
+      // an answer to one hub-bridge sent or forwarded on this session is let through; otherwise a hub
+      // could have itself authorized past HubConnectedHandler's refusals (another account or place,
+      // firmware below the minimum). The agent addresses it to the hub service, an admin address, so
+      // the check for answers to admin requests below would let it through in any state.
+      String type = msg.getMessageType();
+      if(MessageConstants.MSG_HUB_REGISTERED_RESPONSE.equals(type)) {
+         if(session.getState() == State.PENDING_REG_ACK) {
+            session.setState(State.REGISTERED);
+            return true;
+         }
+         UNSOLICITED_REGISTRATION_DROPPED.inc();
+         logger.debug("Dropping a registration answer no registration was sent for: {}", session);
+         return false;
+      }
+
       // TODO:  presumably we want to allow firmware related messages regardless of whether or not
       // the hub has been fully authorized to allow a firmware update to take place the moment the
       // hub comes online
-      String type = msg.getMessageType();
       if(
             session.getState() == State.AUTHORIZED ||
             MessageConstants.MSG_HUB_CONNECTED_EVENT.equals(type) ||
@@ -130,11 +146,6 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
             (!msg.isRequest() && adminAddress.apply(msg.getDestination()))
       ) {
 
-         return true;
-      }
-
-      if(session.getState() == State.PENDING_REG_ACK && MessageConstants.MSG_HUB_REGISTERED_RESPONSE.equals(msg.getMessageType())) {
-         session.setState(State.REGISTERED);
          return true;
       }
 

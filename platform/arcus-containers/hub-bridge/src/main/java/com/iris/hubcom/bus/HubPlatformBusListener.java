@@ -26,9 +26,12 @@ import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.hubcom.authz.HubMessageFilter;
 import com.iris.hubcom.server.session.HubSession;
+import com.iris.hubcom.server.session.HubSession.State;
+import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.Serializer;
 import com.iris.io.json.JSON;
 import com.iris.messages.HubMessage;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.HubAdvancedCapability;
@@ -76,6 +79,14 @@ public class HubPlatformBusListener implements PlatformBusListener {
             return;
          }
 
+         HubSession hubSession = (HubSession) session;
+         if (isRegistration(msg) && hubSession.getState() != State.AUTHORIZED) {
+            // registering the hub at a place (AbstractRegisterHubHandler): its answer authorizes it,
+            // and the filter only lets through an answer to a registration that was sent
+            hubSession.setUnauthReason(UnauthorizedReason.REGISTERING);
+            hubSession.setState(State.PENDING_REG_ACK);
+         }
+
          byte[] payload = platformSerializer.serialize(msg);
          byte[] message = hubSerializer.serialize(HubMessage.createPlatform(payload));
          session.sendMessage(message);
@@ -89,6 +100,10 @@ public class HubPlatformBusListener implements PlatformBusListener {
             ((HubSession) session).revoke(CLOSE_DEREGISTERED);
          }
       }
+   }
+
+   private static boolean isRegistration(PlatformMessage msg) {
+      return MessageConstants.MSG_HUB_REGISTERED_REQUEST.equals(msg.getMessageType()) && HUB_SERVICE.equals(msg.getSource());
    }
 
    // only the hub service's event: a client at the hub's place can send a request of the same type
