@@ -32,6 +32,7 @@ import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.client.ClientFactory;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.RequestAuthorizer;
+import com.iris.bridge.server.http.RequestLog;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
@@ -67,7 +68,7 @@ public class ApiKeySessionAuth implements RequestAuthorizer {
       try (Timer.Context timerContext = metrics.startAuthorizationTimer()) {
          Client client = factory.get(ctx.channel());
          if (client == null) {
-            logger.error("Unable to retrieve client from channel for request [{} {}]", req.method(), req.uri());
+            logger.error("Unable to retrieve client from channel for request [{} {}]", req.method(), RequestLog.uri(req.uri()));
             metrics.incAuthorizationFailedCounter();
             return false;
          }
@@ -80,14 +81,14 @@ public class ApiKeySessionAuth implements RequestAuthorizer {
          // Extract Bearer token from Authorization header
          String authHeader = req.headers().get(HttpHeaderNames.AUTHORIZATION);
          if (authHeader == null || !authHeader.startsWith(BEARER_PREFIX)) {
-            logger.debug("Missing or invalid Authorization header for request [{} {}]", req.method(), req.uri());
+            logger.debug("Missing or invalid Authorization header for request [{} {}]", req.method(), RequestLog.uri(req.uri()));
             metrics.incAuthorizationFailedCounter();
             return false;
          }
 
          String rawKey = authHeader.substring(BEARER_PREFIX.length()).trim();
          if (rawKey.isEmpty()) {
-            logger.debug("Empty Bearer token for request [{} {}]", req.method(), req.uri());
+            logger.debug("Empty Bearer token for request [{} {}]", req.method(), RequestLog.uri(req.uri()));
             metrics.incAuthorizationFailedCounter();
             return false;
          }
@@ -112,7 +113,7 @@ public class ApiKeySessionAuth implements RequestAuthorizer {
 
    @Override
    public boolean handleFailedAuth(ChannelHandlerContext ctx, FullHttpRequest req) {
-      logger.debug("Handling failed auth for request [{} {}]", req.method(), req.uri());
+      logger.debug("Handling failed auth for request [{} {}]", req.method(), RequestLog.uri(req.uri()));
       DefaultFullHttpResponse resp = new DefaultFullHttpResponse(HTTP_1_1, UNAUTHORIZED);
       resp.headers().add(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
       httpSender.sendHttpResponse(ctx, req, resp);

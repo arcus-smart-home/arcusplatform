@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import com.iris.bridge.server.http.HttpException;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.RequestAuthorizer;
+import com.iris.bridge.server.http.RequestLog;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.FullHttpRequest;
@@ -53,7 +54,7 @@ public abstract class AsyncHttpResource extends BaseAsyncHttpResource {
    		sender.sendHttpResponse(ctx, req, res);
    	}
    	catch(Exception e) {
-         logger.warn("Error handling request [{} {}]", req.getMethod(), req.getUri(), e);
+         logger.warn("Error handling request [{} {}]", req.getMethod(), RequestLog.uri(req.uri()), e);
          if(e instanceof HttpException) {
          	sender.sendError(ctx, ((HttpException) e).getStatusCode(), req);
          }
