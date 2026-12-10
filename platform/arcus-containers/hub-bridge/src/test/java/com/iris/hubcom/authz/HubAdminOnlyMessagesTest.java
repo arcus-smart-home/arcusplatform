@@ -43,6 +43,7 @@ import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.HubDebugCapability;
 import com.iris.messages.capability.HubMetricsCapability;
@@ -81,7 +82,9 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
          HubMetricsCapability.EndMetricsJobsRequest.NAME,
          HubMetricsCapability.GetMetricsJobInfoRequest.NAME,
          HubMetricsCapability.ListMetricsRequest.NAME,
-         HubMetricsCapability.GetStoredMetricsRequest.NAME
+         HubMetricsCapability.GetStoredMetricsRequest.NAME,
+         // the hub factory resets on it, and hub-bridge closes its session when the hub service sends it
+         HubAdvancedCapability.DeregisterEvent.NAME
    );
 
    private final String place = UUID.randomUUID().toString();

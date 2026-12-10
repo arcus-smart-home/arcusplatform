@@ -41,8 +41,8 @@ public class HubSession extends DefaultSessionImpl {
    }
 
    public static enum UnauthorizedReason {
-      // INVALID_PLACE: the hub reported another place in its own account
-      BELOW_MIN_FW, UNREGISTERED, REGISTERING, ORPHANED, INVALID_ACCOUNT, INVALID_PLACE, HANDSHAKING, UNAUTHENTICATED
+      // INVALID_PLACE: the hub reported another place in its own account; REVOKED: hub-bridge closed the session
+      BELOW_MIN_FW, UNREGISTERED, REGISTERING, ORPHANED, INVALID_ACCOUNT, INVALID_PLACE, REVOKED, HANDSHAKING, UNAUTHENTICATED
    }
 
    private final String hubId;
@@ -56,6 +56,8 @@ public class HubSession extends DefaultSessionImpl {
    // more than once per session; this lets listeners act only on the first one
    private final AtomicBoolean authorized = new AtomicBoolean(false);
    private final AtomicBoolean sourceMismatchWarned = new AtomicBoolean(false);
+   private final AtomicBoolean revoked = new AtomicBoolean(false);
+   private final AtomicBoolean disconnected = new AtomicBoolean(false);
 
    /**
     * @param channel
@@ -79,8 +81,27 @@ public class HubSession extends DefaultSessionImpl {
     * connection was noticed as closed.
     */
    public boolean isReplaced() {
+      if(registry == null) {
+         return false;
+      }
       Session current = registry.getSession(getClientToken());
       return current != null && current != this;
+   }
+
+   /**
+    * True once {@link #revoke} has been called. hub-bridge's message filter refuses everything to or
+    * from a revoked session.
+    */
+   public boolean isRevoked() {
+      return revoked.get();
+   }
+
+   /**
+    * True the first time this is called. A session can be destroyed more than once (revoked, and
+    * then its socket closes), and the session listener should hear of the disconnect once.
+    */
+   public boolean firstDisconnect() {
+      return disconnected.compareAndSet(false, true);
    }
 
    public State getState() {
@@ -134,17 +155,27 @@ public class HubSession extends DefaultSessionImpl {
    }
 
    /**
-    * Ends whatever the session was authorized for and closes it. It is set back to CONNECTED and
-    * loses its place first, so frames the hub has already sent aren't forwarded for that place while
-    * the socket closes. The hub's next connection is handled from the start.
+    * Ends whatever the session was authorized for and closes it, once. From then on hub-bridge's
+    * message filter refuses anything the hub sends on it and anything for it; a frame already past the
+    * filter still goes on (hub-bridge forwards a connect event onto the bus as it hands it to its
+    * handler, so the connect that leads to a revoke is forwarded with the session's place). The hub's
+    * next connection is handled from the start.
+    * <p>
+    * The state is reset without telling the session listener the hub connected, which would broadcast
+    * a HANDSHAKE connection state for its place (after the ONLINE of the session that replaced it, if
+    * one did). The listener hears of the disconnect while the session still has its place, and
+    * ignores it if a newer session has replaced this one.
     */
    public void revoke(int closeStatus) {
-      if(state != State.CONNECTED) {
-         setState(State.CONNECTED);
+      if(!revoked.compareAndSet(false, true)) {
+         return;
       }
-      setActivePlace(null);
+      this.state = State.CONNECTED;
+      this.lastStateChange = new Date();
+      this.unauthReason = UnauthorizedReason.REVOKED;
       disconnect(closeStatus);
       destroy();
+      setActivePlace(null);
    }
 
    @Nullable

@@ -108,9 +108,50 @@ public class HubPlatformBusListenerTest {
       assertTrue("closed with a close frame", frame instanceof CloseWebSocketFrame);
       assertEquals(HubPlatformBusListener.CLOSE_DEREGISTERED, ((CloseWebSocketFrame) frame).statusCode());
       assertFalse(channel.isOpen());
-      // nothing still queued from the hub is forwarded for its old place
+      // nothing more from the hub is forwarded, for its old place or any other
+      assertTrue(session.isRevoked());
       assertEquals(State.CONNECTED, session.getState());
       assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void keepsTheSessionWhenAClientAtThePlaceSendsADeregistration() {
+      // Clients at the place may send a hub most messages. The shipped configuration makes this one
+      // admin-only (see HubAdminOnlyMessagesTest); without that it reaches the hub, but it doesn't
+      // close the session, as a request or as an event
+      replay(registry);
+      PlatformMessage request = PlatformMessage.buildRequest(
+            HubAdvancedCapability.DeregisterEvent.instance(), Address.clientAddress("android", "1"), HUB)
+            .withPlaceId(placeId)
+            .create();
+      PlatformMessage event = PlatformMessage.buildMessage(
+            HubAdvancedCapability.DeregisterEvent.instance(), Address.clientAddress("android", "1"), HUB)
+            .withPlaceId(placeId)
+            .create();
+
+      listener.onMessage(session.getClientToken(), request);
+      listener.onMessage(session.getClientToken(), event);
+
+      assertEquals(HubAdvancedCapability.DeregisterEvent.NAME, platformMessage(channel.readOutbound()).getMessageType());
+      assertEquals(HubAdvancedCapability.DeregisterEvent.NAME, platformMessage(channel.readOutbound()).getMessageType());
+      assertTrue(channel.isOpen());
+      assertFalse(session.isRevoked());
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(placeId.toString(), session.getActivePlace());
+   }
+
+   @Test
+   public void keepsTheSessionWhenTheHubServiceSendsADeregistrationRequest() {
+      // HubDeleteHandler sends an event; a request isn't the deletion
+      replay(registry);
+      PlatformMessage request = PlatformMessage.buildRequest(HubAdvancedCapability.DeregisterEvent.instance(), HUB_SERVICE, HUB)
+            .withPlaceId(placeId)
+            .create();
+
+      listener.onMessage(session.getClientToken(), request);
+
+      assertTrue(channel.isOpen());
+      assertFalse(session.isRevoked());
    }
 
    @Test
