@@ -298,7 +298,7 @@ public class HubConnectedHandlerTest {
             HubCapability.ATTR_PLACE, claimedPlace.toString())));
 
       verify(hubDao);
-      assertRefusedWith(HubConnectedHandler.INCORRECT_PLACE_CODE);
+      assertRefusedWith(UnauthorizedReason.INVALID_PLACE, HubConnectedHandler.INCORRECT_PLACE_CODE);
       assertEquals(account, saved.getValue().getAccount());
       assertEquals(storedPlace, saved.getValue().getPlace());
    }
@@ -315,7 +315,7 @@ public class HubConnectedHandlerTest {
             HubCapability.ATTR_PLACE, claimedPlace.toString())));
 
       verify(hubDao);
-      assertRefusedWith(HubConnectedHandler.INCORRECT_ACCOUNT_CODE);
+      assertRefusedWith(UnauthorizedReason.INVALID_ACCOUNT, HubConnectedHandler.INCORRECT_ACCOUNT_CODE);
    }
 
    @Test
@@ -398,11 +398,11 @@ public class HubConnectedHandlerTest {
    }
 
    // connected but neither authorized nor given a place, on its row's place's partition
-   private void assertRefusedWith(String code) {
+   private void assertRefusedWith(UnauthorizedReason reason, String code) {
       assertFalse("not closed", closed.hasCaptured());
       assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
       assertFalse("no place", place.hasCaptured());
-      assertEquals(UnauthorizedReason.INVALID_ACCOUNT, unauthReason.getValue());
+      assertEquals(reason, unauthReason.getValue());
       assertSame(STORED_PARTITION, partition.getValue());
       PlatformMessage error = onlySentToHub();
       assertEquals(ErrorEvent.MESSAGE_TYPE, error.getMessageType());
