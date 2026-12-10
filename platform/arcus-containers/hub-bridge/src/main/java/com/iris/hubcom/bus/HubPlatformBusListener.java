@@ -29,7 +29,7 @@ import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.hubcom.authz.HubMessageFilter;
 import com.iris.hubcom.server.session.HubSession;
-import com.iris.hubcom.server.session.HubSession.State;
+import com.iris.hubcom.server.session.HubSession.RevokeCause;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.Serializer;
 import com.iris.io.json.JSON;
@@ -90,11 +90,11 @@ public class HubPlatformBusListener implements PlatformBusListener {
          }
 
          HubSession hubSession = (HubSession) session;
-         if (isRegistration(msg) && hubSession.getState() != State.AUTHORIZED) {
-            // registering the hub at a place (AbstractRegisterHubHandler): its answer authorizes it,
-            // and the filter only lets through an answer to a registration that was sent
+         // registering the hub at a place (AbstractRegisterHubHandler): its answer authorizes it, and
+         // the filter only lets through an answer to a registration that was sent. An authorized hub,
+         // or one that has answered already, is left as it is.
+         if (isRegistration(msg) && hubSession.startRegistration()) {
             hubSession.setUnauthReason(UnauthorizedReason.REGISTERING);
-            hubSession.setState(State.PENDING_REG_ACK);
          }
 
          byte[] payload = platformSerializer.serialize(msg);
@@ -108,7 +108,7 @@ public class HubPlatformBusListener implements PlatformBusListener {
             // way from now on. The socket is closed after a delay, to let a working hub finish its reset
             // first (see deregisterCloseDelayMs).
             logger.info("Revoking the session of hub [{}], which was deregistered; closing it in {} ms", hubSession.getHubId(), deregisterCloseDelayMs);
-            hubSession.revoke(CLOSE_DEREGISTERED, deregisterCloseDelayMs, TimeUnit.MILLISECONDS);
+            hubSession.revoke(RevokeCause.DEREGISTERED, CLOSE_DEREGISTERED, deregisterCloseDelayMs, TimeUnit.MILLISECONDS);
          }
       }
    }

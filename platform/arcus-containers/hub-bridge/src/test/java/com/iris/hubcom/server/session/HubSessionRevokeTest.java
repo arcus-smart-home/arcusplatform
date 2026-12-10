@@ -48,6 +48,7 @@ import com.iris.core.platform.IntraServiceMessageBus;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.hubcom.authz.DefaultHubMessageFilterImpl;
 import com.iris.hubcom.authz.HubMessageFilter;
+import com.iris.hubcom.server.session.HubSession.RevokeCause;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.hubcom.server.session.listener.HubConnectionSessionListener;
@@ -120,9 +121,9 @@ public class HubSessionRevokeTest {
       HubSession session = authorized(connect(channel));
       broadcasts.reset();
 
-      session.revoke(1008);
+      session.revoke(RevokeCause.REFUSED_CONNECT, 1008);
       // again, and as the closing socket destroys it
-      session.revoke(1008);
+      session.revoke(RevokeCause.REFUSED_CONNECT, 1008);
       session.destroy();
 
       List<PlatformMessage> heard = heard();
@@ -147,7 +148,7 @@ public class HubSessionRevokeTest {
       HubSession session = authorized(connect(channel));
       broadcasts.reset();
 
-      session.revoke(1000, 3, TimeUnit.MINUTES);
+      session.revoke(RevokeCause.DEREGISTERED, 1000, 3, TimeUnit.MINUTES);
       assertTrue(channel.isOpen());
       assertSame("still registered until the socket closes", session, registry.getSession(session.getClientToken()));
       assertFalse(filter.acceptFromHub(session, report()));
@@ -175,7 +176,7 @@ public class HubSessionRevokeTest {
       assertEquals(Collections.singleton(HUB_ID), HeartbeatMessage.getConnectedHubIds(heartbeats.getValue().getValue().getAttributes()));
       heartbeats.reset();
 
-      session.revoke(1000, 3, TimeUnit.MINUTES);
+      session.revoke(RevokeCause.DEREGISTERED, 1000, 3, TimeUnit.MINUTES);
       registry.heartbeat();
 
       assertFalse("no hubs connected, so no heartbeat", heartbeats.hasCaptured());
