@@ -321,7 +321,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
       }
       else if(!Objects.equals(persistedHub.getAccount(), incomingHub.getAccount())) {
-         refuse(session, incomingHub, correlationId, INCORRECT_ACCOUNT_CODE, INCORRECT_ACCOUNT_MSG);
+         refuse(session, incomingHub, correlationId, UnauthorizedReason.INVALID_ACCOUNT, INCORRECT_ACCOUNT_CODE, INCORRECT_ACCOUNT_MSG);
       }
       // An authorized session acts for its place: hub-bridge stamps that place on everything the hub
       // sends and delivers that place's messages to it. So it is the row's place, never the reported
@@ -331,7 +331,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       // agent rejects a registration, without answering, once it has an account.
       else if(incomingHub.getPlace() != null && !Objects.equals(persistedHub.getPlace(), incomingHub.getPlace())) {
          log.warn("Not authorizing hub [{}]: it reported place [{}] but is registered at [{}]", persistedHub.getId(), incomingHub.getPlace(), persistedHub.getPlace());
-         refuse(session, incomingHub, correlationId, INCORRECT_PLACE_CODE, INCORRECT_PLACE_MSG);
+         refuse(session, incomingHub, correlationId, UnauthorizedReason.INVALID_PLACE, INCORRECT_PLACE_CODE, INCORRECT_PLACE_MSG);
       }
       else {
          notifyAuthorized(session, persistedHub, correlationId, changes, evt);
@@ -340,8 +340,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
    // doesn't authorize the hub, so the agent reconnects after a while; a session an earlier connect
    // authorized keeps its row's place
-   private void refuse(Session session, Hub incomingHub, String correlationId, String code, String message) {
-      updateUnauthorizedReason(session, UnauthorizedReason.INVALID_ACCOUNT);
+   private void refuse(Session session, Hub incomingHub, String correlationId, UnauthorizedReason reason, String code, String message) {
+      updateUnauthorizedReason(session, reason);
       sendToHub(session, PlatformMessage.buildMessage(
             Errors.fromCode(code, message),
             Address.platformService(PlatformConstants.SERVICE_HUB),

@@ -41,7 +41,8 @@ public class HubSession extends DefaultSessionImpl {
    }
 
    public static enum UnauthorizedReason {
-      BELOW_MIN_FW, UNREGISTERED, REGISTERING, ORPHANED, INVALID_ACCOUNT, HANDSHAKING, UNAUTHENTICATED
+      // INVALID_PLACE: the hub reported another place in its own account
+      BELOW_MIN_FW, UNREGISTERED, REGISTERING, ORPHANED, INVALID_ACCOUNT, INVALID_PLACE, HANDSHAKING, UNAUTHENTICATED
    }
 
    private final String hubId;

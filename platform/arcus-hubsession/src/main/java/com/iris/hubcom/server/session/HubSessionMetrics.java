@@ -48,6 +48,7 @@ public class HubSessionMetrics {
       long registering = 0;
       long orphaned = 0;
       long invalid_account = 0;
+      long invalid_place = 0;
       long invalid = 0;
       long authorized = 0;
       long unauthenticated = 0;
@@ -76,6 +77,7 @@ public class HubSessionMetrics {
             case REGISTERING: registering++; break;
             case ORPHANED: orphaned++; break;
             case INVALID_ACCOUNT: invalid_account++; break;
+            case INVALID_PLACE: invalid_place++; break;
             case HANDSHAKING: handshaking++; break;
             case UNAUTHENTICATED: unauthenticated++; break;
             default: invalid++;
@@ -97,6 +99,7 @@ public class HubSessionMetrics {
             .put("unauth.registering", registering)
             .put("unauth.orphaned", orphaned)
             .put("unauth.invalid_account", invalid_account)
+            .put("unauth.invalid_place", invalid_place)
             .put("unauth.handshaking", handshaking)
             .put("unauth.invalid_cert", unauthenticated)
             .put("authorized", authorized)
