@@ -56,8 +56,9 @@ public class PremiumNotificationStrategy extends BaseNotificationStrategy {
 
    @Override
    public boolean doCancel(Address incidentAddress) {
-      stopSequential(incidentAddress, AlertType.SECURITY);
-      stopSequential(incidentAddress, AlertType.PANIC);
+      // stop every call tree for the incident; they are keyed by the message they send, which
+      // depends on what triggered the alarm (a rule triggered panic sends alarm.panic.triggered.rule)
+      getCallTreeExecutor().stopSequential(incidentAddress);
       return true;
    }
 
@@ -73,13 +74,11 @@ public class PremiumNotificationStrategy extends BaseNotificationStrategy {
       }
    }
 
-   private void stopSequential(Address incidentAdress, AlertType type) {
-      String msgKey = NotificationConstants.SECURITY_KEY;
-      if(type == AlertType.PANIC) {
-         msgKey = NotificationConstants.PANIC_KEY;
-      }
-
-      getCallTreeExecutor().stopSequential(incidentAdress, msgKey);
+   private void stopSequential(Address incidentAddress, AlertType type) {
+      // the call tree was started with whichever of these keys matched its trigger, see getMessageKeyForTrigger
+      String alarm = type.name().toLowerCase();
+      getCallTreeExecutor().stopSequential(incidentAddress, String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER, alarm));
+      getCallTreeExecutor().stopSequential(incidentAddress, String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER_RULE, alarm));
    }
 }
 
