@@ -31,6 +31,7 @@ import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.server.session.Session;
 import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.core.dao.HubDAO;
+import com.iris.core.dao.PlatformOwnedHubAttributes;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
@@ -57,6 +58,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
    public static final String INCORRECT_ACCOUNT_CODE = "error.hub.incorrectaccount";
    public static final String INCORRECT_ACCOUNT_MSG = "Reported incorrect account.";
    public static final String DEFAULT_HUB_NAME = "Smart Hub";
+   // WebSocket close status for a policy violation
+   static final int CLOSE_REFUSED = 1008;
 
    private static final Logger log = LoggerFactory.getLogger(HubConnectedHandler.class);
 
@@ -112,11 +115,18 @@ public class HubConnectedHandler extends DirectMessageHandler {
    protected void onConnected(Session session, PlatformMessage msg) {
       MessageBody hubConnectedEvent = msg.getValue();
 
+      // the hub the session's client certificate names; everything below reads and writes only its row
+      String hubId = ((HubSession) session).getHubId();
+      if(!isFromSessionHub(hubId, msg)) {
+         session.disconnect(CLOSE_REFUSED);
+         session.destroy();
+         return;
+      }
+
       String agentVersion = HubAdvancedCapability.getAgentver(hubConnectedEvent);
       session.setClientVersion(agentVersion);
 
       ((HubSession) session).setFirmwareVersion(HubAdvancedCapability.getOsver(hubConnectedEvent));
-      String hubId = msg.getSource().getHubId();
       log.trace("Handling Hub Connected Event:  Hub Id = {}", hubId );
 
       Hub persistedHub = hubDao.findById(hubId);
@@ -151,9 +161,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
          hubConnectedEvent.getAttributes().remove(HubCapability.ATTR_STATE);
       }
       Hub incomingHub = hubTransformer.transform(hubConnectedEvent.getAttributes());
-      if(StringUtils.isBlank(incomingHub.getId())) {
-         incomingHub.setId(hubId);
-      }
+      // the same ID when the hub sent one (checked above), and the session's when it didn't
+      incomingHub.setId(hubId);
       if(persistedHub == null) {
          if(!isBelowMinimumFirmwareVersion) {
 	         if(incomingHub.getAccount() != null) {
@@ -188,6 +197,29 @@ public class HubConnectedHandler extends DirectMessageHandler {
    }
 
 
+
+   /**
+    * The connect event names its hub in the source address and in its body (hub:id, and base:id maps
+    * onto the same property). hub-bridge's message filter drops a message whose source address names
+    * another hub, but not one whose body does, and this handler used to create the row, and authorize
+    * the session, for the hub in the body. A connect event naming any hub but the session's is refused
+    * before anything is read or written.
+    */
+   private static boolean isFromSessionHub(String hubId, PlatformMessage msg) {
+      if(!Objects.equals(hubId, msg.getSource().getHubId())) {
+         log.warn("Refusing connected event for hub [{}] from [{}]", hubId, msg.getSource());
+         return false;
+      }
+      Map<String, Object> attributes = msg.getValue().getAttributes();
+      for(String name : new String[] { HubCapability.ATTR_ID, Capability.ATTR_ID }) {
+         Object claimedId = attributes.get(name);
+         if(claimedId != null && !StringUtils.isBlank(claimedId.toString()) && !hubId.equals(claimedId.toString())) {
+            log.warn("Refusing connected event from hub [{}] with [{}] = [{}]", hubId, name, claimedId);
+            return false;
+         }
+      }
+      return true;
+   }
 
    private boolean upgradeIfNeeded(Session session, Hub hub, MessageBody request) {
       String hardwareVersion = HubAdvancedCapability.getHardwarever(request);
@@ -224,13 +256,16 @@ public class HubConnectedHandler extends DirectMessageHandler {
       hubDao.save(hub);
 
       if (allowUpdateAttributes) {
-         hubDao.updateAttributes(hub.getId(), evt.getAttributes());
+         hubDao.updateAttributes(hub.getId(), PlatformOwnedHubAttributes.strip(hub.getId(), null, evt.getAttributes()));
       }
       
 
   }
 
    private void verifyHub(Session session, Hub persistedHub, Hub incomingHub, String correlationId, boolean isBelowMinimumFirmwareVersion, MessageBody evt) {
+      // nothing the hub sends changes the row's ID, account, place or registration state
+      Map<String, Object> reported = PlatformOwnedHubAttributes.strip(persistedHub.getId(), persistedHub, evt.getAttributes());
+
       // update the version information on the persisted hub always to make sure the db is consistent
       // with the value reported by the hub and send ValueChange's to ensure the other systems are in sync as well
       // several of these fields really shouldn't change ever, but just in case...
@@ -262,7 +297,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
       hubDao.save(persistedHub);
       if (allowUpdateAttributes) {
-         hubDao.updateAttributes(persistedHub.getId(), evt.getAttributes());
+         hubDao.updateAttributes(persistedHub.getId(), reported);
       }
 
       // if the persisted hub doesn't have an account yet, then bail because we are waiting for
