@@ -15,10 +15,13 @@
  */
 package com.iris.hubcom.bus;
 
+import java.util.concurrent.TimeUnit;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.inject.Inject;
+import com.google.inject.name.Named;
 import com.iris.bridge.bus.PlatformBusListener;
 import com.iris.bridge.server.netty.BridgeMdcUtil;
 import com.iris.bridge.server.session.ClientToken;
@@ -45,6 +48,13 @@ public class HubPlatformBusListener implements PlatformBusListener {
    static final int CLOSE_DEREGISTERED = 1000;
    // where HubDeleteHandler sends a deleted hub's deregistration from
    private static final Address HUB_SERVICE = Address.platformService(PlatformConstants.SERVICE_HUB);
+
+   // How long a deleted hub's socket stays open after it is sent its deregistration. The agent factory
+   // resets on it and then restarts, which closes the socket. Closing it here first would make the
+   // agent reconnect at once (its backoff starts at zero after a working connection), still holding
+   // its account and place, before the reset: it would then find no row and be recorded as orphaned.
+   @Inject(optional = true) @Named("hub.deregister.close.delay.ms")
+   long deregisterCloseDelayMs = TimeUnit.MINUTES.toMillis(3);
 
    private final HubMessageFilter filter;
    private final SessionRegistry sessionRegistry;
@@ -92,12 +102,13 @@ public class HubPlatformBusListener implements PlatformBusListener {
          session.sendMessage(message);
 
          if (isDeletion(msg)) {
-            // The platform sends this when it deletes the hub, just before it removes the hub's row
-            // (HubDeleteHandler). The agent factory resets on it. Closing the session as well means a
-            // hub that ignores it can't go on acting for its old place on this connection; its next
-            // connect finds no row. The close is written after the deregistration, so that arrives.
-            logger.info("Closing the session of hub [{}], which was deregistered", ((HubSession) session).getHubId());
-            ((HubSession) session).revoke(CLOSE_DEREGISTERED);
+            // The platform sends this when it deletes the hub, just after it removes the hub's row
+            // (HubDeleteHandler). The agent factory resets on it. Revoking the session means a hub that
+            // ignores it can't go on acting for its old place on this connection: nothing passes either
+            // way from now on. The socket is closed after a delay, to let a working hub finish its reset
+            // first (see deregisterCloseDelayMs).
+            logger.info("Revoking the session of hub [{}], which was deregistered; closing it in {} ms", hubSession.getHubId(), deregisterCloseDelayMs);
+            hubSession.revoke(CLOSE_DEREGISTERED, deregisterCloseDelayMs, TimeUnit.MILLISECONDS);
          }
       }
    }

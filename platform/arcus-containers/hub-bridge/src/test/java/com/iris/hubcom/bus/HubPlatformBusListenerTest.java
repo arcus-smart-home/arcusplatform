@@ -26,6 +26,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -93,17 +94,31 @@ public class HubPlatformBusListenerTest {
    }
 
    @Test
-   public void forwardsADeregistrationAndThenClosesTheSession() {
+   public void forwardsADeregistrationRevokesTheSessionAndClosesItLater() {
       registry.destroySession(session);
       expectLastCall();
       replay(registry);
+      channel.freezeTime();
 
       listener.onMessage(session.getClientToken(), deregistration(placeId));
 
-      verify(registry);
-      // the hub gets the deregistration first, then the close
+      // revoked at once: nothing passes either way, and the hub is no longer reported connected
       PlatformMessage forwarded = platformMessage(channel.readOutbound());
       assertEquals(HubAdvancedCapability.DeregisterEvent.NAME, forwarded.getMessageType());
+      assertTrue(session.isRevoked());
+      assertFalse(filter.acceptFromHub(session, connected()));
+      assertFalse(filter.acceptFromPlatform(session, getAttributes()));
+      // but the socket stays open, so the agent doesn't reconnect before its factory reset
+      assertTrue(channel.isOpen());
+      assertNull(channel.readOutbound());
+
+      channel.advanceTimeBy(listener.deregisterCloseDelayMs - 1, TimeUnit.MILLISECONDS);
+      channel.runScheduledPendingTasks();
+      assertTrue(channel.isOpen());
+      channel.advanceTimeBy(1, TimeUnit.MILLISECONDS);
+      channel.runScheduledPendingTasks();
+
+      verify(registry);
       Object frame;
       while((frame = channel.readOutbound()) != null && !(frame instanceof CloseWebSocketFrame)) {
          // the session-expired notice that comes with every close
@@ -111,8 +126,6 @@ public class HubPlatformBusListenerTest {
       assertTrue("closed with a close frame", frame instanceof CloseWebSocketFrame);
       assertEquals(HubPlatformBusListener.CLOSE_DEREGISTERED, ((CloseWebSocketFrame) frame).statusCode());
       assertFalse(channel.isOpen());
-      // nothing more from the hub is forwarded, for its old place or any other
-      assertTrue(session.isRevoked());
       assertEquals(State.CONNECTED, session.getState());
       assertNull(session.getActivePlace());
    }
@@ -258,6 +271,19 @@ public class HubPlatformBusListenerTest {
    private static PlatformMessage registrationAnswer() {
       return PlatformMessage.buildMessage(
             MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_RESPONSE, ImmutableMap.of()), HUB, HUB_SERVICE)
+            .create();
+   }
+
+   private static PlatformMessage connected() {
+      // the hub still reporting the account and place it was deleted from
+      return PlatformMessage.buildEvent(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_CONNECTED_EVENT, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)),
+            HUB).create();
+   }
+
+   private PlatformMessage getAttributes() {
+      return PlatformMessage.buildRequest(MessageBody.buildMessage(Capability.CMD_GET_ATTRIBUTES), Address.clientAddress("android", "1"), HUB)
+            .withPlaceId(placeId)
             .create();
    }
 

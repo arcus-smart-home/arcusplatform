@@ -133,7 +133,10 @@ public class HubSessionRegistry extends DefaultSessionRegistryImpl {
          }
          for(Session session: getSessions()) {
             HubSession hs = (HubSession) session;
-            accumulate(hs.getPartition(), hs.getHubId(), connectedHubs);
+            // a revoked session can stay registered until its socket closes, but the hub isn't connected
+            if(!hs.isRevoked()) {
+               accumulate(hs.getPartition(), hs.getHubId(), connectedHubs);
+            }
          }
          flush(connectedHubs);
       }
