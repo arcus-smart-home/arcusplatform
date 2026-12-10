@@ -221,8 +221,11 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
                .create()
                ;
 
+      // The timeout has to carry this subsystem's address, not the request's destination: the
+      // subsystem service takes the place from it and the executor looks the subsystem up by it.
+      // A destination such as a hub (SERV:<hubId>:hub) doesn't even have a place id.
       // don't use an anonymous class here to make sure we're not accidentally capturing additional state
-      correlator.track(message, timeout, unit, new CorrelatorAction(eventListener, address, action));
+      correlator.track(message, timeout, unit, new CorrelatorAction(eventListener, model.getAddress(), address, action));
       platformBus.send(message);
    }
 
@@ -623,16 +626,22 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
    
    private static class CorrelatorAction implements IrisCorrelator.Action<ResponseAction<?>> {
       private final Listener<? super AddressableEvent> eventLoop;
-      private final Address address;
+      // the subsystem that sent the request, which is where the timeout goes
+      private final Address subsystem;
+      // where the request went, only for logging
+      private final Address destination;
+      // the request's own handler, so the subsystem knows which request timed out
       private final ResponseAction<?> action;
 
       public CorrelatorAction(
             Listener<? super AddressableEvent> eventLoop,
-            Address address,
+            Address subsystem,
+            Address destination,
             ResponseAction<?> action
       ) {
          this.eventLoop = eventLoop;
-         this.address = address;
+         this.subsystem = subsystem;
+         this.destination = destination;
          this.action = action;
       }
 
@@ -643,8 +652,13 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
 
       @Override
       public void onTimeout() {
-         SubsystemResponseEvent event = SubsystemResponseEvent.timeout(address, action);
+         SubsystemResponseEvent event = SubsystemResponseEvent.timeout(subsystem, action);
          eventLoop.onEvent(event);
+      }
+
+      @Override
+      public String toString() {
+         return "CorrelatorAction [subsystem=" + subsystem + ", destination=" + destination + "]";
       }
 
    }
