@@ -27,16 +27,20 @@ import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import org.easymock.Capture;
+import org.easymock.CaptureType;
 import org.easymock.EasyMock;
 import org.junit.Test;
 
@@ -49,7 +53,9 @@ import com.iris.capability.registry.DefinitionTransformCapabilityRegistry;
 import com.iris.core.dao.HubDAO;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
+import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.json.JSON;
+import com.iris.messages.ErrorEvent;
 import com.iris.messages.HubMessage;
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
@@ -64,7 +70,9 @@ import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Hub;
 import com.iris.messages.services.PlatformConstants;
 import com.iris.platform.hub.registration.HubRegistrationRegistry;
+import com.iris.platform.partition.DefaultPartition;
 import com.iris.platform.partition.Partitioner;
+import com.iris.platform.partition.PlatformPartition;
 import com.iris.population.HubPopulationResolver;
 import com.iris.population.PlacePopulationCacheManager;
 
@@ -276,17 +284,168 @@ public class HubConnectedHandlerTest {
       assertFalse(stored.getValue().containsKey(HubCapability.ATTR_REGISTRATIONSTATE));
    }
 
+   @Test
+   public void refusesARegisteredHubReportingAnotherPlaceInItsAccount() {
+      // e.g. a hub that restored a backup from another place's hub: before, its session was authorized
+      // for that place, so it was sent that place's messages and what it sent was stamped with it
+      Capture<Hub> saved = EasyMock.newCapture();
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), saved);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, claimedPlace.toString())));
+
+      verify(hubDao);
+      assertRefusedWith(HubConnectedHandler.INCORRECT_PLACE_CODE);
+      assertEquals(account, saved.getValue().getAccount());
+      assertEquals(storedPlace, saved.getValue().getPlace());
+   }
+
+   @Test
+   public void refusesAHubReportingAnotherAccountOnItsOwnPlacesPartition() {
+      // as before, except that its session was put on the reported place's partition
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+            HubCapability.ATTR_PLACE, claimedPlace.toString())));
+
+      verify(hubDao);
+      assertRefusedWith(HubConnectedHandler.INCORRECT_ACCOUNT_CODE);
+   }
+
+   @Test
+   public void authorizesARegisteredHubReportingItsOwnPlaceForThatPlace() {
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertAuthorizedForStoredPlace();
+   }
+
+   @Test
+   public void authorizesARegisteredHubReportingItsAccountButNoPlaceForItsStoredPlace() {
+      // before, its session was authorized for the place "null"
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString())));
+
+      verify(hubDao);
+      assertAuthorizedForStoredPlace();
+   }
+
+   @Test
+   public void sendsARegisteredHubReportingNoAccountOrPlaceItsRegistration() {
+      // as before: e.g. a hub whose agent lost its data is sent its account and place again, and
+      // authorized once it answers; its session is put on its place's partition straight away
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+
+      verify(hubDao);
+      assertFalse(closed.hasCaptured());
+      assertEquals(State.PENDING_REG_ACK, state.getValue());
+      assertEquals(UnauthorizedReason.REGISTERING, unauthReason.getValue());
+      assertFalse("no place until it answers", place.hasCaptured());
+      assertSame(STORED_PARTITION, partition.getValue());
+      PlatformMessage registration = onlySentToHub();
+      assertEquals(MessageConstants.MSG_HUB_REGISTERED_REQUEST, registration.getMessageType());
+      assertEquals(account.toString(), registration.getValue().getAttributes().get(HubCapability.ATTR_ACCOUNT));
+      assertEquals(storedPlace.toString(), registration.getValue().getAttributes().get(HubCapability.ATTR_PLACE));
+      assertEquals(storedPlace.toString(), registration.getPlaceId());
+      assertFalse(toPlatform.hasCaptured());
+   }
+
    private static final String OTHER_HUB_ID = "VIC-9999";
+   private static final PlatformPartition STORED_PARTITION = new DefaultPartition(1);
+   private static final PlatformPartition CLAIMED_PARTITION = new DefaultPartition(2);
+   private static final PlatformPartition HUB_PARTITION = new DefaultPartition(3);
+   private static final String STORED_POPULATION = "stored";
+   private static final String CLAIMED_POPULATION = "claimed";
+
+   private final UUID account = UUID.randomUUID();
+   // the place in the hub's row
+   private final UUID storedPlace = UUID.randomUUID();
+   // another place, which the hub reports
+   private final UUID claimedPlace = UUID.randomUUID();
 
    private final Capture<String> place = EasyMock.newCapture();
    private final Capture<State> state = EasyMock.newCapture();
+   private final Capture<UnauthorizedReason> unauthReason = EasyMock.newCapture();
+   private final Capture<PlatformPartition> partition = EasyMock.newCapture();
    private final Capture<Integer> closed = EasyMock.newCapture();
+   private final Capture<byte[]> toHub = EasyMock.newCapture(CaptureType.ALL);
+   private final Capture<PlatformMessage> toPlatform = EasyMock.newCapture(CaptureType.ALL);
 
    private void assertRefused() {
       assertTrue("session closed", closed.hasCaptured());
       assertEquals(HubConnectedHandler.CLOSE_REFUSED, closed.getValue().intValue());
       assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
       assertFalse("no place", place.hasCaptured());
+   }
+
+   // connected but neither authorized nor given a place, on its row's place's partition
+   private void assertRefusedWith(String code) {
+      assertFalse("not closed", closed.hasCaptured());
+      assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse("no place", place.hasCaptured());
+      assertEquals(UnauthorizedReason.INVALID_ACCOUNT, unauthReason.getValue());
+      assertSame(STORED_PARTITION, partition.getValue());
+      PlatformMessage error = onlySentToHub();
+      assertEquals(ErrorEvent.MESSAGE_TYPE, error.getMessageType());
+      assertEquals(code, error.getValue().getAttributes().get(ErrorEvent.CODE_ATTR));
+      assertFalse("nothing sent for the hub at any place", toPlatform.hasCaptured());
+   }
+
+   private void assertAuthorizedForStoredPlace() {
+      assertFalse(closed.hasCaptured());
+      assertEquals(State.AUTHORIZED, state.getValue());
+      assertNull(unauthReason.getValue());
+      assertEquals(storedPlace.toString(), place.getValue());
+      assertSame(STORED_PARTITION, partition.getValue());
+      PlatformMessage authorized = onlySentToHub();
+      assertEquals(MessageConstants.MSG_HUB_AUTHORIZED_EVENT, authorized.getMessageType());
+      assertEquals(storedPlace.toString(), authorized.getPlaceId());
+      // its value change (the agent version is new) and report go out for its place and population
+      assertEquals(2, toPlatform.getValues().size());
+      for(PlatformMessage event : toPlatform.getValues()) {
+         assertEquals(storedPlace.toString(), event.getPlaceId());
+         assertEquals(STORED_POPULATION, event.getPopulation());
+      }
+   }
+
+   private PlatformMessage onlySentToHub() {
+      List<PlatformMessage> sent = new ArrayList<>();
+      for(byte[] frame : toHub.getValues()) {
+         HubMessage message = JSON.createDeserializer(HubMessage.class).deserialize(frame);
+         sent.add(JSON.createDeserializer(PlatformMessage.class).deserialize(message.getPayload()));
+      }
+      assertEquals("sent to the hub: " + sent, 1, sent.size());
+      return sent.get(0);
+   }
+
+   // the hub's row, read once and saved once with its attributes
+   private static HubDAO daoFor(Hub persisted, Capture<Hub> saved) {
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(persisted);
+      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      replay(hubDao);
+      return hubDao;
    }
 
    private HubSession authenticatedSession() {
@@ -303,6 +462,12 @@ public class HubConnectedHandlerTest {
       session.setActivePlace(capture(place));
       expectLastCall().anyTimes();
       session.setState(capture(state));
+      expectLastCall().anyTimes();
+      session.setUnauthReason(capture(unauthReason));
+      expectLastCall().anyTimes();
+      session.setPartition(capture(partition));
+      expectLastCall().anyTimes();
+      session.sendMessage(capture(toHub));
       expectLastCall().anyTimes();
       session.disconnect(EasyMock.captureInt(closed));
       expectLastCall().anyTimes();
@@ -321,12 +486,20 @@ public class HubConnectedHandlerTest {
       return hub;
    }
 
-   private static HubConnectedHandler handler(HubDAO hubDao) {
+   private HubConnectedHandler handler(HubDAO hubDao) {
       PlatformBusService bus = createNiceMock(PlatformBusService.class);
+      bus.placeMessageOnPlatformBus(capture(toPlatform));
+      expectLastCall().anyTimes();
+      // a different partition and population for each place, and for the hub alone
       Partitioner partitioner = createNiceMock(Partitioner.class);
+      expect(partitioner.getPartitionForPlaceId(storedPlace)).andReturn(STORED_PARTITION).anyTimes();
+      expect(partitioner.getPartitionForPlaceId(claimedPlace)).andReturn(CLAIMED_PARTITION).anyTimes();
+      expect(partitioner.getPartitionForHubId(HUB_ID)).andReturn(HUB_PARTITION).anyTimes();
       HubRegistrationRegistry registry = createNiceMock(HubRegistrationRegistry.class);
       HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
       PlacePopulationCacheManager placePopulations = createNiceMock(PlacePopulationCacheManager.class);
+      expect(placePopulations.getPopulationByPlaceId(storedPlace)).andReturn(STORED_POPULATION).anyTimes();
+      expect(placePopulations.getPopulationByPlaceId(claimedPlace)).andReturn(CLAIMED_POPULATION).anyTimes();
       replay(bus, partitioner, registry, populations, placePopulations);
       return new HubConnectedHandler(
             bus,
