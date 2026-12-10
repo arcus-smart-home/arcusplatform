@@ -52,6 +52,7 @@ import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.capability.attribute.transform.ReflectiveBeanAttributesTransformer;
 import com.iris.capability.registry.DefinitionTransformCapabilityRegistry;
 import com.iris.core.dao.HubDAO;
+import com.iris.hubcom.server.session.HubClient;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
@@ -89,55 +90,28 @@ public class HubConnectedHandlerTest {
 
    // the registry only recognizes the hub's answer to an upgrade request it can tell apart from the
    // hub's errors for every other request, so the request hub-bridge actually sends has to be that one
-   @SuppressWarnings("unchecked")
    @Test
    public void sendsAnUpgradeRequestWhoseRepliesTheRegistryRecognizes() {
-      MessageBody upgrade = HubAdvancedCapability.FirmwareUpdateRequest.builder()
-            .withUrl("https://example.com/hubOS.bin")
-            .withPriority(HubAdvancedCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
-            .withType(HubAdvancedCapability.FirmwareUpdateRequest.TYPE_FIRMWARE)
-            .build();
-
       HubRegistrationRegistry registry = createMock(HubRegistrationRegistry.class);
       registry.online(HUB_ID);
-      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(upgrade);
-
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(upgradeRequest());
       HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
       expect(populations.getPopulationNameForHub(anyObject(Hub.class))).andReturn("general").anyTimes();
+      // a hub with no row and firmware below the minimum, so the handler stops right after the upgrade
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(null);
+      PlatformBusService bus = createNiceMock(PlatformBusService.class);
+      Partitioner partitioner = createNiceMock(Partitioner.class);
+      PlacePopulationCacheManager placePopulations = createNiceMock(PlacePopulationCacheManager.class);
+      replay(registry, populations, hubDao, bus, partitioner, placePopulations);
+      HubSession session = authenticatedSession();
+      HubConnectedHandler handler = new HubConnectedHandler(bus, transformer(), hubDao, partitioner, registry, populations, placePopulations);
 
-      Channel channel = createNiceMock(Channel.class);
-      expect(channel.isActive()).andReturn(true).anyTimes();
-      // unauthenticated, so the handler stops right after the upgrade
-      Client client = createNiceMock(Client.class);
-      HubSession session = createNiceMock(HubSession.class);
-      expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
-      expect(session.getChannel()).andReturn(channel).anyTimes();
-      expect(session.getClient()).andReturn(client).anyTimes();
-      Capture<byte[]> sent = EasyMock.newCapture();
-      session.sendMessage(capture(sent));
-      expectLastCall();
+      handler.handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_MODEL, "IH300")));
 
-      HubDAO hubDao = createNiceMock(HubDAO.class);
-      replay(registry, populations, channel, client, session, hubDao);
-
-      HubConnectedHandler handler = new HubConnectedHandler(
-            createNiceMock(PlatformBusService.class),
-            createNiceMock(BeanAttributesTransformer.class),
-            hubDao,
-            createNiceMock(Partitioner.class),
-            registry,
-            populations,
-            createNiceMock(PlacePopulationCacheManager.class));
-
-      MessageBody connected = MessageBody.buildMessage(MessageConstants.MSG_HUB_CONNECTED_EVENT, ImmutableMap.<String, Object>of(
-            HubAdvancedCapability.ATTR_OSVER, "3.2.0.010",
-            HubAdvancedCapability.ATTR_AGENTVER, "2.13.0",
-            HubCapability.ATTR_MODEL, "IH300"));
-      handler.handle(session, PlatformMessage.buildMessage(connected, HUB, Address.platformService(PlatformConstants.SERVICE_HUB)).create());
-
-      verify(registry, session);
-      HubMessage frame = JSON.createDeserializer(HubMessage.class).deserialize(sent.getValue());
-      PlatformMessage request = JSON.createDeserializer(PlatformMessage.class).deserialize(frame.getPayload());
+      verify(registry, hubDao);
+      assertEquals(UnauthorizedReason.BELOW_MIN_FW, unauthReason.getValue());
+      PlatformMessage request = onlySentToHub();
       assertEquals(HubAdvancedCapability.FirmwareUpdateRequest.NAME, request.getMessageType());
 
       // what the agent's FirmwareUpdateHandler sends back: an error reply, and progress to the source
@@ -149,23 +123,25 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
-   public void refusesAConnectNamingAnotherHub() {
-      // neither this hub's row nor the other one's is read or written
+   public void refusesAConnectOnAnUnauthenticatedSession() {
+      // A hub without a valid certificate gets a session for AAA-0000, so its connect names another
+      // hub. The filter drops it first (see HubConnectedHandlerFilterTest); this doesn't rely on it.
       HubDAO hubDao = createMock(HubDAO.class);
       replay(hubDao);
-      HubSession session = authenticatedSession();
+      HubSession session = session(HubClient.unauthenticated().getToken().getRepresentation(), false, State.CONNECTED);
 
-      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, OTHER_HUB_ID)));
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_MODEL, "IH300")));
 
       verify(hubDao);
       assertRefused();
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
    }
 
    @Test
-   public void refusesAConnectNamingAnotherHubWhenThisOneHasNoRow() {
-      // before, the other hub's row was overwritten with a new, unregistered one
+   public void refusesAConnectNamingAnotherHub() {
+      // refused before any row is read, so neither this hub's row nor the other one's is read or
+      // written, whether or not they exist (before, a hub with no row overwrote the other hub's row)
       HubDAO hubDao = createMock(HubDAO.class);
-      expect(hubDao.findById(HUB_ID)).andReturn(null).anyTimes();
       replay(hubDao);
       HubSession session = authenticatedSession();
 
@@ -264,7 +240,9 @@ public class HubConnectedHandlerTest {
 
    @Test
    public void connectCannotChangeTheStoredRegistrationState() {
-      // an unregistered hub claiming to be registered stays unregistered, and isn't authorized
+      // An unregistered hub claiming to be registered at a place isn't authorized, and none of its
+      // claims reach the attributes column. The row's own columns never came from these claims; the
+      // attributes column did.
       Hub persisted = registeredHub(null, null);
       persisted.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
       HubDAO hubDao = createMock(HubDAO.class);
@@ -279,14 +257,85 @@ public class HubConnectedHandlerTest {
 
       handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
             HubCapability.ATTR_ID, HUB_ID,
-            HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED)));
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString(),
+            HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED,
+            HubZwaveCapability.ATTR_FIRMWARE, "firmwares")));
 
       verify(hubDao);
       assertFalse(closed.hasCaptured());
       assertFalse(state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse(place.hasCaptured());
+      assertEquals(UnauthorizedReason.UNREGISTERED, unauthReason.getValue());
+      assertSame("no place, so the hub's own partition", HUB_PARTITION, partition.getValue());
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertEquals("firmwares", stored.getValue().get(HubZwaveCapability.ATTR_FIRMWARE));
+      for(String claim : new String[] { HubCapability.ATTR_ID, HubCapability.ATTR_ACCOUNT, HubCapability.ATTR_PLACE, HubCapability.ATTR_REGISTRATIONSTATE }) {
+         assertFalse(claim, stored.getValue().containsKey(claim));
+      }
+   }
+
+   @Test
+   public void firstConnectReportingAnAccountCreatesAnOrphanedRow() {
+      // e.g. the hub was deleted while it was offline, so it still has an account
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(null);
+      Capture<Hub> saved = EasyMock.newCapture();
+      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      Capture<Map<String, Object>> stored = EasyMock.newCapture();
+      hubDao.updateAttributes(eq(HUB_ID), capture(stored));
+      expectLastCall();
+      replay(hubDao);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString(),
+            HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED,
+            HubZwaveCapability.ATTR_FIRMWARE, "firmwares")));
+
+      verify(hubDao);
+      assertFalse(closed.hasCaptured());
+      assertFalse(state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse(place.hasCaptured());
+      assertEquals(UnauthorizedReason.ORPHANED, unauthReason.getValue());
+      assertSame(HUB_PARTITION, partition.getValue());
+      assertEquals(HUB_ID, saved.getValue().getId());
       assertNull(saved.getValue().getAccount());
-      assertEquals(HubCapability.REGISTRATIONSTATE_UNREGISTERED, saved.getValue().getRegistrationState());
-      assertFalse(stored.getValue().containsKey(HubCapability.ATTR_REGISTRATIONSTATE));
+      assertNull(saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_ORPHANED, saved.getValue().getRegistrationState());
+      assertEquals("firmwares", stored.getValue().get(HubZwaveCapability.ATTR_FIRMWARE));
+      for(String claim : new String[] { HubCapability.ATTR_ID, HubCapability.ATTR_ACCOUNT, HubCapability.ATTR_PLACE, HubCapability.ATTR_REGISTRATIONSTATE }) {
+         assertFalse(claim, stored.getValue().containsKey(claim));
+      }
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertFalse("nothing sent for the hub", toPlatform.hasCaptured());
+   }
+
+   @Test
+   public void sendsARegisteredHubBelowTheMinimumFirmwareAnUpgradeWithoutAuthorizingIt() {
+      upgrade = upgradeRequest();
+      Capture<Hub> saved = EasyMock.newCapture();
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), saved);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertFalse(closed.hasCaptured());
+      assertFalse(state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse(place.hasCaptured());
+      assertEquals(UnauthorizedReason.BELOW_MIN_FW, unauthReason.getValue());
+      assertSame(STORED_PARTITION, partition.getValue());
+      PlatformMessage request = onlySentToHub();
+      assertEquals(HubAdvancedCapability.FirmwareUpdateRequest.NAME, request.getMessageType());
+      assertEquals(storedPlace.toString(), request.getPlaceId());
+      assertFalse("nothing sent for the hub", toPlatform.hasCaptured());
+      assertEquals(storedPlace, saved.getValue().getPlace());
+      assertEquals("2.13.0", saved.getValue().getAgentver());
    }
 
    @Test
@@ -638,14 +687,18 @@ public class HubConnectedHandlerTest {
 
    // a session in the given state, as an earlier connect may have left it
    private HubSession authenticatedSession(State current) {
+      return session(HUB_ID, true, current);
+   }
+
+   private HubSession session(String hubId, boolean authenticated, State current) {
       Channel channel = createNiceMock(Channel.class);
       expect(channel.isActive()).andReturn(true).anyTimes();
       expect(channel.isOpen()).andReturn(true).anyTimes();
       Client client = createNiceMock(Client.class);
-      expect(client.isAuthenticated()).andReturn(true).anyTimes();
+      expect(client.isAuthenticated()).andReturn(authenticated).anyTimes();
       HubSession session = createNiceMock(HubSession.class);
       // the hub ID from the hub's certificate
-      expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
+      expect(session.getHubId()).andReturn(hubId).anyTimes();
       expect(session.getChannel()).andReturn(channel).anyTimes();
       expect(session.getClient()).andReturn(client).anyTimes();
       expect(session.getState()).andReturn(current).anyTimes();
@@ -694,10 +747,7 @@ public class HubConnectedHandlerTest {
       replay(bus, partitioner, registry, populations, placePopulations);
       return new HubConnectedHandler(
             bus,
-            new ReflectiveBeanAttributesTransformer<Hub>(
-                  new DefinitionTransformCapabilityRegistry(ClasspathDefinitionRegistry.instance()),
-                  new HashSet<String>(Arrays.asList("hub", "hubadv", "base")),
-                  Hub.class),
+            transformer(),
             hubDao,
             partitioner,
             registry,
@@ -705,7 +755,14 @@ public class HubConnectedHandlerTest {
             placePopulations);
    }
 
-   private static PlatformMessage connected(Address source, Map<String, Object> attributes) {
+   static BeanAttributesTransformer<Hub> transformer() {
+      return new ReflectiveBeanAttributesTransformer<Hub>(
+            new DefinitionTransformCapabilityRegistry(ClasspathDefinitionRegistry.instance()),
+            new HashSet<String>(Arrays.asList("hub", "hubadv", "base")),
+            Hub.class);
+   }
+
+   static PlatformMessage connected(Address source, Map<String, Object> attributes) {
       Map<String, Object> all = new HashMap<>();
       all.put(HubAdvancedCapability.ATTR_OSVER, "3.2.0.010");
       all.put(HubAdvancedCapability.ATTR_AGENTVER, "2.13.0");
