@@ -32,6 +32,9 @@ import com.iris.messages.type.EmailRecipient;
 
 public class Notification {
 
+    // how much of a push token the audit keeps
+    private static final int PUSH_TOKEN_TAIL = 6;
+
     private final NotificationPriority priority;
     private final UUID placeId;
     private final UUID personId;
@@ -141,6 +144,33 @@ public class Notification {
 
     public String toJsonString() {
         return JSON.toJson(this);
+    }
+
+    /**
+     * The JSON written to the notification audit table, which is kept. It is {@link #toJsonString()} with the
+     * values of secret parameters ({@link Redaction#isSecretName(String)}: reset and verification tokens,
+     * invitation codes) replaced by {@value Redaction#REDACTED}, and a push token cut to its last few
+     * characters, which is enough to match it to a mobile device.
+     */
+    public String toAuditJsonString() {
+        Notification audit = new Notification(isCustomMessage, isEmailRequest, priority, method,
+              placeId == null ? null : placeId.toString(), personId == null ? null : personId.toString(),
+              messageKey, Redaction.maskSecretValues(messageParams), customMessage, txTimestamp, timeToLive, emailRecipient);
+        audit.rxTimestamp = rxTimestamp;
+        audit.deliveryAttempts = deliveryAttempts;
+        audit.deliveryEndpoint = isPushToken(method) ? tail(deliveryEndpoint) : deliveryEndpoint;
+        return JSON.toJson(audit);
+    }
+
+    private static boolean isPushToken(NotificationMethod method) {
+        return method == NotificationMethod.GCM || method == NotificationMethod.APNS;
+    }
+
+    private static String tail(String token) {
+        if (token == null || token.length() <= 2 * PUSH_TOKEN_TAIL) {
+            return token == null ? null : Redaction.REDACTED;
+        }
+        return "..." + token.substring(token.length() - PUSH_TOKEN_TAIL);
     }
 
     private static String redacted(Object value) {

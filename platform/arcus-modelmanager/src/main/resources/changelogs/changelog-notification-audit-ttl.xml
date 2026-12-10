@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cl:changelog
+   version="notification-audit-ttl"
+   xmlns:cl="http://www.arcussmarthome.com/schema/changelog/1.0.0">
+
+   <!--
+      Audit entries can quote a notification's parameters, and nothing reads them back. The
+      auditor writes each entry with its own TTL (notification.audit.ttl.days, 30 by default);
+      this default covers anything written without one. Rows written before this change keep
+      no TTL.
+   -->
+   <cl:changeset identifier="addNotificationAuditDefaultTtl" author="arcus">
+      <cl:description>Expire notification_audit entries after 30 days by default</cl:description>
+      <cl:tracking>NOTIFICATION-AUDIT-TTL-001</cl:tracking>
+      <cl:cql>
+         <cl:update>ALTER TABLE notification_audit WITH default_time_to_live = 2592000</cl:update>
+         <cl:rollback>ALTER TABLE notification_audit WITH default_time_to_live = 0</cl:rollback>
+      </cl:cql>
+   </cl:changeset>
+
+</cl:changelog>

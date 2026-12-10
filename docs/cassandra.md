@@ -247,7 +247,7 @@ Indexes: `invitation_place_idx` (place → codes), `invitation_person_idx` (invi
 | `pairing_device` | In-progress pairing state | `(placeId, protocolAddress)` |
 | `device_driver` | Groovy driver scripts stored in DB | `(name, version)` |
 | `service` | Cluster membership / leader election | `(service, clusterId)` |
-| `notification_audit` | Notification delivery audit log | `(id, time)` |
+| `notification_audit` | Notification delivery audit log, never read back. Secret parameters are masked; entries expire after `notification.audit.ttl.days` (30 by default, also the table default) | `(id, time)` |
 | `cellbackup_time` | Cellular backup usage tracking (no longer written) | `(dayhour, minute, hubId)` |
 | `resource_bundle` | Localized strings | `((bundle, locale), key)` |
 

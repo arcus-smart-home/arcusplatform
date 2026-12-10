@@ -1,0 +1,65 @@
+/*
+ * Copyright 2019 Arcus Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.iris.core.notification;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.Test;
+
+import com.google.common.collect.ImmutableSet;
+import com.iris.messages.Redaction;
+
+/**
+ * The notification audit keeps the parameters whose names aren't secret, so every parameter
+ * {@link Notifications} declares is checked here: a new one that carries a token or code must
+ * have a name that {@link Redaction#isSecretName(String)} recognises.
+ */
+public class NotificationParamSecretsTest {
+   // reset token, email verification token, invitation codes
+   private static final Set<String> SECRET_PARAMS = ImmutableSet.of("token", "emailVerificationToken", "code", "inviteCode");
+
+   @Test
+   public void testSecretParamsAreRecognisedByName() throws Exception {
+      Set<String> params = declaredParams();
+      assertFalse(params.isEmpty());
+
+      Set<String> secret = new TreeSet<>();
+      for(String param : params) {
+         if(Redaction.isSecretName(param)) {
+            secret.add(param);
+         }
+      }
+      assertEquals(new TreeSet<>(SECRET_PARAMS), secret);
+   }
+
+   private static Set<String> declaredParams() throws IllegalAccessException {
+      Set<String> params = new TreeSet<>();
+      for(Class<?> type : Notifications.class.getDeclaredClasses()) {
+         for(Field field : type.getDeclaredFields()) {
+            if(Modifier.isStatic(field.getModifiers()) && field.getName().startsWith("PARAM_") && field.getType() == String.class) {
+               params.add((String) field.get(null));
+            }
+         }
+      }
+      return params;
+   }
+}
