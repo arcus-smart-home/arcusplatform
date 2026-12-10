@@ -109,33 +109,47 @@ public class HubConnectedHandler extends DirectMessageHandler {
       }
       catch(Exception e) {
          log.warn("Error processing connection for hub [{}], closing session", msg.getSource(), e);
-         session.disconnect(1002);
-         session.destroy();
+         ((HubSession) session).revoke(1002);
       }
    }
 
    protected void onConnected(Session session, PlatformMessage msg) {
-      MessageBody hubConnectedEvent = msg.getValue();
-
+      HubSession hubSession = (HubSession) session;
       // the hub the session's client certificate names; everything below reads and writes only its row
-      String hubId = ((HubSession) session).getHubId();
+      String hubId = hubSession.getHubId();
       if(!isFromSessionHub(hubId, msg)) {
-         session.disconnect(CLOSE_REFUSED);
-         session.destroy();
+         hubSession.revoke(CLOSE_REFUSED);
          return;
       }
+
+      // A working agent sends one connect per connection, but nothing stops a hub sending another.
+      // One that doesn't authorize the hub mustn't leave it acting for the place an earlier one
+      // authorized it for: its row may have moved or gone since. So the session is closed, and the
+      // hub's next connection is handled from the start.
+      boolean wasAuthorized = hubSession.getState() == State.AUTHORIZED;
+      if(!connect(hubSession, hubId, msg) && wasAuthorized) {
+         log.warn("Closing session for hub [{}]: a repeated connect didn't authorize it again", hubId);
+         hubSession.revoke(CLOSE_REFUSED);
+      }
+   }
+
+   /**
+    * @return true if the hub was authorized
+    */
+   private boolean connect(HubSession session, String hubId, PlatformMessage msg) {
+      MessageBody hubConnectedEvent = msg.getValue();
 
       String agentVersion = HubAdvancedCapability.getAgentver(hubConnectedEvent);
       session.setClientVersion(agentVersion);
 
-      ((HubSession) session).setFirmwareVersion(HubAdvancedCapability.getOsver(hubConnectedEvent));
+      session.setFirmwareVersion(HubAdvancedCapability.getOsver(hubConnectedEvent));
       log.trace("Handling Hub Connected Event:  Hub Id = {}", hubId );
 
       Hub persistedHub = hubDao.findById(hubId);
 
       if(persistedHub == null && HubCapability.getAccount(hubConnectedEvent) != null && autoDeregister) {
          sendDeregister(session,  hubId, msg.getPlaceId());
-         return;
+         return false;
       }
 
       Hub minimalHub = new Hub();
@@ -146,7 +160,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       if (!session.getClient().isAuthenticated()) {
          updateUnauthorizedReason(session, UnauthorizedReason.UNAUTHENTICATED);
          log.info("Not saving unauthenticated hub at ip [{}]", session.getChannel().remoteAddress());
-         return;
+         return false;
       }
       
       if (isBelowMinimumFirmwareVersion) {
@@ -154,7 +168,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       }
       if (isBelowMinimumFirmwareVersion && persistedHub == null) {
          log.info("Not saving hub [{}] because it is below min version and has not yet been registered", msg.getSource());
-         return;
+         return false;
       }
 
       // this is from the factory firmware, but it isn't a legal enumeration value so it
@@ -165,6 +179,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       Hub incomingHub = hubTransformer.transform(hubConnectedEvent.getAttributes());
       // the same ID when the hub sent one (checked above), and the session's when it didn't
       incomingHub.setId(hubId);
+      boolean authorized = false;
       if(persistedHub == null) {
          if(!isBelowMinimumFirmwareVersion) {
 	         if(incomingHub.getAccount() != null) {
@@ -184,7 +199,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
       } else {
          log.trace("Verifying hub", hubId );
-         verifyHub(session, persistedHub, incomingHub, msg.getCorrelationId(), isBelowMinimumFirmwareVersion, hubConnectedEvent);
+         authorized = verifyHub(session, persistedHub, incomingHub, msg.getCorrelationId(), isBelowMinimumFirmwareVersion, hubConnectedEvent);
       }
 
       // at this point we have a hub record so we can associate it with the proper partition: its
@@ -197,7 +212,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
       else {
          partition = partitioner.getPartitionForPlaceId(placeId);
       }
-      ((HubSession) session).setPartition(partition);
+      session.setPartition(partition);
+      return authorized;
    }
 
 
@@ -266,7 +282,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
   }
 
-   private void verifyHub(Session session, Hub persistedHub, Hub incomingHub, String correlationId, boolean isBelowMinimumFirmwareVersion, MessageBody evt) {
+   private boolean verifyHub(Session session, Hub persistedHub, Hub incomingHub, String correlationId, boolean isBelowMinimumFirmwareVersion, MessageBody evt) {
       // nothing the hub sends changes the row's ID, account, place or registration state
       Map<String, Object> reported = PlatformOwnedHubAttributes.strip(persistedHub.getId(), persistedHub, evt.getAttributes());
 
@@ -308,7 +324,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       // the client to send the register message. If it is it below the minimum firmware, then bail
       // as well.
       if(isBelowMinimumFirmwareVersion || persistedHub.getAccount() == null) {
-         return;
+         return false;
       }
 
       // TODO:  checks for registration or lost data, for now as long as the account's line up send the hey hey
@@ -318,10 +334,11 @@ public class HubConnectedHandler extends DirectMessageHandler {
       if(incomingHub.getAccount() == null && persistedHub.getAccount() != null) {
          // don't need to worry about the changes because this will result in a base:Added when it succeeds
          sendHubRegistered(session, incomingHub.getId(), persistedHub.getAccount(), persistedHub.getPlace());
-
+         return false;
       }
       else if(!Objects.equals(persistedHub.getAccount(), incomingHub.getAccount())) {
          refuse(session, incomingHub, correlationId, UnauthorizedReason.INVALID_ACCOUNT, INCORRECT_ACCOUNT_CODE, INCORRECT_ACCOUNT_MSG);
+         return false;
       }
       // An authorized session acts for its place: hub-bridge stamps that place on everything the hub
       // sends and delivers that place's messages to it. So it is the row's place, never the reported
@@ -332,14 +349,15 @@ public class HubConnectedHandler extends DirectMessageHandler {
       else if(incomingHub.getPlace() != null && !Objects.equals(persistedHub.getPlace(), incomingHub.getPlace())) {
          log.warn("Not authorizing hub [{}]: it reported place [{}] but is registered at [{}]", persistedHub.getId(), incomingHub.getPlace(), persistedHub.getPlace());
          refuse(session, incomingHub, correlationId, UnauthorizedReason.INVALID_PLACE, INCORRECT_PLACE_CODE, INCORRECT_PLACE_MSG);
+         return false;
       }
       else {
          notifyAuthorized(session, persistedHub, correlationId, changes, evt);
+         return true;
       }
    }
 
-   // doesn't authorize the hub, so the agent reconnects after a while; a session an earlier connect
-   // authorized keeps its row's place
+   // doesn't authorize the hub, so the agent reconnects after a while
    private void refuse(Session session, Hub incomingHub, String correlationId, UnauthorizedReason reason, String code, String message) {
       updateUnauthorizedReason(session, reason);
       sendToHub(session, PlatformMessage.buildMessage(

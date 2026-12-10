@@ -133,6 +133,20 @@ public class HubSession extends DefaultSessionImpl {
       return this.lastStateChange;
    }
 
+   /**
+    * Ends whatever the session was authorized for and closes it. It is set back to CONNECTED and
+    * loses its place first, so frames the hub has already sent aren't forwarded for that place while
+    * the socket closes. The hub's next connection is handled from the start.
+    */
+   public void revoke(int closeStatus) {
+      if(state != State.CONNECTED) {
+         setState(State.CONNECTED);
+      }
+      setActivePlace(null);
+      disconnect(closeStatus);
+      destroy();
+   }
+
    @Nullable
    public PlatformPartition getPartition() {
       return partition;
