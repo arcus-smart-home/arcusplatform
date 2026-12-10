@@ -53,9 +53,10 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
    private static final TypeLiteral<Map<String,UUID>> mapOfUUIDs = new TypeLiteral<Map<String,UUID>>() {};
 
    // The attributes come from hubs and clients too, which choose their names and how many there are
-   // in a message, so each kind of warning is logged at most once a minute per transformer, with the
-   // name cleaned; the rest go to debug.
-   private final LogThrottle warnings = new LogThrottle(1, TimeUnit.MINUTES);
+   // in a message. So each name is warned about once an hour, cleaned, and at most this many warnings
+   // a minute go out per transformer; the rest go to debug.
+   static final int MAX_WARNINGS_PER_MINUTE = 10;
+   private final LogThrottle warnings = new LogThrottle(1, TimeUnit.HOURS, MAX_WARNINGS_PER_MINUTE);
    private final CapabilityRegistry capabilityRegistry;
    private final Set<String> capabilitiesToTransform;
    private final Class<B> clazz;
@@ -136,7 +137,8 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
          Map<String, Object> oldAttributes = new HashMap<>();
          for(Map.Entry<String, Object> entry : newAttributes.entrySet()) {
             if(!Utils.isNamespaced(entry.getKey())) {
-               warnings.warn(log, "unnamespaced", "Ignoring unnamespaced attribute {}", LogThrottle.clean(entry.getKey()));
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "unnamespaced " + name, "Ignoring unnamespaced attribute {}", name);
                continue;
             }
             String capName = Utils.getNamespace(entry.getKey());
@@ -145,12 +147,14 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
             }
             CapabilityDefinition capDef = capabilityRegistry.getCapabilityDefinitionByNamespace(capName);
             if(capDef == null) {
-               warnings.warn(log, "capability", "Unable to find capability definition for {}, attribute {} will be ignored", LogThrottle.clean(capName), LogThrottle.clean(entry.getKey()));
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "capability " + name, "Unable to find capability definition for {}, attribute {} will be ignored", LogThrottle.clean(capName), name);
                continue;
             }
             AttributeDefinition attrDef = capDef.getAttributes().get(entry.getKey());
             if(attrDef == null) {
-               warnings.warn(log, "attribute", "No attribute definition found for {}, within capability definition {}", LogThrottle.clean(entry.getKey()), LogThrottle.clean(capName));
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "attribute " + name, "No attribute definition found for {}, within capability definition {}", name, LogThrottle.clean(capName));
                continue;
             }
             oldAttributes.put(entry.getKey(), getValue(bean, attrDef));

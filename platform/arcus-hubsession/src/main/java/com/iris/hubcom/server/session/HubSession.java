@@ -66,7 +66,6 @@ public class HubSession extends DefaultSessionImpl {
    // setState fires the session listener on every call, so onAuthorized can run
    // more than once per session; this lets listeners act only on the first one
    private final AtomicBoolean authorized = new AtomicBoolean(false);
-   private final AtomicBoolean sourceMismatchWarned = new AtomicBoolean(false);
    private final AtomicBoolean revoked = new AtomicBoolean(false);
    private final AtomicBoolean disconnected = new AtomicBoolean(false);
    private final AtomicBoolean connectSeen = new AtomicBoolean(false);
@@ -191,14 +190,6 @@ public class HubSession extends DefaultSessionImpl {
     */
    public boolean firstAuthorization() {
       return authorized.compareAndSet(false, true);
-   }
-
-   /**
-    * True the first time this is called, so a source-address mismatch can be
-    * logged loudly once per session rather than once per dropped message.
-    */
-   public boolean firstSourceMismatch() {
-      return sourceMismatchWarned.compareAndSet(false, true);
    }
 
    public UnauthorizedReason getUnauthReason() {

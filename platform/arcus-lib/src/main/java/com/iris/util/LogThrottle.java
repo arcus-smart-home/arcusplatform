@@ -16,6 +16,8 @@
 package com.iris.util;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.slf4j.Logger;
@@ -27,35 +29,64 @@ import com.google.common.cache.CacheBuilder;
 /**
  * For warnings about what a remote peer, such as a hub, sent. A peer can send the same thing at
  * message rate, so each warning is logged once per key (usually the peer's ID) per period, and at
- * debug in between. Values the peer controls go through {@link #clean} first, so it can't forge log
- * lines or fill them.
+ * debug in between. Where a peer chooses the keys too (an attribute name, say), a limit on warnings
+ * per minute across all keys bounds what it can log by sending many. Values the peer controls go
+ * through {@link #clean} first, so it can't forge log lines or fill them.
  */
 public final class LogThrottle {
    // how much of a value a peer sent is logged
    public static final int MAX_VALUE_LENGTH = 100;
    // past this many keys the oldest are forgotten, which only lets their next warning through early
    private static final long MAX_KEYS = 10_000;
+   private static final long MINUTE_NANOS = TimeUnit.MINUTES.toNanos(1);
 
    private final Cache<String, Boolean> warned;
+   private final Ticker ticker;
+   // 0 for no limit
+   private final int maxPerMinute;
+   private final AtomicLong minuteStart;
+   private final AtomicInteger warnedThisMinute = new AtomicInteger();
 
    public LogThrottle(long period, TimeUnit unit) {
-      this(period, unit, Ticker.systemTicker());
+      this(period, unit, 0);
    }
 
-   LogThrottle(long period, TimeUnit unit, Ticker ticker) {
+   /**
+    * @param maxPerMinute at most this many warnings a minute across all keys
+    */
+   public LogThrottle(long period, TimeUnit unit, int maxPerMinute) {
+      this(period, unit, maxPerMinute, Ticker.systemTicker());
+   }
+
+   LogThrottle(long period, TimeUnit unit, int maxPerMinute, Ticker ticker) {
       this.warned = CacheBuilder.newBuilder()
             .expireAfterWrite(period, unit)
             .maximumSize(MAX_KEYS)
             .ticker(ticker)
             .build();
+      this.ticker = ticker;
+      this.maxPerMinute = maxPerMinute;
+      this.minuteStart = new AtomicLong(ticker.read());
    }
 
    /**
     * True the first time for a key, and again once a period has passed since it last returned true
-    * for that key.
+    * for that key, unless this minute's warnings are used up.
     */
    public boolean allow(String key) {
-      return warned.asMap().putIfAbsent(key, Boolean.TRUE) == null;
+      return warned.asMap().putIfAbsent(key, Boolean.TRUE) == null && withinLimit();
+   }
+
+   private boolean withinLimit() {
+      if(maxPerMinute <= 0) {
+         return true;
+      }
+      long now = ticker.read();
+      long start = minuteStart.get();
+      if(now - start >= MINUTE_NANOS && minuteStart.compareAndSet(start, now)) {
+         warnedThisMinute.set(0);
+      }
+      return warnedThisMinute.incrementAndGet() <= maxPerMinute;
    }
 
    /**
@@ -71,33 +102,52 @@ public final class LogThrottle {
    }
 
    /**
-    * A value a peer sent, safe to log: at most {@link #MAX_VALUE_LENGTH} characters, with line breaks,
-    * other control characters and format characters (bidi overrides and isolates, zero-width
-    * characters) replaced by '?', so it can't start a log line of its own or reorder how one reads.
+    * Logs at info if {@link #allow} lets the key through, and at debug otherwise.
+    */
+   public void info(Logger logger, String key, String format, Object... args) {
+      if(allow(key)) {
+         logger.info(format, args);
+      }
+      else if(logger.isDebugEnabled()) {
+         logger.debug(format, args);
+      }
+   }
+
+   /**
+    * A value a peer sent, safe to log: at most {@link #MAX_VALUE_LENGTH} UTF-16 units, without
+    * splitting a character, and with line breaks, other control characters, format characters (bidi
+    * overrides and isolates, zero-width and tag characters) and unpaired surrogates replaced by '?', so
+    * it can't start a log line of its own or change how one reads.
     */
    public static String clean(@Nullable Object value) {
       if(value == null) {
          return "null";
       }
       String text = value.toString();
-      boolean truncated = text.length() > MAX_VALUE_LENGTH;
-      int length = truncated ? MAX_VALUE_LENGTH : text.length();
-      if(truncated && Character.isHighSurrogate(text.charAt(length - 1))) {
-         // don't cut a character in two
-         length--;
-      }
-      StringBuilder cleaned = new StringBuilder(length + 3);
-      for(int i = 0; i < length; i++) {
-         char c = text.charAt(i);
-         int type = Character.getType(c);
+      StringBuilder cleaned = new StringBuilder(Math.min(text.length(), MAX_VALUE_LENGTH) + 3);
+      int i = 0;
+      while(i < text.length()) {
+         int codePoint = text.codePointAt(i);
+         int units = Character.charCount(codePoint);
+         if(i + units > MAX_VALUE_LENGTH) {
+            break;
+         }
+         int type = Character.getType(codePoint);
          boolean unsafe =
-               Character.isISOControl(c) ||
+               Character.isISOControl(codePoint) ||
                type == Character.LINE_SEPARATOR ||
                type == Character.PARAGRAPH_SEPARATOR ||
-               type == Character.FORMAT;
-         cleaned.append(unsafe ? '?' : c);
+               type == Character.FORMAT ||
+               type == Character.SURROGATE;
+         if(unsafe) {
+            cleaned.append('?');
+         }
+         else {
+            cleaned.appendCodePoint(codePoint);
+         }
+         i += units;
       }
-      if(truncated) {
+      if(i < text.length()) {
          cleaned.append("...");
       }
       return cleaned.toString();

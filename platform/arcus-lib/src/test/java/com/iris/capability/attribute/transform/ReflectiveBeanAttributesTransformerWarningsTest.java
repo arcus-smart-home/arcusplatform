@@ -18,9 +18,12 @@ package com.iris.capability.attribute.transform;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
@@ -38,49 +41,84 @@ import ch.qos.logback.core.read.ListAppender;
 
 /**
  * A hub or client chooses the attribute names in what it sends, and how many there are, so
- * the transformer's warnings about names it doesn't know can't be one line per name.
+ * the transformer's warnings about names it doesn't know can't be one line per name per message.
  */
 public class ReflectiveBeanAttributesTransformerWarningsTest {
 
    @Test
-   public void warnsOnceAMinutePerKindWithTheNamesCleaned() {
-      ReflectiveBeanAttributesTransformer<Hub> transformer = new ReflectiveBeanAttributesTransformer<Hub>(
+   public void warnsAboutEachUnknownNameOnceWithTheNameCleaned() {
+      ReflectiveBeanAttributesTransformer<Hub> transformer = transformer();
+      Map<String, Object> first = new HashMap<>();
+      first.put("nonamespace\r\n2026-12-10 WARN forged", "x");
+      first.put("hub:unknown\n2026-12-10 WARN forged", "x");
+      first.put(HubAdvancedCapability.ATTR_AGENTVER, "2.13.0");
+      Hub hub = new Hub();
+
+      List<ILoggingEvent> logged = logged(() -> {
+         transformer.merge(hub, first);
+         transformer.merge(hub, first);
+         // another name isn't hidden by the first ones
+         transformer.merge(hub, Collections.singletonMap("hub:other", "x"));
+      });
+
+      assertEquals(Arrays.asList(Level.WARN, Level.WARN, Level.DEBUG, Level.DEBUG, Level.WARN), levels(logged));
+      for(ILoggingEvent event : logged) {
+         String message = event.getFormattedMessage();
+         assertFalse(message, message.contains("\r") || message.contains("\n"));
+      }
+      // what it does know is still set
+      assertEquals("2.13.0", hub.getAgentver());
+   }
+
+   @Test
+   public void warnsAtMostTenTimesAMinuteHoweverManyNamesThereAre() {
+      ReflectiveBeanAttributesTransformer<Hub> transformer = transformer();
+      Map<String, Object> flood = new HashMap<>();
+      for(int i = 0; i < 1000; i++) {
+         flood.put("hub:unknown" + i, "x");
+      }
+
+      List<ILoggingEvent> logged = logged(() -> transformer.merge(new Hub(), flood));
+
+      int warnings = 0;
+      for(ILoggingEvent event : logged) {
+         if(event.getLevel() == Level.WARN) {
+            warnings++;
+         }
+      }
+      assertEquals(ReflectiveBeanAttributesTransformer.MAX_WARNINGS_PER_MINUTE, warnings);
+      assertEquals(1000, logged.size());
+   }
+
+   private static ReflectiveBeanAttributesTransformer<Hub> transformer() {
+      return new ReflectiveBeanAttributesTransformer<Hub>(
             new DefinitionTransformCapabilityRegistry(ClasspathDefinitionRegistry.instance()),
             new HashSet<String>(Arrays.asList("hub", "hubadv", "base")),
             Hub.class);
-      Map<String, Object> attributes = new HashMap<>();
-      for(int i = 0; i < 50; i++) {
-         attributes.put("nonamespace" + i + "\r\n2026-12-10 WARN forged", "x");
-         attributes.put("hub:unknown" + i + "\n2026-12-10 WARN forged", "x");
+   }
+
+   private static List<Level> levels(List<ILoggingEvent> events) {
+      List<Level> levels = new ArrayList<>();
+      for(ILoggingEvent event : events) {
+         levels.add(event.getLevel());
       }
-      attributes.put(HubAdvancedCapability.ATTR_AGENTVER, "2.13.0");
+      return levels;
+   }
+
+   private static List<ILoggingEvent> logged(Runnable run) {
       Logger logger = (Logger) LoggerFactory.getLogger(ReflectiveBeanAttributesTransformer.class);
       Level level = logger.getLevel();
       ListAppender<ILoggingEvent> appender = new ListAppender<>();
       appender.start();
       logger.addAppender(appender);
       logger.setLevel(Level.DEBUG);
-      Hub hub = new Hub();
       try {
-         transformer.merge(hub, attributes);
-         transformer.merge(hub, attributes);
+         run.run();
       }
       finally {
          logger.detachAppender(appender);
          logger.setLevel(level);
       }
-
-      int warnings = 0;
-      for(ILoggingEvent event : appender.list) {
-         if(event.getLevel() == Level.WARN) {
-            warnings++;
-         }
-         String message = event.getFormattedMessage();
-         assertFalse(message, message.contains("\r") || message.contains("\n"));
-      }
-      assertEquals("one for unnamespaced names and one for unknown attributes", 2, warnings);
-      assertEquals(200, appender.list.size());
-      // what it does know is still set
-      assertEquals("2.13.0", hub.getAgentver());
+      return new ArrayList<>(appender.list);
    }
 }

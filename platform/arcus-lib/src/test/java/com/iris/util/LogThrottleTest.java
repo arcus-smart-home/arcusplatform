@@ -37,7 +37,7 @@ public class LogThrottleTest {
 
    @Test
    public void allowsEachKeyOncePerPeriod() {
-      LogThrottle throttle = new LogThrottle(1, TimeUnit.HOURS, ticker);
+      LogThrottle throttle = new LogThrottle(1, TimeUnit.HOURS, 0, ticker);
 
       assertTrue(throttle.allow("ABC-1234"));
       assertFalse(throttle.allow("ABC-1234"));
@@ -74,6 +74,32 @@ public class LogThrottleTest {
       assertEquals(Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH - 1) + "...", LogThrottle.clean(text));
       String fits = Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH - 2) + "\uD83D\uDE00";
       assertEquals(fits, LogThrottle.clean(fits));
+   }
+
+   @Test
+   public void limitsWarningsAMinuteAcrossKeys() {
+      // a peer that chooses the keys can't log one line per key it makes up
+      LogThrottle throttle = new LogThrottle(1, TimeUnit.HOURS, 3, ticker);
+
+      assertTrue(throttle.allow("a"));
+      assertTrue(throttle.allow("b"));
+      assertTrue(throttle.allow("c"));
+      assertFalse(throttle.allow("d"));
+      assertFalse(throttle.allow("e"));
+
+      now += TimeUnit.MINUTES.toNanos(1);
+      assertTrue(throttle.allow("f"));
+      // still once an hour per key
+      assertFalse(throttle.allow("a"));
+   }
+
+   @Test
+   public void cleansFormatCharactersOutsideTheBasicPlane() {
+      // tag characters (U+E0041 is a surrogate pair) can hide text, and a lone surrogate is no character
+      assertEquals("a?b", LogThrottle.clean("a\uDB40\uDC41b"));
+      assertEquals("a?b", LogThrottle.clean("a\uDC41b"));
+      // other characters outside the basic plane are kept
+      assertEquals("a\uD83D\uDE00b", LogThrottle.clean("a\uD83D\uDE00b"));
    }
 
    @Test
