@@ -801,6 +801,8 @@ public class HubConnectedHandlerTest {
       expect(session.getClient()).andReturn(client).anyTimes();
       expect(session.getState()).andReturn(current).anyTimes();
       expect(session.firstConnect()).andReturn(firstConnect).anyTimes();
+      // nothing else is under way on a session that is still CONNECTED
+      expect(session.markRefused()).andReturn(current == State.CONNECTED).anyTimes();
       session.setActivePlace(capture(place));
       expectLastCall().anyTimes();
       session.setState(capture(state));

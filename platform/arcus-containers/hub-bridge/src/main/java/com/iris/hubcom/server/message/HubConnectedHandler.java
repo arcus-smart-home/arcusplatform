@@ -159,7 +159,9 @@ public class HubConnectedHandler extends DirectMessageHandler {
       // A registration the platform sent can be pending, answered or have authorized the session,
       // before or while the connect is handled. A refusal wins over it: the session is closed. (When
       // the connect only leaves the hub waiting, an answer may authorize it.)
-      if(connect(hubSession, hubId, msg) == Outcome.REFUSED && hubSession.getState() != State.CONNECTED) {
+      // Marking the session refused also stops a registration the platform sends later (to a hub below
+      // the minimum firmware, say) from being answered and authorizing it.
+      if(connect(hubSession, hubId, msg) == Outcome.REFUSED && !hubSession.markRefused()) {
          repeatedConnectWarnings.warn(log, hubId + " refused", "Closing session for hub [{}]: its connect was refused while a registration was under way", hubId);
          hubSession.revoke(RevokeCause.REFUSED_CONNECT, CLOSE_REFUSED);
       }
@@ -223,6 +225,10 @@ public class HubConnectedHandler extends DirectMessageHandler {
             updateUnauthorizedReason(session, UnauthorizedReason.UNREGISTERED);
             incomingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
             outcome = Outcome.WAITING;
+         }
+         // deleted, and revoked, while this was under way: don't create a row for it
+         if(session.isRevoked()) {
+            return Outcome.REFUSED;
          }
          log.debug("Creating hub record", hubId );
          
@@ -348,6 +354,12 @@ public class HubConnectedHandler extends DirectMessageHandler {
          changes.put(HubCapability.ATTR_NAME, DEFAULT_HUB_NAME);
       }
 
+      // Deleted, and revoked, since its row was read: saving would put the row back. This only narrows
+      // the window; the delete can land between this check and the save, or before the revoke reaches
+      // this bridge, and closing it needs a save that only updates a row that still exists.
+      if(((HubSession) session).isRevoked()) {
+         return Outcome.REFUSED;
+      }
       hubDao.save(persistedHub);
       if (allowUpdateAttributes) {
          hubDao.updateAttributes(persistedHub.getId(), reported);
@@ -395,8 +407,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
          return Outcome.REFUSED;
       }
       else {
-         notifyAuthorized(session, persistedHub, correlationId, changes, reported);
-         return Outcome.AUTHORIZED;
+         return notifyAuthorized(session, persistedHub, correlationId, changes, reported) ? Outcome.AUTHORIZED : Outcome.REFUSED;
       }
    }
 
@@ -443,9 +454,13 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
    // hub is the hub's row, so the session, and the events sent for it, get the row's place; reported
    // is what the hub reported less the attributes only the platform sets
-   private void notifyAuthorized(Session session, Hub hub, String correlationId, Map<String, Object> changes, Map<String, Object> reported) {
+   private boolean notifyAuthorized(Session session, Hub hub, String correlationId, Map<String, Object> changes, Map<String, Object> reported) {
       Address hubAddress = Address.fromString(hub.getAddress());
       authorized(session, hub, correlationId);
+      // revoked meanwhile (authorized does nothing then): nothing is reported for it
+      if(((HubSession) session).isRevoked()) {
+         return false;
+      }
       // even with the attribute report, send the old value change in case the UI's are dependent on it.
       if(!changes.isEmpty()) {
          sendToPlatform(
@@ -469,6 +484,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
             .withPopulation(getPlacePopulationCacheManager().getPopulationByPlaceId(hub.getPlace()))
             .create()
       );
+      return true;
    }
 
    private void sendDeregister(Session session, String hubId, String placeId) {
