@@ -399,8 +399,8 @@ public abstract class BaseAlarmIncidentService implements AlarmIncidentService {
 	
 					@Override
 					public void onFailure(Throwable t) {
-						/* no op */
-						logger.debug("Failed to cancel incident [{}]", incidentAddress, t);
+						// the subsystem resends the cancel on its cancel timeout
+						logger.warn("Alarm service did not cancel incident [{}] at place [{}], will retry", incidentAddress, placeId, t);
 					}
 				},
 				MoreExecutors.directExecutor()

@@ -1514,7 +1514,7 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
    private AlarmIncidentModel tryCancel(final SubsystemContext<AlarmSubsystemModel> context, boolean suppressDisarm) {
       SubsystemUtils.setTimeout(35000, context, AlarmUtil.TO_CANCEL);
       Address cancelledBy = context.getVariable(AlarmUtil.VAR_CANCELLEDBY).as(Address.class);
-      String method = context.getVariable(AlarmUtil.VAR_CANCELMETHOD).as(String.class);
+      String method = AlarmUtil.getCancelMethod(context);
       String incidentAddr = context.getVariable(VAR_CANCELINCIDENT).as(String.class);
 
       Model hub = AlarmUtil.getHubModel(context, false);

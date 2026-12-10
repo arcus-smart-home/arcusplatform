@@ -274,13 +274,9 @@ public class PlatformIncidentHistoryListener implements AlarmIncidentHistoryList
    }
 
    private String getMethodName(String method) {
-      switch (method) {
-      case AlarmService.CancelAlertRequest.METHOD_KEYPAD:
-         return METHOD_KEYPAD;
-         
-      default:
-         return METHOD_APP;
-      }
+      // a null method used to throw here, after the incident was saved as CANCELLING but before
+      // the cancel was sent to the alarm service
+      return AlarmService.CancelAlertRequest.METHOD_KEYPAD.equals(method) ? METHOD_KEYPAD : METHOD_APP;
    }
       
 }

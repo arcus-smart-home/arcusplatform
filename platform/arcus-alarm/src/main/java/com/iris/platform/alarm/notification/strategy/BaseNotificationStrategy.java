@@ -128,7 +128,9 @@ public abstract class BaseNotificationStrategy implements NotificationStrategy {
 		   try{
 	    	  //only send cancel notification when it's the first time
 	    	  List<CallTreeEntry> callTree = callTreeDao.callTreeForPlace(placeId);
-	          Model cancelledByPerson = modelLoader.findByAddress(cancelledBy);
+	          // a cancel can have no actor (the platform clearing an incident the hub no longer has)
+	          // or one that can't be loaded, the notification then goes out without a name
+	          Model cancelledByPerson = cancelledBy == null ? null : modelLoader.findByAddress(cancelledBy);
 	          CallTreeContext.Builder contextBuilder = CallTreeContext.builder()
 	                  .withIncidentAddress(incidentAddress)
 	                  .withPlaceId(placeId)
@@ -136,8 +138,8 @@ public abstract class BaseNotificationStrategy implements NotificationStrategy {
 	                  .withMsgKey(getMessageKeyForCancel(alarms.get(0), incidentAddress))
 	                  .addCallTreeEntries(callTree)
 	                  .addParams(ImmutableMap.<String, String>of(
-	                 		 NotificationConstants.CancelParams.PARAM_CANCELL_BY_FIRSTNAME, PersonModel.getFirstName(cancelledByPerson, ""),
-	                 		 NotificationConstants.CancelParams.PARAM_CANCELL_BY_LASTNAME, PersonModel.getLastName(cancelledByPerson, "")));
+	                 		 NotificationConstants.CancelParams.PARAM_CANCELL_BY_FIRSTNAME, cancelledByPerson == null ? "" : PersonModel.getFirstName(cancelledByPerson, ""),
+	                 		 NotificationConstants.CancelParams.PARAM_CANCELL_BY_LASTNAME, cancelledByPerson == null ? "" : PersonModel.getLastName(cancelledByPerson, "")));
 	          getCallTreeExecutor().notifyParallel(contextBuilder.build());
 	          
 	          contextBuilder.withPriority(NotificationCapability.NotifyRequest.PRIORITY_LOW);

@@ -799,7 +799,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 	private AlarmIncidentModel tryCancel(final SubsystemContext<AlarmSubsystemModel> context) {
 		SubsystemUtils.setTimeout(35000, context, AlarmUtil.TO_CANCEL);
 		Address cancelledBy = context.getVariable(AlarmUtil.VAR_CANCELLEDBY).as(Address.class);
-		String method = context.getVariable(AlarmUtil.VAR_CANCELMETHOD).as(String.class);
+		String method = AlarmUtil.getCancelMethod(context);
 		AlarmIncidentModel incident = incidentService.cancel(context, cancelledBy, method);
 		if(incident == null || incident.isAlertStateCOMPLETE()) {
 			onCompleted(context);
