@@ -211,7 +211,10 @@ public class TestPlaceDeleteHandler extends IrisMockTestCase {
       List<AuthorizationGrant> halflingGrant = grants.stream().filter((g) -> { return g.getEntityId().equals(halfling.getId()); }).collect(Collectors.toList());
       
       EasyMock.expect(personDao.findById(halfling.getId())).andReturn(halfling);
-      EasyMock.expect(authGrantDao.findForEntity(halfling.getId())).andReturn(halflingGrant);
+      // read again after this place's grant is removed
+      EasyMock.expect(authGrantDao.findForEntity(halfling.getId())).andReturn(halflingGrant).andReturn(ImmutableList.<AuthorizationGrant>of());
+      authGrantDao.removeGrant(halfling.getId(), place.getId());
+      EasyMock.expectLastCall();
       preferencesDao.delete(halfling.getId(), place.getId());
       EasyMock.expectLastCall();
       authGrantDao.removeGrantsForEntity(halfling.getId());

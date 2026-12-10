@@ -15,6 +15,7 @@
  */
 package com.iris.platform.services;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -104,11 +105,21 @@ public class PersonDeleter {
 
 	      preferencesDao.delete(person.getId(), place.getId());
 
-	      // check if this is the final place the person is removed from.  - 1 because grants is prior
-	      // to removal.  because hobbits can only be at one place this covers both guests and hobbits
-	      if(grants.size() - 1 == 0) {
-	         grantDao.removeGrantsForEntity(person.getId());
+	      // Remove this place's grant, then decide from the grants left now whether it was the person's
+	      // last place.  The list read above may be stale by now: deciding from it can delete a person
+	      // who was just added to another place, leaving that place a grant for someone who doesn't
+	      // exist, or keep a person whose other place was removed at the same time.
+	      grantDao.removeGrant(person.getId(), place.getId());
+	      List<AuthorizationGrant> remaining = new ArrayList<>(grantDao.findForEntity(person.getId()));
+	      remaining.removeIf((g) -> g.getPlaceId().equals(place.getId()));
+	      if(remaining.isEmpty()) {
 	         personDao.delete(person);
+	         // After the delete, so the sweep also takes a grant written for them since the re-read, such as
+	         // one from an invitation accepted meanwhile.  It only takes grants it can read, though: one saved
+	         // after it reads is still left, since AcceptInvitation loads the person first and saves the grant
+	         // later without looking again.  Once the person is deleted a failed sweep doesn't fail the
+	         // removal: it is logged and counted, and the deleted event still goes out.
+	         PersonGrantSweep.afterPersonDeleted(grantDao, person.getId());
 	         // TODO:  ITWO-5930:  Send email that their login has been removed if person.hasLogin() == true
 	         emitDeletedEvent(person, place.getId(), place.getPopulation(), true, eventActor);
 	         if(sendNotification) {
@@ -117,8 +128,9 @@ public class PersonDeleter {
 	         return;
 	      }else {
 	    	  //This is not the last place for this person
-	    	  grantDao.removeGrant(person.getId(), place.getId());
-	          clearPinForPlace(place.getId(), person, grants);
+	    	  List<AuthorizationGrant> affected = new ArrayList<>(remaining);
+	    	  grants.stream().filter((g) -> g.getPlaceId().equals(place.getId())).forEach(affected::add);
+	          clearPinForPlace(place.getId(), person, affected);
 	          if(sendNotification) {
 	        	  sendNotification(person, place.getId(), place.getPopulation(), account, eventActor);
 	          }

@@ -35,14 +35,16 @@ import com.datastax.oss.driver.api.querybuilder.term.Term;
 import com.iris.core.dao.cassandra.RecordingCqlSession.Bound;
 
 /**
- * Removing every grant of a person, or every grant at a place, reads the grants first and deletes the
- * matching rows of the other table with an IN.  Driver 4 renders an empty IN with no list at all, which
- * Cassandra refuses, so a person or place with no grants must not get one.
+ * Removing every grant of a person, or every grant at a place, reads the grants first and then deletes
+ * what it read.  Driver 4 renders an empty IN with no list at all, which Cassandra refuses, so a person
+ * or place with no grants must not get one.  A person's grants are deleted row by row from both tables,
+ * so the two tables never disagree about a grant written since the read.
  */
 public class AuthorizationGrantDAOImplTest {
    private static final String FIND_FOR_ENTITY = "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant WHERE entityId = ?";
    private static final String FIND_FOR_PLACE = "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant_by_place WHERE placeId = ?";
-   private static final String DELETE_ENTITY = "DELETE FROM authorization_grant WHERE entityId = ?";
+   private static final String DELETE_GRANT = "DELETE FROM authorization_grant WHERE entityId = ? AND placeId = ?";
+   private static final String DELETE_GRANT_BY_PLACE = "DELETE FROM authorization_grant_by_place WHERE entityId = ? AND placeId = ?";
    private static final String DELETE_PLACE = "DELETE FROM authorization_grant_by_place WHERE placeId = ?";
 
    private RecordingCqlSession cassandra;
@@ -70,28 +72,31 @@ public class AuthorizationGrantDAOImplTest {
    }
 
    @Test
-   public void testRemovingTheGrantsOfAPersonWithNoneDeletesTheirPartitionOnly() {
+   public void testRemovingTheGrantsOfAPersonWithNoneDeletesNothing() {
       // a login with no places, or an account owner whose places were all just deleted
       dao.removeGrantsForEntity(person);
 
       assertEquals(Arrays.asList(
-            Arrays.asList(FIND_FOR_ENTITY + " [" + person + "]"),
-            Arrays.asList(DELETE_ENTITY + " [" + person + "]")
+            Arrays.asList(FIND_FOR_ENTITY + " [" + person + "]")
       ), executed());
    }
 
    @Test
-   public void testRemovingTheGrantsOfAPersonDeletesTheirRowAtEachPlace() {
+   public void testRemovingTheGrantsOfAPersonDeletesEachGrantReadFromBothTables() {
       cassandra.results = bound -> RecordingCqlSession.result(true,
             bound.query.equals(FIND_FOR_ENTITY) ? Arrays.asList(row(person, placeA), row(person, placeB)) : Collections.<Row>emptyList());
 
       dao.removeGrantsForEntity(person);
 
+      // and not the whole authorization_grant partition, which would also take a grant written since
+      // the read from that table only
       assertEquals(Arrays.asList(
             Arrays.asList(FIND_FOR_ENTITY + " [" + person + "]"),
             Arrays.asList(
-                  "DELETE FROM authorization_grant_by_place WHERE placeid IN (" + placeA + "," + placeB + ") AND entityid=" + person + " []",
-                  DELETE_ENTITY + " [" + person + "]")
+                  DELETE_GRANT + " [" + person + ", " + placeA + "]",
+                  DELETE_GRANT_BY_PLACE + " [" + person + ", " + placeA + "]",
+                  DELETE_GRANT + " [" + person + ", " + placeB + "]",
+                  DELETE_GRANT_BY_PLACE + " [" + person + ", " + placeB + "]")
       ), executed());
    }
 

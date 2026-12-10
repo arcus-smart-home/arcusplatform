@@ -16,6 +16,8 @@
 package com.iris.driver.pin;
 
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import org.easymock.EasyMock;
@@ -174,5 +176,41 @@ public class TestPlatformPinManager extends IrisMockTestCase {
       assertEquals(person.getId(), personId);
    }
 
-}
+   // a grant left for a person who no longer exists must not break everyone else's pin
+   @Test
+   public void testValidatePinSkipsGrantOfMissingPerson() {
+      person.setPinAtPlace(place, "1111");
+      UUID orphan = UUID.randomUUID();
+      Set<UUID> peopleWithAccess = new LinkedHashSet<>();
+      peopleWithAccess.add(orphan);
+      peopleWithAccess.add(person.getId());
+      EasyMock.expect(personPlaceAssocDao.findPersonIdsByPlace(place)).andReturn(peopleWithAccess);
+      EasyMock.expect(personDao.findById(orphan)).andReturn(null);
+      EasyMock.expect(personDao.findById(person.getId())).andReturn(person);
+      replay();
 
+      UUID id = pinManager.validatePin(place, new byte[] { ONE, ONE, ONE, ONE});
+      assertEquals(person.getId(), id);
+   }
+
+   @Test
+   public void testWrongPinWithGrantOfMissingPersonIsInvalid() {
+      person.setPinAtPlace(place, "1111");
+      UUID orphan = UUID.randomUUID();
+      Set<UUID> peopleWithAccess = new LinkedHashSet<>();
+      peopleWithAccess.add(orphan);
+      peopleWithAccess.add(person.getId());
+      EasyMock.expect(personPlaceAssocDao.findPersonIdsByPlace(place)).andReturn(peopleWithAccess);
+      EasyMock.expect(personDao.findById(orphan)).andReturn(null);
+      EasyMock.expect(personDao.findById(person.getId())).andReturn(person);
+      replay();
+
+      try {
+         pinManager.validatePin(place, new byte[] { ONE, ONE, ONE, TWO});
+         fail("expected an invalid pin");
+      } catch(ErrorEventException eee) {
+         assertEquals("InvalidPin", eee.getCode());
+      }
+   }
+
+}
