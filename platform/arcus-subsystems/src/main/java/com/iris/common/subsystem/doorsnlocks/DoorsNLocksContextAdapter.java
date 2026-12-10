@@ -77,6 +77,10 @@ class DoorsNLocksContextAdapter {
       return context.logger();
    }
 
+   SubsystemContext<DoorsNLocksSubsystemModel> context() {
+      return context;
+   }
+
    String getPlaceId() {
       return context.getPlaceId().toString();
    }
@@ -93,6 +97,11 @@ class DoorsNLocksContextAdapter {
          Date timeoutTime = SubsystemUtils.setTimeout(timeoutMs, context, createTimeoutKey(personId, lock));
          context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(personId, lock, LockAuthorizationOperation.OPERATION_DEAUTHORIZE));
       }
+   }
+
+   /** Asks the lock to remove a person's code, with none of the operation tracking above; see {@link PinRemovals}. */
+   void sendDeauthorize(String personId, Model lock) {
+      context.request(lock.getAddress(), DoorLockCapability.DeauthorizePersonRequest.builder().withPersonId(personId).build());
    }
 
    void authorize(String person, Model lock) {
