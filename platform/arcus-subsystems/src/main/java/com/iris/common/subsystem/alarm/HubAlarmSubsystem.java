@@ -224,6 +224,14 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
       }
    };
 
+   private static final List<String> SYNC_ORDER = ImmutableList.of(
+      SecurityAlarm.NAME,
+      SmokeAlarm.NAME,
+      CarbonMonoxideAlarm.NAME,
+      WaterAlarm.NAME,
+      PanicAlarm.NAME
+   );
+
    @Named("alarm.hub.offline.prealert.buffer.secs")
    @Inject(optional = true)
    private long hubOfflinePrealertBuffer = 60;
@@ -244,6 +252,7 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
       syncHubState(context);
       SubsystemUtils.restoreTimeout(context, AlarmUtil.TO_CANCEL);
       SubsystemUtils.restoreTimeout(context, TO_PREALERTTIMER);
+      AlarmIncidentRetry.restore(context);
       AlarmUtil.syncFanShutoff(context);
       AlarmUtil.syncRecordingUnsupported(context);
       KeyPad.bind(context);
@@ -372,9 +381,12 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
          List<Map<String, Object>> events = AlarmModel.getTriggers(SecurityAlarm.NAME, context.model(), ImmutableList.<Map<String,Object>>of());
          ti.setIndex(SecurityAlarm.NAME, events.size());
          setTriggerInfo(context, ti);
-         incidentService.addAlert(context, SecurityAlarm.NAME, AlarmUtil.eventsToTriggers(events, 0));
          AlarmModel.setAlertState(SecurityAlarm.NAME, context.model(), AlarmCapability.ALERTSTATE_ALERT);
          context.model().setAlarmState(AlarmSubsystemCapability.ALARMSTATE_ALERTING);
+         addAlertOrRetryLater(context, SecurityAlarm.NAME);
+      }
+      if(AlarmIncidentRetry.isRetryTimeout(event, context)) {
+         retryPendingIncidents(context);
       }
    }
 
@@ -899,11 +911,15 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
    }
 
    private void syncAlerts(SubsystemContext<AlarmSubsystemModel> context, Model before) {
-      syncAlert(context, before, SecurityAlarm.NAME);
-      syncAlert(context, before, SmokeAlarm.NAME);
-      syncAlert(context, before, CarbonMonoxideAlarm.NAME);
-      syncAlert(context, before, WaterAlarm.NAME);
-      syncAlert(context, before, PanicAlarm.NAME);
+      for(String alertType: SYNC_ORDER) {
+         try {
+            syncAlert(context, before, alertType);
+         }
+         catch(Exception e) {
+            // keep going so one alarm can't stop the others from being processed
+            context.logger().error("Unable to sync alarm [{}] at place [{}]", alertType, context.getPlaceId(), e);
+         }
+      }
    }
 
    private void syncAlert(SubsystemContext<AlarmSubsystemModel> context, Model before, String alertType) {
@@ -924,17 +940,30 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
             break;
          case AlarmCapability.ALERTSTATE_ALERT:
             SubsystemUtils.clearTimeout(context, TO_PREALERTTIMER);
-            addPreAlertIfNecessary(context, alertType, true);
+            try {
+               addPreAlertIfNecessary(context, alertType, true);
+            }
+            catch(Exception e) {
+               // the incident is still created below, don't let this stop the alarm
+               context.logger().error("Unable to record the pre-alert for alarm [{}] at place [{}]", alertType, context.getPlaceId(), e);
+            }
 
             if(!AlarmCapability.ALERTSTATE_ALERT.equals(prevState)) {
                addPanicTriggerIfNecessary(context);
-               addAlert(context, alertType);
+               addAlertOrRetryLater(context, alertType);
                handleValveShutoff(context, alertType);
                handleFanShutoff(context, alertType);
                clearActorOnSecurityOrPanic(context, alertType);
             }
+            else if(AlarmIncidentRetry.hasNewTriggers(context, alertType)) {
+               // triggered again while its incident is missing, try again now instead of waiting for the timer
+               addAlertOrRetryLater(context, alertType);
+            }
 
-            updateAlertIfNewTriggers(context, alertType);
+            if(!AlarmIncidentRetry.isPending(context, alertType)) {
+               updateAlertIfNewTriggersOrLog(context, alertType);
+            }
+            // otherwise there is no incident to add them to yet, the retry records them once it exists
             break;
          default:
             if(AlarmCapability.ALERTSTATE_PREALERT.equals(prevState)) {
@@ -943,6 +972,34 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
             addPreAlertIfNecessary(context, alertType, true);
             break;
       }
+   }
+
+   /**
+    * Creates the incident for an alarm that has gone off. A failure is logged and retried on a
+    * timer until the incident exists or the alarm stops alerting, so it doesn't stop the rest of
+    * the alarm handling.
+    */
+   private void addAlertOrRetryLater(SubsystemContext<AlarmSubsystemModel> context, String alertType) {
+      try {
+         addAlert(context, alertType);
+         AlarmIncidentRetry.onSucceeded(context, alertType);
+      }
+      catch(Exception e) {
+         AlarmIncidentRetry.onFailed(context, alertType, e);
+      }
+   }
+
+   private void retryPendingIncidents(SubsystemContext<AlarmSubsystemModel> context) {
+      if(context.model().isAlarmStateCLEARING() || !isEmpty(context.getVariable(VAR_CANCELINCIDENT).as(String.class))) {
+         // the alarm is being cancelled, nothing left to create
+         AlarmIncidentRetry.clear(context);
+         return;
+      }
+      AlarmIncidentRetry.retry(context, (alertType) -> {
+         addAlert(context, alertType);
+         // the triggers weren't recorded while the incident was missing
+         updateAlertIfNewTriggersOrLog(context, alertType);
+      });
    }
 
    private void addAlert(SubsystemContext<AlarmSubsystemModel> context, String alertType) {
@@ -954,15 +1011,25 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
       incidentService.addAlert(context, alertType, triggers);
    }
    
+   private void updateAlertIfNewTriggersOrLog(SubsystemContext<AlarmSubsystemModel> context, String alarmType) {
+      try {
+         updateAlertIfNewTriggers(context, alarmType);
+      }
+      catch(Exception e) {
+         // the index isn't advanced, so these triggers are sent again with the next report
+         context.logger().error("Unable to add triggers for alarm [{}] to the incident at place [{}]", alarmType, context.getPlaceId(), e);
+      }
+   }
+
    private void updateAlertIfNewTriggers(SubsystemContext<AlarmSubsystemModel> context, String alarmType) {
       TriggerInfo ti = getTriggerInfo(context);
       int idx = ti.getIndex(alarmType);
       List<Map<String, Object>> events = AlarmModel.getTriggers(alarmType, context.model(), ImmutableList.<Map<String,Object>>of());
       List<IncidentTrigger> triggers = AlarmUtil.eventsToTriggers(events, idx);
       if(!triggers.isEmpty()) {
+         incidentService.updateIncident(context, triggers);
          ti.setIndex(alarmType, events.size());
          setTriggerInfo(context, ti);
-         incidentService.updateIncident(context, triggers);
       }
    }
    
@@ -1423,6 +1490,7 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
    
    private void prepClearing(SubsystemContext<AlarmSubsystemModel> context, String incidentAddr) {
       context.setVariable(VAR_CANCELINCIDENT, incidentAddr);
+      AlarmIncidentRetry.clear(context);
       
       context.model().setCurrentIncident("");
       context.model().setActiveAlerts(ImmutableList.<String>of());
@@ -1485,6 +1553,8 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
    }
 
    private void onCompleted(final SubsystemContext<AlarmSubsystemModel> context) {
+      // an alarm still waiting for its incident keeps retrying: this is called for any incident
+      // completing, including an earlier one, and prepClearing clears the retry on a cancel
       clearTriggerInfo(context);
       clearCancellation(context);
    }

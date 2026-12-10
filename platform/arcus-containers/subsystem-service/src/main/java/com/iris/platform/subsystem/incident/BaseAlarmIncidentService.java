@@ -228,7 +228,21 @@ public abstract class BaseAlarmIncidentService implements AlarmIncidentService {
 		}
 		
 		issueAlertUpdatedIfNeeded(context, incident, triggers, sendNotifications);
-		historyListener.onTriggersAdded(context, incident.getAddress(), triggers);
+		addTriggersToHistory(context, incident.getAddress(), triggers);
+	}
+
+	/**
+	 * Records triggers that have already been sent to the alarm service in the incident history.
+	 * A failure is logged rather than thrown: the caller resends triggers when this call throws,
+	 * which would send them to the alarm service a second time.
+	 */
+	protected void addTriggersToHistory(SubsystemContext<AlarmSubsystemModel> context, Address incidentAddress, List<IncidentTrigger> triggers) {
+		try {
+			historyListener.onTriggersAdded(context, incidentAddress, triggers);
+		}
+		catch(Exception e) {
+			context.logger().error("Unable to add [{}] triggers to the history of incident [{}] at place [{}]", triggers.size(), incidentAddress, context.getPlaceId(), e);
+		}
 	}
 
 	@Override
@@ -416,9 +430,26 @@ public abstract class BaseAlarmIncidentService implements AlarmIncidentService {
 		return
 			AlarmIncident
 				.builder()
-				.withId(IrisUUID.timeUUID())
+				.withId(newIncidentId(context))
 				.withPlaceId(context.getPlaceId())
 				.withMonitoringState(MonitoringState.NONE);
+	}
+
+	/**
+	 * The ID the subsystem reserved for this incident, see {@link AlarmIncidentService#VAR_NEW_INCIDENT_ID},
+	 * so a retry writes the same incident again, otherwise a new one.
+	 */
+	private static UUID newIncidentId(SubsystemContext<AlarmSubsystemModel> context) {
+		String reserved = context.getVariable(AlarmIncidentService.VAR_NEW_INCIDENT_ID).as(String.class);
+		if(!isEmpty(reserved)) {
+			try {
+				return UUID.fromString(reserved);
+			}
+			catch(IllegalArgumentException e) {
+				context.logger().warn("Ignoring invalid reserved incident ID [{}] at place [{}]", reserved, context.getPlaceId());
+			}
+		}
+		return IrisUUID.timeUUID();
 	}
 	
 	protected void onIncidentUpdated(UUID placeId, Address incidentAddress, MessageBody message) {
