@@ -189,17 +189,17 @@ public class HubConnectedHandler extends DirectMessageHandler {
       incomingHub.setId(hubId);
       boolean authorized = false;
       if(persistedHub == null) {
-         if(!isBelowMinimumFirmwareVersion) {
-	         if(incomingHub.getAccount() != null) {
-	            log.warn("Orphaned hub detected.  Hub [{}] connected with no record and account id [{}].", incomingHub.getId(), incomingHub.getAccount());
-	            updateUnauthorizedReason(session, UnauthorizedReason.ORPHANED);
-	            incomingHub.setAccount(null);
-	            incomingHub.setPlace(null);
-	            incomingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_ORPHANED);
-	         } else {
-	            updateUnauthorizedReason(session, UnauthorizedReason.UNREGISTERED);
-	            incomingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
-	         }
+         // a hub below the minimum firmware without a row returned above, so this one is always given
+         // the registration state the platform decides, never the one it reported
+         if(incomingHub.getAccount() != null) {
+            log.warn("Orphaned hub detected.  Hub [{}] connected with no record and account id [{}].", incomingHub.getId(), incomingHub.getAccount());
+            updateUnauthorizedReason(session, UnauthorizedReason.ORPHANED);
+            incomingHub.setAccount(null);
+            incomingHub.setPlace(null);
+            incomingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_ORPHANED);
+         } else {
+            updateUnauthorizedReason(session, UnauthorizedReason.UNREGISTERED);
+            incomingHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
          }
          log.debug("Creating hub record", hubId );
          
@@ -362,7 +362,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
          return false;
       }
       else {
-         notifyAuthorized(session, persistedHub, correlationId, changes, evt);
+         notifyAuthorized(session, persistedHub, correlationId, changes, reported);
          return true;
       }
    }
@@ -405,8 +405,9 @@ public class HubConnectedHandler extends DirectMessageHandler {
             .create());
    }
 
-   // hub is the hub's row, so the session, and the events sent for it, get the row's place
-   private void notifyAuthorized(Session session, Hub hub, String correlationId, Map<String, Object> changes, MessageBody evt) {
+   // hub is the hub's row, so the session, and the events sent for it, get the row's place; reported
+   // is what the hub reported less the attributes only the platform sets
+   private void notifyAuthorized(Session session, Hub hub, String correlationId, Map<String, Object> changes, Map<String, Object> reported) {
       Address hubAddress = Address.fromString(hub.getAddress());
       authorized(session, hub, correlationId);
       // even with the attribute report, send the old value change in case the UI's are dependent on it.
@@ -425,7 +426,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       sendToPlatform(
          PlatformMessage
             .buildBroadcast(
-               MessageBody.buildMessage(Capability.EVENT_REPORT, evt.getAttributes()),
+               MessageBody.buildMessage(Capability.EVENT_REPORT, reported),
                hubAddress
             )
             .withPlaceId(hub.getPlace())
