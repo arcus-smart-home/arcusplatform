@@ -1,0 +1,115 @@
+/*
+ * Copyright 2026 Arcus Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.iris.notification.provider.twilio;
+
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.AMBIGUOUS;
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.NOT_PLACED;
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.NUMBER_REJECTED;
+import static org.junit.Assert.assertEquals;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+
+import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.apache.hc.client5.http.HttpHostConnectException;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
+import org.apache.hc.core5.http.NoHttpResponseException;
+import org.junit.Test;
+
+import com.fasterxml.jackson.core.JsonParseException;
+import com.twilio.exception.ApiConnectionException;
+import com.twilio.exception.ApiException;
+
+public class TwilioCallOutcomeTest {
+
+   // what CallCreator throws for an error answer
+   private static TwilioCallOutcome answer(int status, Integer code) {
+      return TwilioCallOutcome.of(new ApiException("HTTP " + status, code, null, status, status, null, null, null), true, status);
+   }
+
+   // what NetworkHttpClient throws for an IOException, when no answer arrived
+   private static TwilioCallOutcome transport(IOException cause) {
+      return TwilioCallOutcome.of(new ApiException(cause.getMessage(), cause), true, null);
+   }
+
+   @Test
+   public void aRefusedRequestWasNotPlaced() {
+      assertEquals(NOT_PLACED, answer(400, 21205));
+      assertEquals(NOT_PLACED, answer(400, null));
+      assertEquals(NOT_PLACED, answer(429, 20429));
+      assertEquals(NOT_PLACED, answer(503, 20503));
+      assertEquals(NOT_PLACED, answer(503, null));
+   }
+
+   @Test
+   public void aBadNumberIsRejected() {
+      assertEquals(NUMBER_REJECTED, answer(400, 21211));
+      assertEquals(NUMBER_REJECTED, answer(400, 13224));
+   }
+
+   @Test
+   public void aServerErrorMayHavePlacedTheCall() {
+      assertEquals(AMBIGUOUS, answer(500, 20500));
+      assertEquals(AMBIGUOUS, answer(502, null));
+      assertEquals(AMBIGUOUS, answer(504, null));
+   }
+
+   @Test
+   public void aConnectionThatWasNeverMadeWasNotPlaced() {
+      assertEquals(NOT_PLACED, transport(new ConnectException("Connection refused")));
+      assertEquals(NOT_PLACED, transport(new HttpHostConnectException("Connect to api.twilio.com failed")));
+      assertEquals(NOT_PLACED, transport(new ConnectTimeoutException("Connect timed out")));
+      assertEquals(NOT_PLACED, transport(new UnknownHostException("api.twilio.com")));
+      assertEquals(NOT_PLACED, transport(new SSLHandshakeException("handshake failed")));
+      assertEquals(NOT_PLACED, transport(new ConnectionRequestTimeoutException("pool timed out")));
+   }
+
+   @Test
+   public void aFailureAfterSendingIsAmbiguous() {
+      assertEquals(AMBIGUOUS, transport(new SocketTimeoutException("Read timed out")));
+      assertEquals(AMBIGUOUS, transport(new NoHttpResponseException("api.twilio.com failed to respond")));
+      assertEquals(AMBIGUOUS, transport(new SocketException("Connection reset")));
+      assertEquals(AMBIGUOUS, transport(new SSLException("closed")));
+      assertEquals(AMBIGUOUS, TwilioCallOutcome.of(new ApiConnectionException("Call creation failed: Unable to connect to server"), true, null));
+   }
+
+   // Twilio created the call, whatever went wrong reading the answer
+   @Test
+   public void aFailureAfterASuccessIsAmbiguous() {
+      assertEquals(AMBIGUOUS, TwilioCallOutcome.of(new ApiException("Unexpected character", new JsonParseException(null, "Unexpected character")), true, 201));
+      assertEquals(AMBIGUOUS, TwilioCallOutcome.of(new NullPointerException(), true, 201));
+   }
+
+   // the SDK reads an error page as an unparseable Twilio error, with no code
+   @Test
+   public void anErrorPageIsClassifiedByItsStatus() {
+      ApiException unparsed = new ApiException("Unexpected character", new JsonParseException(null, "Unexpected character"));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(unparsed, true, 503));
+      assertEquals(AMBIGUOUS, TwilioCallOutcome.of(unparsed, true, 502));
+   }
+
+   @Test
+   public void aRequestThatWasNeverSentWasNotPlaced() {
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(new IllegalStateException("Connection pool shut down"), false, null));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(new NullPointerException(), false, null));
+   }
+}

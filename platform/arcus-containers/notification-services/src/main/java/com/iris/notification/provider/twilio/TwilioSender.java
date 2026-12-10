@@ -24,8 +24,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -33,12 +33,13 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.iris.messages.model.Person;
-import com.iris.notification.dispatch.DispatchUnsupportedByUserException;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.provider.ivr.TwilioHelper;
 import com.iris.util.Net;
 import com.twilio.exception.ApiException;
+import com.twilio.http.HttpClient;
 import com.twilio.http.HttpMethod;
+import com.twilio.http.NetworkHttpClient;
 import com.twilio.http.TwilioRestClient;
 import com.twilio.rest.api.v2010.account.Call;
 import com.twilio.rest.api.v2010.account.CallCreator;
@@ -46,8 +47,6 @@ import com.twilio.type.PhoneNumber;
 
 @Singleton
 public class TwilioSender {
-   private static final Logger LOGGER = LoggerFactory.getLogger(TwilioSender.class);
-
    private final static String IRIS_ACK_HANDLER_PATH="/ivr/script/ack";
    private final static String IRIS_ACK_EVENT_HANDLER_PATH="/ivr/event/ack";
    private final static String CUSTOM_MESSAGE_PARAM_NAME = "customMessage";
@@ -62,11 +61,35 @@ public class TwilioSender {
    @Inject(optional = true) @Named("twilio.recordCalls") boolean recordCalls=false;
    @Inject(optional = true) @Named("twilio.param.prefix") private String twilioNotificationParamPrefix="_";
 
-   private final TwilioRestClient twilioClient;
+   private final String twilioAccountSid;
+   private final String twilioAccountAuth;
+   private final HttpClient transport;
 
    @Inject
    public TwilioSender(@Named("twilio.account.sid") String twilioAccountSid, @Named("twilio.account.auth") String twilioAccountAuth) {
-      this.twilioClient = new TwilioRestClient.Builder(twilioAccountSid, twilioAccountAuth).build();
+      this(twilioAccountSid, twilioAccountAuth, newTransport());
+   }
+
+   TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport) {
+      this.twilioAccountSid = twilioAccountSid;
+      this.twilioAccountAuth = twilioAccountAuth;
+      this.transport = transport;
+   }
+
+   /**
+    * The SDK's default client, with Apache HttpClient's own retries turned off: its default strategy
+    * re-sends any request, a POST included, that is answered 429 or 503.
+    */
+   static HttpClient newTransport() {
+      return new NetworkHttpClient(HttpClientBuilder.create()
+            .useSystemProperties()
+            .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                  .setDefaultSocketConfig(HttpClient.DEFAULT_SOCKET_CONFIG)
+                  .setMaxConnPerRoute(20)
+                  .setMaxConnTotal(100)
+                  .build())
+            .setDefaultRequestConfig(HttpClient.DEFAULT_REQUEST_CONFIG)
+            .disableAutomaticRetries());
    }
 
    /**
@@ -86,8 +109,34 @@ public class TwilioSender {
       this.machineDetection = machineDetection;
    }
 
-   public String sendIVR(Notification notification, Person recipient) throws DispatchUnsupportedByUserException {
+   /**
+    * Asks Twilio to place the call, sending the request once.
+    *
+    * @return the call SID
+    * @throws TwilioCallException if Twilio did not return a SID; its outcome says whether the call may
+    *         have been placed anyway, and so whether it is safe to try again
+    */
+   public String sendIVR(Notification notification, Person recipient) throws TwilioCallException {
+      CallCreator creator;
+      try {
+         creator = creatorFor(notification, recipient);
+      }
+      catch(RuntimeException e) {
+         throw new TwilioCallException(TwilioCallOutcome.NOT_PLACED, "could not build the call request: " + e, e);
+      }
 
+      // a client of its own, so what it saw can only be this call's (the connection pool is shared)
+      SingleAttemptHttpClient attempt = new SingleAttemptHttpClient(transport);
+      try {
+         Call call = creator.create(new TwilioRestClient.Builder(twilioAccountSid, twilioAccountAuth).httpClient(attempt).build());
+         return call.getSid();
+      }
+      catch(RuntimeException e) {
+         throw failure(e, attempt);
+      }
+   }
+
+   private CallCreator creatorFor(Notification notification, Person recipient) {
       Map<String,String> messageParameters = notification.getMessageParams() != null ? notification.getMessageParams() : new HashMap<>();
 
       if(notification.isCustomMessage()){
@@ -139,22 +188,28 @@ public class TwilioSender {
       if(machineDetection != null){
          creator.setMachineDetection(machineDetection);
       }
+      return creator;
+   }
 
-      try {
-         Call call = creator.create(twilioClient);
-         return call.getSid();
+   private static TwilioCallException failure(RuntimeException e, SingleAttemptHttpClient attempt) {
+      TwilioCallOutcome outcome = TwilioCallOutcome.of(e, attempt.wasSent(), attempt.getStatus());
+      Integer status = attempt.getStatus();
+      if(status == null) {
+         return new TwilioCallException(outcome, String.valueOf(e), e);
       }
-      catch (ApiException ae) {
-         LOGGER.error("Error Contacting Twilio", ae);
-         Integer errorCode = ae.getCode();
-         if (errorCode != null && (errorCode == 21211 || errorCode == 13224)) {
-            throw new DispatchUnsupportedByUserException(ae.getMessage());
-         }
-         throw new RuntimeException("unknown twilio exception", ae);
+      if(TwilioRestClient.SUCCESS.test(status)) {
+         return new TwilioCallException(outcome, format("Twilio answered HTTP %d, but the answer could not be read", status), e);
       }
-      catch (Exception e) {
-         LOGGER.error("Error Contacting Twilio", e);
-         throw new RuntimeException(e);
+      // Twilio's own message usually quotes the phone number, so it is left out of the logs and the audit.
+      Integer code = e instanceof ApiException ? ((ApiException) e).getCode() : null;
+      String moreInfo = e instanceof ApiException ? ((ApiException) e).getMoreInfo() : null;
+      String message = format("Twilio answered HTTP %d", status);
+      if(code != null) {
+         message += ", error " + code;
       }
+      if(moreInfo != null) {
+         message += " (" + moreInfo + ")";
+      }
+      return new TwilioCallException(outcome, message, null);
    }
 }
