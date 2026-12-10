@@ -21,15 +21,26 @@ package com.iris.agent.zigbee.service;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLConnection;
 import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.iris.agent.config.ConfigService;
 import com.iris.agent.zigbee.ZBServices;
 import com.zsmartsystems.zigbee.IeeeAddress;
 import com.zsmartsystems.zigbee.ZigBeeEndpoint;
@@ -48,6 +59,24 @@ public class ZBOtaService {
    private static final int OTA_CLUSTER_ID = 0x0019;
    private static final File OTA_DIR = new File("/data/iris/data/tmp/ota");
 
+   // Limits on downloading an image; without them a server that stops
+   // answering holds the download's thread for good
+   static final String CONNECT_TIMEOUT_KEY = "iris.zigbee.ota.timeout.connect";
+   static final String READ_TIMEOUT_KEY = "iris.zigbee.ota.timeout.read";
+   static final String DOWNLOAD_TIMEOUT_KEY = "iris.zigbee.ota.timeout.download";
+   static final int DEFAULT_CONNECT_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(30);
+   static final int DEFAULT_READ_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(60);
+   static final long DEFAULT_DOWNLOAD_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
+
+   private final Supplier<ZigBeeNetworkManager> networkManager;
+   // Downloads get their own thread, so a slow one can't hold up the pairing
+   // timeouts and offline checks on the ZigBee scheduler
+   private final Executor downloads;
+   private final File otaDir;
+   private final IntSupplier connectTimeoutMs;
+   private final IntSupplier readTimeoutMs;
+   private final LongSupplier downloadTimeoutMs;
+
    // Active OTA servers keyed by IEEE address
    private final Map<Long, ZclOtaUpgradeServer> activeServers = new ConcurrentHashMap<>();
 
@@ -58,6 +87,31 @@ public class ZBOtaService {
       void onProgress(long ieeeAddr, ZigBeeOtaServerStatus status, int percentComplete);
    }
 
+   public ZBOtaService() {
+      this(ZBOtaService::currentNetworkManager, newDownloadExecutor(), OTA_DIR,
+            () -> ConfigService.get(CONNECT_TIMEOUT_KEY, Integer.class, DEFAULT_CONNECT_TIMEOUT_MS),
+            () -> ConfigService.get(READ_TIMEOUT_KEY, Integer.class, DEFAULT_READ_TIMEOUT_MS),
+            () -> ConfigService.get(DOWNLOAD_TIMEOUT_KEY, Long.class, DEFAULT_DOWNLOAD_TIMEOUT_MS));
+   }
+
+   ZBOtaService(Supplier<ZigBeeNetworkManager> networkManager, Executor downloads, File otaDir,
+         IntSupplier connectTimeoutMs, IntSupplier readTimeoutMs, LongSupplier downloadTimeoutMs) {
+      this.networkManager = networkManager;
+      this.downloads = downloads;
+      this.otaDir = otaDir;
+      this.connectTimeoutMs = connectTimeoutMs;
+      this.readTimeoutMs = readTimeoutMs;
+      this.downloadTimeoutMs = downloadTimeoutMs;
+   }
+
+   static ExecutorService newDownloadExecutor() {
+      return Executors.newSingleThreadExecutor(r -> {
+         Thread thread = new Thread(r, "zigbee-ota-download");
+         thread.setDaemon(true);
+         return thread;
+      });
+   }
+
    public void setProgressCallback(OtaProgressCallback callback) {
       this.progressCallback = callback;
    }
@@ -65,7 +119,7 @@ public class ZBOtaService {
    public void startFirmwareUpdate(long ieeeAddr, String url, String md5) {
       logger.info("Starting OTA firmware update for IEEE={} from {}", String.format("%016X", ieeeAddr), url);
 
-      ZigBeeNetworkManager nwkMgr = getNetworkManager();
+      ZigBeeNetworkManager nwkMgr = networkManager.get();
       if (nwkMgr == null) {
          logger.error("Cannot start OTA: network manager not available");
          reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
@@ -73,7 +127,7 @@ public class ZBOtaService {
       }
 
       // Download firmware file in background
-      com.iris.agent.zigbee.util.ZBScheduler.INSTANCE.startProcess(() -> {
+      downloads.execute(() -> {
          try {
             byte[] firmwareData = downloadFirmware(url, ieeeAddr);
             if (firmwareData == null) {
@@ -94,7 +148,7 @@ public class ZBOtaService {
                   String.format("%016X", ieeeAddr), ex.getMessage(), ex);
             reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
          }
-      }, 0);
+      });
    }
 
    public void cancelFirmwareUpdate(long ieeeAddr) {
@@ -179,30 +233,48 @@ public class ZBOtaService {
       return null;
    }
 
-   private byte[] downloadFirmware(String url, long ieeeAddr) {
+   /**
+    * Downloads the image, or returns null if that fails. Connecting and each
+    * read are limited by their timeouts, and the whole download by its own,
+    * which is checked after each read, so one that keeps trickling in still
+    * ends within a read timeout of it.
+    */
+   byte[] downloadFirmware(String url, long ieeeAddr) {
       logger.info("Downloading OTA firmware from {} for IEEE={}", url, String.format("%016X", ieeeAddr));
+      File tempFile = new File(otaDir, String.format("ota_%016X.bin", ieeeAddr));
+      URLConnection conn = null;
       try {
-         OTA_DIR.mkdirs();
-         File tempFile = new File(OTA_DIR, String.format("ota_%016X.bin", ieeeAddr));
+         otaDir.mkdirs();
 
-         URL firmwareUrl = new URL(url);
-         try (InputStream in = firmwareUrl.openStream();
+         long downloadTimeout = downloadTimeoutMs.getAsLong();
+         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(downloadTimeout);
+         conn = new URL(url).openConnection();
+         conn.setConnectTimeout(connectTimeoutMs.getAsInt());
+         conn.setReadTimeout(readTimeoutMs.getAsInt());
+         try (InputStream in = conn.getInputStream();
               FileOutputStream out = new FileOutputStream(tempFile)) {
             byte[] buffer = new byte[8192];
             int bytesRead;
             while ((bytesRead = in.read(buffer)) != -1) {
                out.write(buffer, 0, bytesRead);
+               if (System.nanoTime() - deadline > 0) {
+                  throw new IOException("download took longer than " + downloadTimeout + " ms");
+               }
             }
          }
 
          byte[] data = Files.readAllBytes(tempFile.toPath());
-         tempFile.delete();
          logger.info("Downloaded {} bytes of OTA firmware for IEEE={}",
                data.length, String.format("%016X", ieeeAddr));
          return data;
       } catch (Exception ex) {
          logger.error("Failed to download OTA firmware from {}: {}", url, ex.getMessage(), ex);
          return null;
+      } finally {
+         if (conn instanceof HttpURLConnection) {
+            ((HttpURLConnection) conn).disconnect();
+         }
+         tempFile.delete();
       }
    }
 
@@ -218,7 +290,7 @@ public class ZBOtaService {
             || status == ZigBeeOtaServerStatus.OTA_CANCELLED;
    }
 
-   private ZigBeeNetworkManager getNetworkManager() {
+   private static ZigBeeNetworkManager currentNetworkManager() {
       com.iris.agent.zigbee.ember.ZigbeeDriver driver = ZBServices.INSTANCE.getDriver();
       return driver != null ? driver.getNetworkManager() : null;
    }
