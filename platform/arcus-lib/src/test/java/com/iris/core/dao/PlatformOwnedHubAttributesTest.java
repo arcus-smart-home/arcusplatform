@@ -16,16 +16,21 @@
 package com.iris.core.dao;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
+import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
 import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.capability.attribute.transform.ReflectiveBeanAttributesTransformer;
@@ -35,6 +40,12 @@ import com.iris.messages.capability.ClasspathDefinitionRegistry;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.model.Hub;
+import com.iris.util.LogThrottle;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 public class PlatformOwnedHubAttributesTest {
    private static final String HUB_ID = "ABC-1234";
@@ -101,6 +112,43 @@ public class PlatformOwnedHubAttributesTest {
       // what it would do otherwise
       transformer.merge(hub, reported);
       assertEquals("VIC-9999", hub.getId());
+   }
+
+   @Test
+   public void warnsOnceAnHourPerHubWithWhatTheHubSentCleaned() {
+      // a hub repeats these in every report, and controls what they hold; the throttle is shared,
+      // so these hubs are used by no other test
+      Hub stored = hub();
+      stored.setId("LOG-0001");
+      Hub other = hub();
+      other.setId("LOG-0002");
+      Map<String, Object> reported = ImmutableMap.of(
+            HubCapability.ATTR_PLACE, "not-a-place\r\n2026-12-10 WARN forged line" + Strings.repeat("x", 500),
+            HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString());
+      Logger logger = (Logger) LoggerFactory.getLogger(PlatformOwnedHubAttributes.class);
+      Level level = logger.getLevel();
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      logger.setLevel(Level.DEBUG);
+      try {
+         PlatformOwnedHubAttributes.strip(stored.getId(), stored, reported);
+         PlatformOwnedHubAttributes.strip(stored.getId(), stored, reported);
+         PlatformOwnedHubAttributes.strip(other.getId(), other, reported);
+      }
+      finally {
+         logger.detachAppender(appender);
+         logger.setLevel(level);
+      }
+
+      List<Level> levels = appender.list.stream().map(ILoggingEvent::getLevel).collect(Collectors.toList());
+      assertEquals("one line per report: warn, then debug, then warn for the other hub", Arrays.asList(Level.WARN, Level.DEBUG, Level.WARN), levels);
+      ILoggingEvent first = appender.list.get(0);
+      String message = first.getFormattedMessage();
+      assertTrue(message, message.contains("LOG-0001"));
+      assertTrue(message, message.contains(HubCapability.ATTR_PLACE) && message.contains(HubCapability.ATTR_ACCOUNT));
+      assertFalse("no line breaks from the hub", message.contains("\r") || message.contains("\n"));
+      assertFalse("the hub's value is truncated", message.contains(Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH)));
    }
 
    private static Hub hub() {

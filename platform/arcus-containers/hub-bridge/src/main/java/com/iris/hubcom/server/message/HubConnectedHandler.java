@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -51,6 +52,7 @@ import com.iris.platform.partition.Partitioner;
 import com.iris.platform.partition.PlatformPartition;
 import com.iris.population.HubPopulationResolver;
 import com.iris.population.PlacePopulationCacheManager;
+import com.iris.util.LogThrottle;
 
 @Singleton
 public class HubConnectedHandler extends DirectMessageHandler {
@@ -70,6 +72,12 @@ public class HubConnectedHandler extends DirectMessageHandler {
    private final Partitioner partitioner;
    private final HubRegistrationRegistry hubRegistrationRegistry;
    private final HubPopulationResolver hubPopulationResolver;
+
+   // a hub can repeat any of these as often as it reconnects, so each is logged at warn once an hour
+   // per hub
+   private final LogThrottle refusedHubWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle refusedPlaceWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle repeatedConnectWarnings = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject(optional = true)
    @Named("hub.auto_deregister")
@@ -128,7 +136,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       // hub's next connection is handled from the start.
       boolean wasAuthorized = hubSession.getState() == State.AUTHORIZED;
       if(!connect(hubSession, hubId, msg) && wasAuthorized) {
-         log.warn("Closing session for hub [{}]: a repeated connect didn't authorize it again", hubId);
+         repeatedConnectWarnings.warn(log, hubId, "Closing session for hub [{}]: a repeated connect didn't authorize it again", hubId);
          hubSession.revoke(CLOSE_REFUSED);
       }
    }
@@ -225,16 +233,16 @@ public class HubConnectedHandler extends DirectMessageHandler {
     * the session, for the hub in the body. A connect event naming any hub but the session's is refused
     * before anything is read or written.
     */
-   private static boolean isFromSessionHub(String hubId, PlatformMessage msg) {
+   private boolean isFromSessionHub(String hubId, PlatformMessage msg) {
       if(!Objects.equals(hubId, msg.getSource().getHubId())) {
-         log.warn("Refusing connected event for hub [{}] from [{}]", hubId, msg.getSource());
+         refusedHubWarnings.warn(log, hubId, "Refusing connected event for hub [{}] from [{}]", hubId, LogThrottle.clean(msg.getSource()));
          return false;
       }
       Map<String, Object> attributes = msg.getValue().getAttributes();
       for(String name : new String[] { HubCapability.ATTR_ID, Capability.ATTR_ID }) {
          Object claimedId = attributes.get(name);
          if(claimedId != null && !StringUtils.isBlank(claimedId.toString()) && !hubId.equals(claimedId.toString())) {
-            log.warn("Refusing connected event from hub [{}] with [{}] = [{}]", hubId, name, claimedId);
+            refusedHubWarnings.warn(log, hubId, "Refusing connected event from hub [{}] with [{}] = [{}]", hubId, name, LogThrottle.clean(claimedId));
             return false;
          }
       }
@@ -247,8 +255,10 @@ public class HubConnectedHandler extends DirectMessageHandler {
       String agentVersion = HubAdvancedCapability.getAgentver(request);
 
       String connType = HubNetworkCapability.getType(request);
+      // the versions and connection type are what the hub reported
       log.info("{} connected: model={}, conn={}, remoteIp={}, hwVer={}, osVer={}, agentVer={}",
-            hub.getId(), hub.getModel(), connType, session.getChannel().remoteAddress(), hardwareVersion, firmwareVersion, agentVersion);
+            hub.getId(), LogThrottle.clean(hub.getModel()), LogThrottle.clean(connType), session.getChannel().remoteAddress(),
+            LogThrottle.clean(hardwareVersion), LogThrottle.clean(firmwareVersion), LogThrottle.clean(agentVersion));
 
       if (firmwareVersion == null || firmwareVersion.equalsIgnoreCase("unknown")) {
          log.warn("Hub [{}] firmware version is unknown", hub.getId());
@@ -347,7 +357,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       // like a hub reporting another account. Re-sending its registration wouldn't correct it: the
       // agent rejects a registration, without answering, once it has an account.
       else if(incomingHub.getPlace() != null && !Objects.equals(persistedHub.getPlace(), incomingHub.getPlace())) {
-         log.warn("Not authorizing hub [{}]: it reported place [{}] but is registered at [{}]", persistedHub.getId(), incomingHub.getPlace(), persistedHub.getPlace());
+         refusedPlaceWarnings.warn(log, persistedHub.getId(), "Not authorizing hub [{}]: it reported place [{}] but is registered at [{}]", persistedHub.getId(), incomingHub.getPlace(), persistedHub.getPlace());
          refuse(session, incomingHub, correlationId, UnauthorizedReason.INVALID_PLACE, INCORRECT_PLACE_CODE, INCORRECT_PLACE_MSG);
          return false;
       }
