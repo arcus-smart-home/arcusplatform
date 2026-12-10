@@ -88,7 +88,6 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private static final Logger log = LoggerFactory.getLogger(HubDAOImpl.class);
 
    private static final Timer findByMacAddrTimer = DaoMetrics.readTimer(HubDAO.class, "findByMacAddr");
-   private static final Timer findHubIdsByAccountTimer = DaoMetrics.readTimer(HubDAO.class, "findHubIdsByAccount");
    private static final Timer findHubForPlaceTimer = DaoMetrics.readTimer(HubDAO.class, "findHubForPlace");
    private static final Timer listHubsTimer = DaoMetrics.readTimer(HubDAO.class, "listHubs");
    private static final Timer streamByPartitionIdTimer = DaoMetrics.readTimer(HubDAO.class, "streamByPartitionId");
@@ -175,7 +174,6 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private PreparedStatement findIdByMacAddr;
    private PreparedStatement deleteMacAddrIdx;
    private PreparedStatement insertAccountIdx;
-   private PreparedStatement findIdsByAccount;
    private PreparedStatement deleteAccountIdx;
    private PreparedStatement insertPlaceIdx;
    private PreparedStatement findIdForPlace;
@@ -208,7 +206,6 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       findIdByMacAddr  = prepareFindIdByMacaddr();
       deleteMacAddrIdx = prepareDeleteMacaddrIndex();
       insertAccountIdx = prepareInsertAccountIndex();
-      findIdsByAccount = prepareFindIdsByAccount();
       deleteAccountIdx = prepareDeleteAccountIndex();
       insertPlaceIdx   = prepareInsertPlaceIndex();
       findIdForPlace   = prepareFindIdForPlace();
@@ -410,24 +407,6 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
           String hubId = findIdByMacAddr(macAddr);
           return hubId == null ? null : findById(hubId);
       }
-   }
-
-   @Override
-   public Set<String> findHubIdsByAccount(UUID accountId) {
-      Set<String> hubIds = new HashSet<String>();
-      if (accountId != null) {
-         BoundStatement boundStatement = findIdsByAccount.bind(accountId);
-         ResultSet resultSet;
-         try(Context ctxt = findHubIdsByAccountTimer.time()) {
-        	 resultSet = session.execute(boundStatement);
-         }
-
-         List<Row> rows = resultSet.all();
-         for (Row row : rows) {
-            hubIds.add(row.getString("hubid"));
-         }
-      }
-      return hubIds;
    }
 
    @Override
@@ -734,13 +713,6 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    	return CassandraQueryBuilder.insert(HUB_ACCOUNT_INDEX_TABLE)
    					.addColumn(Cols.ACCOUNT_ID)
    					.addColumn(Cols.HUB_ID)
-   					.prepare(session);
-   }
-
-   private PreparedStatement prepareFindIdsByAccount() {
-   	return CassandraQueryBuilder.select(HUB_ACCOUNT_INDEX_TABLE)
-   					.addColumn(Cols.HUB_ID)
-   					.addWhereColumnEquals(Cols.ACCOUNT_ID)
    					.prepare(session);
    }
 

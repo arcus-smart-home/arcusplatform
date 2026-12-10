@@ -131,8 +131,6 @@ public class RoleAuthorizerScopeTest {
             AccountCapability.AddPlaceRequest.NAME,
             AccountCapability.SignupTransitionRequest.NAME,
             AccountCapability.SkipPremiumTrialRequest.NAME,
-            AccountCapability.ListDevicesRequest.NAME,
-            AccountCapability.ListHubsRequest.NAME,
       }) {
          assertTrue(type, allowed(type, account(ownAccount)));
          assertFalse(type, allowed(type, account(strangerAccount)));
@@ -166,6 +164,19 @@ public class RoleAuthorizerScopeTest {
    @Test
    public void testAccountCreationOverTheSocketIsRefused() {
       assertFalse(allowed(MessageConstants.MSG_CREATE_ACCOUNT, Address.platformService(AccountService.NAMESPACE)));
+   }
+
+   // removed requests
+
+   @Test
+   public void testRemovedAccountListRequestsAreRefusedEvenForTheOwner() {
+      for(String type: new String[] {
+            AccountCapability.ListDevicesRequest.NAME,
+            AccountCapability.ListHubsRequest.NAME,
+      }) {
+         assertFalse(type, allowed(type, account(ownAccount)));
+         assertFalse(type, allowed(type, account(strangerAccount)));
+      }
    }
 
    // mobile devices

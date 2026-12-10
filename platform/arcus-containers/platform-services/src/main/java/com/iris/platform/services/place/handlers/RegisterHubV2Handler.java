@@ -72,7 +72,6 @@ import com.iris.platform.manufacture.kitting.kit.KitDevice;
 import com.iris.platform.pairing.PairingDevice;
 import com.iris.platform.pairing.PairingDeviceDao;
 import com.iris.platform.pairing.PairingDeviceMock;
-import com.iris.population.PlacePopulationCacheManager;
 import com.iris.util.KitUtil;
 
 @Singleton
@@ -94,9 +93,8 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
 		   ManufactureKittingDao kitDao,
 		   PairingDeviceDao pairingDeviceDao,
 		   HubRegistrationDAO hubRegistrationDao,
-		   HubRegistrationConfig config,
-		   PlacePopulationCacheManager populationCacheMgr) {
-      super(bus, accountDao, hubDao, hubRegistrationDao, populationCacheMgr);
+		   HubRegistrationConfig config) {
+      super(bus, accountDao, hubDao, hubRegistrationDao);
       this.upgradeErrorMaxAge = TimeUnit.MINUTES.toMillis(config.getUpgradeErrorMaxAgeInMin());
       this.kitDao = kitDao;
       this.pairingDeviceDao = pairingDeviceDao;
@@ -147,8 +145,6 @@ public class RegisterHubV2Handler extends AbstractRegisterHubHandler implements 
          String errMsg = String.format(HUB_ALREADY_REGISTERED_MSG, hubId);
     	 throw new ErrorEventException(Errors.fromCode(RegisterHubV2Response.CODE_ERROR_REGISTER_ALREADYREGISTERED, errMsg));
       } else {
-    	 //TODO - not sure why we need to emit this hub added event here, but that's what V1 RegisterHub is doing.
-         //emitAddedEvent(hubDao.findHubModel(hub.getId()), msg.getCorrelationId());
          //TODO - both the existing hub account and place matches with the current request.  Should we set hub.RegistrationState to REGISTRATIONSTATE_REGISTERED here?
          //hub.RegistrationState could be REGISTRATIONSTATE_UNREGISTERED here
     	 if(!HubCapability.REGISTRATIONSTATE_REGISTERED.equals(hub.getState())) {

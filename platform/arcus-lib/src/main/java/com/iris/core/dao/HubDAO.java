@@ -42,7 +42,6 @@ public interface HubDAO extends CRUDDao<String, Hub> {
 
 	Hub findHubForPlace(UUID placeId);
 
-	Set<String> findHubIdsByAccount(UUID accountId);
 	
 	/**
 	 * Sets the hubs state to NORMAL 

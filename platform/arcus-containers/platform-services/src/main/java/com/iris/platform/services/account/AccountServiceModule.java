@@ -46,8 +46,6 @@ public class AccountServiceModule extends AbstractIrisModule {
       handlerBinder.addBinding().to(AccountGetAttributesHandler.class);
       handlerBinder.addBinding().to(AccountSetAttributesHandler.class);
       handlerBinder.addBinding().to(CreateAccountHandler.class);
-      handlerBinder.addBinding().to(ListDevicesHandler.class);
-      handlerBinder.addBinding().to(ListHubsHandler.class);
       handlerBinder.addBinding().to(ListPlacesHandler.class);
       handlerBinder.addBinding().to(SignupTransitionHandler.class);
       handlerBinder.addBinding().to(UpdateServicePlanHandler.class);

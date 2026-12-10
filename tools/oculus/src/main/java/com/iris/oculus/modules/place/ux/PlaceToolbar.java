@@ -55,8 +55,6 @@ public class PlaceToolbar extends JPanel {
       GridBagConstraints gbc = new GridBagConstraints();
 
       gbc.anchor = GridBagConstraints.EAST;
-      add(new JButton(controller.actionStartAddingDevices()), gbc.clone());
-      add(new JButton(controller.actionStopAddingDevices()), gbc.clone());
       add(new JButton(controller.actionSetTimezone()), gbc.clone());
       add(new JButton(refresh), gbc.clone());
       gbc.weightx = 0.0;

@@ -93,6 +93,9 @@ public class RoleAuthorizer implements Authorizer {
       case PopulationService.RemovePlacesRequest.NAME:
       //// clients create accounts through /account/CreateAccount, which doesn't come through here
       case MessageConstants.MSG_CREATE_ACCOUNT:
+      //// removed: no handler serves these, so keep them off the bus
+      case AccountCapability.ListDevicesRequest.NAME:
+      case AccountCapability.ListHubsRequest.NAME:
    		this.metrics.onUnauthorizedSupport();
          return deny("supportrequest", placeId, null, message);
       
@@ -108,9 +111,6 @@ public class RoleAuthorizer implements Authorizer {
       case AccountCapability.UpdateBillingInfoCCRequest.NAME:
       case AccountCapability.UpdateServicePlanRequest.NAME:
       // NOTE AccountCapability.ListPlaces is allowed by anyone, it is re-interpreted to mean ListAvailablePlaces associated with this account
-      //// deprecated but I suppose account owner's are allowed
-      case AccountCapability.ListDevicesRequest.NAME:
-      case AccountCapability.ListHubsRequest.NAME:
       //// sensitive
       case PlaceCapability.DeleteRequest.NAME:
 
