@@ -64,7 +64,10 @@ public class HubSessionFactory implements SessionFactory {
           */
          @Override
          public void destroy() {
-            fire(HubSessionListener::onDisconnected, this);
+            // revoked and then closed, a session is destroyed twice; the listener hears of it once
+            if(firstDisconnect()) {
+               fire(HubSessionListener::onDisconnected, this);
+            }
             super.destroy();
          }
 

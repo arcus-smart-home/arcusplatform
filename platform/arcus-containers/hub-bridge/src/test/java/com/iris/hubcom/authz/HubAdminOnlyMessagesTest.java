@@ -85,7 +85,9 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
          HubMetricsCapability.EndMetricsJobsRequest.NAME,
          HubMetricsCapability.GetMetricsJobInfoRequest.NAME,
          HubMetricsCapability.ListMetricsRequest.NAME,
-         HubMetricsCapability.GetStoredMetricsRequest.NAME
+         HubMetricsCapability.GetStoredMetricsRequest.NAME,
+         // the hub factory resets on it, and hub-bridge closes its session when the hub service sends it
+         HubAdvancedCapability.DeregisterEvent.NAME
    );
 
    private final String place = UUID.randomUUID().toString();

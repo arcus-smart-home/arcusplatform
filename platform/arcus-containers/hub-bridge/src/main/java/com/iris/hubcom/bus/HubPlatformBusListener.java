@@ -30,14 +30,18 @@ import com.iris.io.Serializer;
 import com.iris.io.json.JSON;
 import com.iris.messages.HubMessage;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.address.Address;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
+import com.iris.messages.services.PlatformConstants;
 import com.iris.util.MdcContext.MdcContextReference;
 
 public class HubPlatformBusListener implements PlatformBusListener {
    private final static Logger logger = LoggerFactory.getLogger(HubPlatformBusListener.class);
    // WebSocket close status for a normal closure
    static final int CLOSE_DEREGISTERED = 1000;
+   // where HubDeleteHandler sends a deleted hub's deregistration from
+   private static final Address HUB_SERVICE = Address.platformService(PlatformConstants.SERVICE_HUB);
 
    private final HubMessageFilter filter;
    private final SessionRegistry sessionRegistry;
@@ -76,7 +80,7 @@ public class HubPlatformBusListener implements PlatformBusListener {
          byte[] message = hubSerializer.serialize(HubMessage.createPlatform(payload));
          session.sendMessage(message);
 
-         if (HubAdvancedCapability.DeregisterEvent.NAME.equals(msg.getMessageType())) {
+         if (isDeletion(msg)) {
             // The platform sends this when it deletes the hub, just before it removes the hub's row
             // (HubDeleteHandler). The agent factory resets on it. Closing the session as well means a
             // hub that ignores it can't go on acting for its old place on this connection; its next
@@ -85,6 +89,14 @@ public class HubPlatformBusListener implements PlatformBusListener {
             ((HubSession) session).revoke(CLOSE_DEREGISTERED);
          }
       }
+   }
+
+   // only the hub service's event: a client at the hub's place can send a request of the same type
+   private static boolean isDeletion(PlatformMessage msg) {
+      return
+            HubAdvancedCapability.DeregisterEvent.NAME.equals(msg.getMessageType()) &&
+            !msg.isRequest() &&
+            HUB_SERVICE.equals(msg.getSource());
    }
 
 }

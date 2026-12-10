@@ -25,9 +25,11 @@ import com.iris.security.principal.DefaultPrincipal;
 import com.iris.security.principal.Principal;
 
 public class HubClient implements Client {
+   // every session without a valid hub certificate has this ID, and so the same token
+   public static final String UNAUTHENTICATED_HUB_ID = "AAA-0000";
 
    public static HubClient unauthenticated() {
-      return new HubClient("AAA-0000") {
+      return new HubClient(UNAUTHENTICATED_HUB_ID) {
          @Override
          public boolean isAuthenticated() { return false; }
       };

@@ -57,6 +57,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    private static final Counter PLACE_MISMATCH_PLATFORM = METRICS.counter("place.mismatch.platform");
    private static final Counter PLACE_MISMATCH_PROTOCOL = METRICS.counter("place.mismatch.protocol");
    private static final Counter S2_PIN_REJECTED = METRICS.counter("s2pin.rejected");
+   private static final Counter CLOSED_SESSION_DROPPED = METRICS.counter("closed.session.dropped");
 
    public static final String ADMIN_ADDRESS_PROP = "hub.bridge.admin.address.predicate";
    public static final String ADMIN_ONLY_MESSAGES_PROP = "hub.bridge.admin.only.message.predicate";
@@ -75,8 +76,25 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       this.platformBusService = platformBusService;
    }
 
+   /**
+    * A revoked session is closing, and a replaced one belongs to a connection the hub has given up
+    * (or is holding on to beside its new one). Neither may act for the hub any more, so nothing
+    * passes either way.
+    */
+   private static boolean isClosed(HubSession session, Object msg) {
+      if(session.isRevoked() || session.isReplaced()) {
+         CLOSED_SESSION_DROPPED.inc();
+         logger.debug("Dropping message for closed session [{}]: {}", session, msg);
+         return true;
+      }
+      return false;
+   }
+
    @Override
    public boolean acceptFromHub(HubSession session, PlatformMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String hubId = session.getHubId();
       Address messageAddress = msg.getSource();
 
@@ -128,6 +146,9 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromHub(HubSession session, ProtocolMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       if(session.getState() != State.AUTHORIZED) {
          UNAUTHORIZED_PROTOCOL_DROPPED.inc();
          return false;
@@ -152,6 +173,9 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromPlatform(HubSession session, PlatformMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String placeId = msg.getPlaceId();
       boolean admin = adminAddress.apply(msg.getSource());
 
