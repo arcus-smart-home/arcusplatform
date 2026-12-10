@@ -139,7 +139,7 @@ Alarm and device control aren't on this list, deliberately.
 
 The mobile apps send name, phone and email together on every contact save, so `email.change` or `phone.change` refuses the whole save even if that field didn't change. The web client only sends what changed. `phone.change` also stops anyone adding or correcting a number, and the alarm call tree only lists people who have one.
 
-Whatever this setting says, the scheduler never sends these operations or anything addressed to a hub. `FireCommand` returns an error, and a timer logs a warning and moves on to the next fire time.
+Whatever this setting says, the scheduler never sends these operations, a device firmware update or anything addressed to a hub. It refuses to store a firmware update at all. `FireCommand` returns an error, and a timer logs a warning and moves on to the next fire time.
 
 ### Runtime Authorization Context
 
