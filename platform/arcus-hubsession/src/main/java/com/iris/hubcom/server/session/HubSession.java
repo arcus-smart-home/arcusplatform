@@ -69,6 +69,8 @@ public class HubSession extends DefaultSessionImpl {
    private final AtomicBoolean revoked = new AtomicBoolean(false);
    private final AtomicBoolean disconnected = new AtomicBoolean(false);
    private final AtomicBoolean connectSeen = new AtomicBoolean(false);
+   // guarded by this
+   private boolean refused = false;
 
    /**
     * @param channel
@@ -143,19 +145,33 @@ public class HubSession extends DefaultSessionImpl {
     * Marks a registration as sent to the hub, so that its answer is let through. Not when the hub
     * has already answered one (REGISTERED) or is authorized: a second registration would take it
     * back to waiting for an answer it never sends, since the agent ignores a registration once it
-    * has an account. Nor when the session is revoked.
+    * has an account. Nor when the session is revoked, or its connect was refused.
     *
     * @return true if the session is now waiting for an answer
     */
    public boolean startRegistration() {
       synchronized(this) {
-         if(revoked.get() || state == State.REGISTERED || state == State.AUTHORIZED) {
+         if(revoked.get() || refused || state == State.REGISTERED || state == State.AUTHORIZED) {
             return false;
          }
          change(State.PENDING_REG_ACK);
       }
       stateChanged(State.PENDING_REG_ACK);
       return true;
+   }
+
+   /**
+    * Notes that the hub's connect was refused, so no registration is started on this session from
+    * now on, and no answer can authorize it.
+    *
+    * @return true if nothing else was under way; false if a registration was pending or answered,
+    *    or had authorized the session, in which case the caller should revoke it
+    */
+   public boolean markRefused() {
+      synchronized(this) {
+         refused = true;
+         return state == State.CONNECTED;
+      }
    }
 
    /**

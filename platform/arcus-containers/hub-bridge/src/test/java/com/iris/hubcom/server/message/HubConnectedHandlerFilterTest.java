@@ -16,6 +16,7 @@
 package com.iris.hubcom.server.message;
 
 import static org.easymock.EasyMock.anyObject;
+import static org.easymock.EasyMock.capture;
 import static org.easymock.EasyMock.createMock;
 import static org.easymock.EasyMock.createNiceMock;
 import static org.easymock.EasyMock.eq;
@@ -34,6 +35,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
+import org.easymock.Capture;
+import org.easymock.CaptureType;
+import org.easymock.EasyMock;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -89,6 +93,10 @@ public class HubConnectedHandlerFilterTest {
    private final UUID otherPlace = UUID.randomUUID();
 
    private HubMessageFilter filter;
+   // what the connect handler sends to the platform for the hub
+   private final Capture<PlatformMessage> sentForHub = EasyMock.newCapture(CaptureType.ALL);
+   // what the firmware registry answers, null when the hub's firmware is new enough
+   private MessageBody upgrade = null;
    private HubDAO hubDao;
    private EmbeddedChannel channel;
 
@@ -335,6 +343,90 @@ public class HubConnectedHandlerFilterTest {
       assertFalse("its answer isn't let through", filter.acceptFromHub(session, registrationAnswer()));
    }
 
+   @Test
+   public void aHubDeletedWhileItsConnectIsHandledIsNotSavedBack() {
+      // the deregistration revokes the session after the row was read and before it is saved
+      HubSession session = session(HUB_ID, true);
+      channel.freezeTime();
+      expect(hubDao.findById(HUB_ID)).andAnswer(() -> {
+         busListener(session).onMessage(session.getClientToken(), deregistration());
+         return row(storedPlace);
+      });
+      replay(hubDao);
+
+      receive(session, connected(HUB, storedPlace));
+
+      verify(hubDao);
+      assertTrue(session.isRevoked());
+      assertEquals("nothing after the deregistration", Arrays.asList(HubAdvancedCapability.DeregisterEvent.NAME), sentToHub());
+      assertFalse("nothing reported for it", sentForHub.hasCaptured());
+   }
+
+   @Test
+   public void aHubDeletedJustBeforeItIsAuthorizedIsNotReported() {
+      HubSession session = session(HUB_ID, true);
+      channel.freezeTime();
+      expect(hubDao.findById(HUB_ID)).andReturn(row(storedPlace));
+      expect(hubDao.save(anyObject(Hub.class))).andAnswer(() -> {
+         busListener(session).onMessage(session.getClientToken(), deregistration());
+         return row(storedPlace);
+      });
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      replay(hubDao);
+
+      receive(session, connected(HUB, storedPlace));
+
+      verify(hubDao);
+      assertTrue(session.isRevoked());
+      assertNull(session.getActivePlace());
+      assertEquals("not authorized", Arrays.asList(HubAdvancedCapability.DeregisterEvent.NAME), sentToHub());
+      assertFalse("nothing reported for it", sentForHub.hasCaptured());
+   }
+
+   @Test
+   public void aNewHubDeletedWhileItsConnectIsHandledGetsNoRow() {
+      HubSession session = session(HUB_ID, true);
+      channel.freezeTime();
+      expect(hubDao.findById(HUB_ID)).andAnswer(() -> {
+         busListener(session).onMessage(session.getClientToken(), deregistration());
+         return null;
+      });
+      replay(hubDao);
+
+      receive(session, connected(HUB, storedPlace));
+
+      verify(hubDao);
+      assertTrue(session.isRevoked());
+   }
+
+   @Test
+   public void aRegistrationSentAfterTheConnectWasRefusedDoesNotAuthorizeTheHub() {
+      // a hub below the minimum firmware is refused, and stays connected for its upgrade
+      upgrade = HubAdvancedCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/hubOS.bin")
+            .withPriority(HubAdvancedCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
+            .withType(HubAdvancedCapability.FirmwareUpdateRequest.TYPE_FIRMWARE)
+            .build();
+      expectRow(storedPlace, 1);
+      HubSession session = session(HUB_ID, true);
+      receive(session, connected(HUB, storedPlace));
+      assertEquals(UnauthorizedReason.BELOW_MIN_FW, session.getUnauthReason());
+
+      busListener(session).onMessage(session.getClientToken(), registration());
+
+      assertEquals(State.CONNECTED, session.getState());
+      assertFalse("its answer isn't let through", filter.acceptFromHub(session, registrationAnswer()));
+      assertFalse(session.isRevoked());
+   }
+
+   // as HubDeleteHandler sends it
+   private PlatformMessage deregistration() {
+      return PlatformMessage.buildMessage(HubAdvancedCapability.DeregisterEvent.instance(), Address.platformService(PlatformConstants.SERVICE_HUB), HUB)
+            .withPlaceId(storedPlace)
+            .create();
+   }
+
    // as AbstractRegisterHubHandler sends it, once it has saved the row
    private PlatformMessage registration() {
       return PlatformMessage.buildMessage(
@@ -433,8 +525,11 @@ public class HubConnectedHandlerFilterTest {
 
    private HubConnectedHandler handler() {
       PlatformBusService bus = createNiceMock(PlatformBusService.class);
+      bus.placeMessageOnPlatformBus(capture(sentForHub));
+      expectLastCall().anyTimes();
       Partitioner partitioner = createNiceMock(Partitioner.class);
       HubRegistrationRegistry registry = createNiceMock(HubRegistrationRegistry.class);
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), anyObject(String.class), anyObject(String.class))).andReturn(upgrade).anyTimes();
       HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
       PlacePopulationCacheManager placePopulations = createNiceMock(PlacePopulationCacheManager.class);
       replay(bus, partitioner, registry, populations, placePopulations);
