@@ -77,7 +77,12 @@ public class ZWNode {
    
    private int strikes = 0;
    
+   // When it was last heard from: lastCall on the wall clock, for the last
+   // contact reported to the platform, and lastHeard on a monotonic one, for
+   // timing its silence. A step of the hub's clock, as when NTP sets it,
+   // moves only the first.
    private long lastCall = System.currentTimeMillis();
+   private volatile long lastHeard = monotonicMillis();
    
    // Indicates if the node has been fully paired and set up.
    private final boolean complete;
@@ -396,5 +401,30 @@ public class ZWNode {
    public void setLastCall(long lastCall) {
       this.strikes = 0;
       this.lastCall = lastCall;
+   }
+
+   /**
+    * Gets when the hub agent last received communication from the node.
+    * 
+    * @return time in {@link #monotonicMillis()}
+    */
+   public long getLastHeard() {
+      return lastHeard;
+   }
+
+   /**
+    * Sets when the hub agent last received communication from the node.
+    * 
+    * @param lastHeard time in {@link #monotonicMillis()}
+    */
+   public void setLastHeard(long lastHeard) {
+      this.lastHeard = lastHeard;
+   }
+
+   /**
+    * Milliseconds on a clock that a change of the hub's time doesn't move.
+    */
+   public static long monotonicMillis() {
+      return System.nanoTime() / 1_000_000L;
    }
 }

@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -35,9 +36,10 @@ import com.iris.agent.zigbee.util.ZBScheduler;
 
 /**
  * Marks devices offline once they've been quiet for longer than their offline
- * timeout. Each check schedules the next, and nothing else does, so the next
- * is scheduled even when a check fails, and a device that fails is skipped
- * rather than ending the check.
+ * timeout, measured on a monotonic clock so a change of the hub's time
+ * doesn't count as silence. Each check schedules the next, and nothing else
+ * does, so the next is scheduled even when a check fails, and a device that
+ * fails is skipped rather than ending the check.
  */
 public class ZBOfflineService {
    private static final Logger logger = LoggerFactory.getLogger(ZBOfflineService.class);
@@ -49,22 +51,30 @@ public class ZBOfflineService {
    private final Queue<ZBNode> offlineCheckQueue = new ConcurrentLinkedQueue<>();
    private final Supplier<Collection<ZBNode>> nodes;
    private final Scheduler scheduler;
+   // Monotonic: silences are timed on it (ZBNode.getLastHeard)
+   private final LongSupplier clock;
    private long minimumOfflineTimeout = ZBConfig.getMinimumOfflineTimeoutInSecs() * 1000L;
 
    public ZBOfflineService() {
       this(() -> ZBServices.INSTANCE.getNetwork().getNodes(),
-            (task, delayMs) -> ZBScheduler.INSTANCE.startProcess(task, delayMs, TimeUnit.MILLISECONDS));
+            (task, delayMs) -> ZBScheduler.INSTANCE.startProcess(task, delayMs, TimeUnit.MILLISECONDS),
+            ZBNode::monotonicMillis);
    }
 
-   ZBOfflineService(Supplier<Collection<ZBNode>> nodes, Scheduler scheduler) {
+   ZBOfflineService(Supplier<Collection<ZBNode>> nodes, Scheduler scheduler, LongSupplier clock) {
       this.nodes = nodes;
       this.scheduler = scheduler;
+      this.clock = clock;
    }
 
    public void start() {
       scheduler.schedule(new ZBOfflineTask(), ZBConfig.getBaseOfflineCheckPeriodInSecs() * 1000L);
-      long currentTime = System.currentTimeMillis();
-      nodes.get().forEach(n -> n.setLastCall(n.isOnline() ? currentTime : 0L));
+      long currentTime = clock.getAsLong();
+      long wallTime = System.currentTimeMillis();
+      nodes.get().forEach(n -> {
+         n.setLastHeard(n.isOnline() ? currentTime : 0L);
+         n.setLastCall(n.isOnline() ? wallTime : 0L);
+      });
    }
 
    private void addToOfflineCheckQueue(ZBNode n) {
@@ -102,13 +112,13 @@ public class ZBOfflineService {
          offlineCheckQueue.forEach(n -> n.setStrikes(n.getStrikes() + 1));
 
          // Part 2: Scan all nodes for offline candidates
-         long currentTime = System.currentTimeMillis();
+         long currentTime = clock.getAsLong();
          offlineCheckQueue.clear();
 
          nodes.get().forEach(n -> {
             if (n.isOnline()) {
                long offlineTimeout = Math.max(minimumOfflineTimeout, n.getOfflineTimeout() * 1000L);
-               if ((currentTime - n.getLastCall()) > offlineTimeout) {
+               if ((currentTime - n.getLastHeard()) > offlineTimeout) {
                   if (n.isSleepyDevice()) {
                      markOffline(n);
                   } else {

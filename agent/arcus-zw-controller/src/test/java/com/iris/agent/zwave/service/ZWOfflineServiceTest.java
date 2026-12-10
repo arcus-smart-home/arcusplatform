@@ -17,6 +17,7 @@ package com.iris.agent.zwave.service;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,7 +45,12 @@ import com.iris.agent.zwave.node.ZWNodeBuilder;
 public class ZWOfflineServiceTest extends SystemTestCase {
    private static final long HOME_ID = 0x12345678L;
    private static final long BASE_PERIOD_MS = TimeUnit.SECONDS.toMillis(60);
+   private static final long MINUTE_MS = TimeUnit.MINUTES.toMillis(1);
    private static final long HOUR_MS = TimeUnit.HOURS.toMillis(1);
+   private static final long DAY_MS = TimeUnit.DAYS.toMillis(1);
+
+   // The monotonic clock
+   private long now = 7 * DAY_MS;
 
    private final List<Runnable> scheduled = new ArrayList<>();
    private final List<Long> delays = new ArrayList<>();
@@ -89,7 +95,7 @@ public class ZWOfflineServiceTest extends SystemTestCase {
          return Arrays.asList(sensor);
       });
       offline.start();
-      quiet(sensor);
+      passes(2 * HOUR_MS);
 
       networkMissing.set(true);
       runScheduled();
@@ -112,7 +118,7 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       ZWNode last = sleepingNode(7);
       ZWOfflineService offline = service(() -> Arrays.asList(first, failing, last));
       offline.start();
-      quiet(first, failing, last);
+      passes(2 * HOUR_MS);
       reportFails.add(6);
 
       runScheduled();
@@ -130,7 +136,7 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       ZWNode last = listeningNode(7);
       ZWOfflineService offline = service(() -> Arrays.asList(first, failing, last));
       offline.start();
-      quiet(first, failing, last);
+      passes(2 * HOUR_MS);
       outOfStrikes(first, failing, last);
       reportFails.add(6);
 
@@ -150,13 +156,46 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       ZWNode last = listeningNode(7);
       ZWOfflineService offline = service(() -> Arrays.asList(first, failing, last));
       offline.start();
-      quiet(first, failing, last);
+      passes(2 * HOUR_MS);
       basicGetFails.add(6);
 
       runScheduled();
 
       assertEquals(Arrays.asList(5, 6, 7), basicGets);
       assertEquals(1, scheduled.size());
+   }
+
+   @Test
+   public void aStepForwardOfTheHubsClockTakesNothingOffline() {
+      ZWNode sensor = sleepingNode(5);
+      ZWNode plug = listeningNode(6);
+      ZWOfflineService offline = service(() -> Arrays.asList(sensor, plug));
+      offline.start();
+      passes(MINUTE_MS);
+      // NTP steps the clock forward a day: to the check, that is the same as each
+      // node's wall-clock last call being a day older
+      wallClockSteps(DAY_MS, sensor, plug);
+
+      runScheduled();
+
+      assertTrue(sensor.isOnline());
+      assertTrue(plug.isOnline());
+      assertTrue(reportedOffline.isEmpty());
+      assertTrue(basicGets.isEmpty());
+   }
+
+   @Test
+   public void aStepBackOfTheHubsClockDoesNotHideASilentNode() {
+      ZWNode sensor = sleepingNode(5);
+      ZWOfflineService offline = service(() -> Arrays.asList(sensor));
+      offline.start();
+      passes(2 * HOUR_MS);
+      wallClockSteps(-2 * HOUR_MS, sensor);
+
+      runScheduled();
+
+      assertFalse(sensor.isOnline());
+      assertEquals(Arrays.asList(5), reportedOffline);
    }
 
    private ZWOfflineService service(Supplier<Collection<ZWNode>> nodes) {
@@ -170,7 +209,8 @@ public class ZWOfflineServiceTest extends SystemTestCase {
             (task, delayMs) -> {
                scheduled.add(task);
                delays.add(delayMs);
-            });
+            },
+            () -> now);
    }
 
    // Runs the one task waiting, as the scheduler would once its delay passed
@@ -181,9 +221,13 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       task.run();
    }
 
-   private static void quiet(ZWNode... nodes) {
+   private void passes(long ms) {
+      now += ms;
+   }
+
+   private static void wallClockSteps(long ms, ZWNode... nodes) {
       for (ZWNode n : nodes) {
-         n.setLastCall(System.currentTimeMillis() - 2 * HOUR_MS);
+         n.setLastCall(n.getLastCall() - ms);
       }
    }
 

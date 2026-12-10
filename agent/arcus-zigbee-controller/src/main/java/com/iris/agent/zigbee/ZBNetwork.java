@@ -104,6 +104,7 @@ public class ZBNetwork implements ZBEventListener {
             ZBNode node = ieee2node.get(ieeeAddr);
             if (node != null) {
                node.setLastCall(System.currentTimeMillis());
+               node.setLastHeard(ZBNode.monotonicMillis());
                node.setOnline(true);
             }
             break;
