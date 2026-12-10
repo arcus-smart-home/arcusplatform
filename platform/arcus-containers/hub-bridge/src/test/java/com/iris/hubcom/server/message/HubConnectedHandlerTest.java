@@ -43,6 +43,7 @@ import org.easymock.Capture;
 import org.easymock.CaptureType;
 import org.easymock.EasyMock;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableMap;
 import com.iris.bridge.bus.PlatformBusService;
@@ -76,6 +77,10 @@ import com.iris.platform.partition.PlatformPartition;
 import com.iris.population.HubPopulationResolver;
 import com.iris.population.PlacePopulationCacheManager;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.netty.channel.Channel;
 
 public class HubConnectedHandlerTest {
@@ -436,6 +441,53 @@ public class HubConnectedHandlerTest {
       assertEquals(storedPlace.toString(), place.getValue());
    }
 
+   @Test
+   public void warnsAboutRefusedConnectsOnceAnHourPerHubWithWhatTheHubSentCleaned() {
+      HubDAO hubDao = createMock(HubDAO.class);
+      replay(hubDao);
+      HubConnectedHandler handler = handler(hubDao);
+      PlatformMessage naming = connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, "VIC-9999\r\n2026-12-10 WARN forged line"));
+
+      List<ILoggingEvent> logged = logged(() -> {
+         handler.handle(authenticatedSession(), naming);
+         handler.handle(authenticatedSession(), naming);
+      });
+
+      assertEquals(2, logged.size());
+      assertEquals(Level.WARN, logged.get(0).getLevel());
+      assertEquals(Level.DEBUG, logged.get(1).getLevel());
+      String message = logged.get(0).getFormattedMessage();
+      assertTrue(message, message.contains("VIC-9999??2026-12-10 WARN forged line"));
+   }
+
+   @Test
+   public void warnsAboutARefusedPlaceOnceAnHourPerHub() {
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(registeredHub(account, storedPlace)).times(2);
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(null).times(2);
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall().times(2);
+      replay(hubDao);
+      HubConnectedHandler handler = handler(hubDao);
+      PlatformMessage otherPlace = connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, claimedPlace.toString()));
+
+      List<ILoggingEvent> logged = logged(() -> {
+         handler.handle(authenticatedSession(), otherPlace);
+         handler.handle(authenticatedSession(), otherPlace);
+      });
+
+      verify(hubDao);
+      List<Level> refusals = new ArrayList<>();
+      for(ILoggingEvent event : logged) {
+         if(event.getFormattedMessage().startsWith("Not authorizing hub")) {
+            refusals.add(event.getLevel());
+         }
+      }
+      assertEquals(Arrays.asList(Level.WARN, Level.DEBUG), refusals);
+   }
+
    private static final String OTHER_HUB_ID = "VIC-9999";
    private static final PlatformPartition STORED_PARTITION = new DefaultPartition(1);
    private static final PlatformPartition CLAIMED_PARTITION = new DefaultPartition(2);
@@ -501,6 +553,30 @@ public class HubConnectedHandlerTest {
          assertEquals(storedPlace.toString(), event.getPlaceId());
          assertEquals(STORED_POPULATION, event.getPopulation());
       }
+   }
+
+   // what the handler logged at debug and above while running this
+   private static List<ILoggingEvent> logged(Runnable run) {
+      Logger logger = (Logger) LoggerFactory.getLogger(HubConnectedHandler.class);
+      Level level = logger.getLevel();
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      logger.setLevel(Level.DEBUG);
+      try {
+         run.run();
+      }
+      finally {
+         logger.detachAppender(appender);
+         logger.setLevel(level);
+      }
+      List<ILoggingEvent> events = new ArrayList<>();
+      for(ILoggingEvent event : appender.list) {
+         if(event.getLevel().isGreaterOrEqual(Level.DEBUG)) {
+            events.add(event);
+         }
+      }
+      return events;
    }
 
    private PlatformMessage onlySentToHub() {

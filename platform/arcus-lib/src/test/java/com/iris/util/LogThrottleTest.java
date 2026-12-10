@@ -1,0 +1,70 @@
+/*
+ * Copyright 2019 Arcus Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.iris.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.util.concurrent.TimeUnit;
+
+import org.junit.Test;
+
+import com.google.common.base.Strings;
+import com.google.common.base.Ticker;
+
+public class LogThrottleTest {
+   private long now = 0;
+   private final Ticker ticker = new Ticker() {
+      @Override
+      public long read() {
+         return now;
+      }
+   };
+
+   @Test
+   public void allowsEachKeyOncePerPeriod() {
+      LogThrottle throttle = new LogThrottle(1, TimeUnit.HOURS, ticker);
+
+      assertTrue(throttle.allow("ABC-1234"));
+      assertFalse(throttle.allow("ABC-1234"));
+      // another hub isn't held back by the first
+      assertTrue(throttle.allow("VIC-9999"));
+
+      now += TimeUnit.MINUTES.toNanos(59);
+      assertFalse(throttle.allow("ABC-1234"));
+      now += TimeUnit.MINUTES.toNanos(1);
+      assertTrue(throttle.allow("ABC-1234"));
+      assertFalse(throttle.allow("ABC-1234"));
+   }
+
+   @Test
+   public void cleansLineBreaksAndControlCharacters() {
+      assertEquals("place??2026-12-10 WARN forged", LogThrottle.clean("place\r\n2026-12-10 WARN forged"));
+      assertEquals("a?b?c?d", LogThrottle.clean("a b c\u0085d"));
+      assertEquals("tab?bell?", LogThrottle.clean("tab\tbell\u0007"));
+      assertEquals("null", LogThrottle.clean(null));
+      assertEquals("ABC-1234", LogThrottle.clean("ABC-1234"));
+   }
+
+   @Test
+   public void truncatesLongValues() {
+      String cleaned = LogThrottle.clean(Strings.repeat("x", 10_000));
+      assertEquals(Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH) + "...", cleaned);
+      String exact = Strings.repeat("y", LogThrottle.MAX_VALUE_LENGTH);
+      assertEquals(exact, LogThrottle.clean(exact));
+   }
+}

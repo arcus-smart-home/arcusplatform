@@ -15,10 +15,13 @@
  */
 package com.iris.core.dao;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.eclipse.jdt.annotation.Nullable;
@@ -29,6 +32,7 @@ import com.google.common.collect.ImmutableMap;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.model.Hub;
+import com.iris.util.LogThrottle;
 
 /**
  * Hub attributes that only the platform sets. The agent repeats some of them in its connect event
@@ -45,6 +49,8 @@ import com.iris.messages.model.Hub;
  */
 public final class PlatformOwnedHubAttributes {
    private static final Logger logger = LoggerFactory.getLogger(PlatformOwnedHubAttributes.class);
+   // a hub sends these in every report, so a hub that disagrees with its row is logged once an hour
+   private static final LogThrottle WARNINGS = new LogThrottle(1, TimeUnit.HOURS);
 
    // with how to read each one from the row, to tell a hub repeating its value from one changing it
    private static final Map<String, Function<Hub, Object>> ATTRIBUTES = ImmutableMap.<String, Function<Hub, Object>>of(
@@ -66,8 +72,8 @@ public final class PlatformOwnedHubAttributes {
    }
 
    /**
-    * Removes the platform-owned attributes from what a hub reported, logging each one whose value
-    * differs from the hub's row.
+    * Removes the platform-owned attributes from what a hub reported, logging those whose value
+    * differs from the hub's row (at warn once an hour per hub, and at debug in between).
     *
     * @param hubId the hub that sent them, from the message's source address
     * @param stored the hub's row, or null if it doesn't have one yet
@@ -83,6 +89,7 @@ public final class PlatformOwnedHubAttributes {
       }
 
       Map<String, Object> remaining = new HashMap<>(reported);
+      List<String> differing = null;
       for(Map.Entry<String, Function<Hub, Object>> attribute : ATTRIBUTES.entrySet()) {
          if(!remaining.containsKey(attribute.getKey())) {
             continue;
@@ -93,8 +100,15 @@ public final class PlatformOwnedHubAttributes {
          }
          Object current = attribute.getValue().apply(stored);
          if(!Objects.equals(asString(current), asString(value))) {
-            logger.warn("Ignoring [{}] = [{}] from hub [{}], only the platform sets it; its row has [{}]", attribute.getKey(), value, hubId, current);
+            if(differing == null) {
+               differing = new ArrayList<>(ATTRIBUTES.size());
+            }
+            differing.add(attribute.getKey() + " = [" + LogThrottle.clean(value) + "] (row has [" + LogThrottle.clean(current) + "])");
          }
+      }
+      if(differing != null) {
+         String hub = LogThrottle.clean(hubId);
+         WARNINGS.warn(logger, hub, "Ignoring attributes from hub [{}] that only the platform sets: {}", hub, differing);
       }
       return remaining;
    }
