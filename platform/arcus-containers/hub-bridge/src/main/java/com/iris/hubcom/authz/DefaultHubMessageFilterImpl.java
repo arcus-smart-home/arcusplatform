@@ -16,6 +16,7 @@
 package com.iris.hubcom.authz;
 
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ import com.iris.metrics.IrisMetricSet;
 import com.iris.metrics.IrisMetrics;
 import com.iris.protocol.ProtocolMessage;
 import com.iris.security.authz.AuthzUtil;
+import com.iris.util.LogThrottle;
 
 @Singleton
 public class DefaultHubMessageFilterImpl implements HubMessageFilter {
@@ -66,6 +68,9 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    private final Predicate<Address> adminAddress;
    private final Predicate<String> adminOnlyMessage;
    private final PlatformBusService platformBusService;
+   // once an hour per hub: a hub claiming another hub's address is a security event, but it can send
+   // such messages at message rate on as many connections as it likes
+   private final LogThrottle sourceMismatchWarnings = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject
    public DefaultHubMessageFilterImpl(
@@ -108,12 +113,8 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
       if(!Objects.equals(hubId, messageAddress.getHubId())) {
          SOURCE_MISMATCH.inc();
-         // warn once per session so a misbehaving hub can't flood the log at message rate
-         if(session.firstSourceMismatch()) {
-            logger.warn("Dropping message because source address [{}] with hubId [{}] does not match session address [{}]; further mismatches on this session log at debug", messageAddress, messageAddress.getHubId(), session);
-         } else {
-            logger.debug("Dropping message because source address [{}] with hubId [{}] does not match session address [{}]", messageAddress, messageAddress.getHubId(), session);
-         }
+         // the hub chooses the address, and can reconnect as often as it likes
+         sourceMismatchWarnings.warn(logger, hubId, "Dropping message because source address [{}] does not match session [{}]", LogThrottle.clean(messageAddress), hubId);
          return false;
       }
 
@@ -171,11 +172,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       Address source = msg.getSource();
       if(source == null || !Objects.equals(hubId, source.getHubId())) {
          SOURCE_MISMATCH.inc();
-         if(session.firstSourceMismatch()) {
-            logger.warn("Dropping protocol message because source address [{}] does not belong to session [{}]; further mismatches on this session log at debug", source, session);
-         } else {
-            logger.debug("Dropping protocol message because source address [{}] does not belong to session [{}]", source, session);
-         }
+         sourceMismatchWarnings.warn(logger, hubId + " protocol", "Dropping protocol message because source address [{}] does not belong to session [{}]", LogThrottle.clean(source), hubId);
          return false;
       }
       return true;

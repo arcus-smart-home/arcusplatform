@@ -69,6 +69,7 @@ import com.iris.messages.capability.HubConnectionCapability;
 import com.iris.metrics.IrisHubMetrics;
 import com.iris.population.PlacePopulationCacheManager;
 import com.iris.protocol.ProtocolMessage;
+import com.iris.util.LogThrottle;
 import com.iris.util.MdcContext.MdcContextReference;
 
 import io.netty.buffer.ByteBuf;
@@ -94,6 +95,8 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
    private final Deserializer<ProtocolMessage> protocolDeserializer = JSON.createDeserializer(ProtocolMessage.class);
    private final DirectMessageExecutor directExecutor;
    private final PlacePopulationCacheManager populationCacheMgr;
+   // a hub can send metrics at message rate
+   private final LogThrottle metricsNotices = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject
    public HubMessageHandler(
@@ -170,11 +173,18 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          }
          break;
 
+      // these don't go through the filter, so a closed session is dropped here
       case LOG:
+         if(isClosed(session)) {
+            break;
+         }
          hubLogger.log(msgObj, session.getActivePlace(), session.getClientToken().getRepresentation());
          break;
 
       case METRICS:
+         if(isClosed(session)) {
+            break;
+         }
          JsonObject metrics = bytesToMetrics(msgObj.getPayload(), session.getActivePlace());
          handleMetricsMessage(metrics, session.getActivePlace(), session.getClientToken());
          break;
@@ -186,16 +196,24 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
       return null;
    }
 
+   // a revoked session is closing, and a replaced one belongs to a connection the hub has moved off
+   private static boolean isClosed(Session session) {
+      HubSession hubSession = (HubSession) session;
+      return hubSession.isRevoked() || hubSession.isReplaced();
+   }
+
    private void handleMetricsMessage(JsonObject metrics, String placeId, ClientToken token) {
+      String hub = token.getRepresentation();
       long ts = metrics.get("ts").getAsLong();
       if (System.currentTimeMillis() > (ts + HUB_METRICS_VALIDITY_TIME_MS)) {
-         logger.info("discarding metrics message from hub that is too old: timestamp={}, hub={}", ts, token.getRepresentation());
+         metricsNotices.info(logger, hub + " old", "discarding metrics message from hub that is too old: timestamp={}, hub={}", ts, hub);
          return;
       }
 
+      // the hub chooses the type
       String type = metrics.get("mt").getAsString();
       if (StringUtils.isBlank(type)) {
-         logger.info("discarding unknown metrics message from hub: type={}, hub={}", type, token.getRepresentation());
+         metricsNotices.info(logger, hub + " type", "discarding unknown metrics message from hub: type={}, hub={}", LogThrottle.clean(type), hub);
          return;
       }
 
@@ -208,7 +226,7 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          handleAggregatedMetricsReport(metrics, placeId, token, ts);
          break;
       default:
-         logger.info("discarding unknown metrics message from hub: type={}, hub={}", type, token.getRepresentation());
+         metricsNotices.info(logger, hub + " type", "discarding unknown metrics message from hub: type={}, hub={}", LogThrottle.clean(type), hub);
          return;
       }
    }
