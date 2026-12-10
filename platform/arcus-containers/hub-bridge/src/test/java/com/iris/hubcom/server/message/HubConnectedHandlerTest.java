@@ -338,6 +338,38 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
+   public void reportsWhatTheHubOwnsOnConnectButNotWhatOnlyThePlatformSets() {
+      // before, the report carried the hub's claims, so services and clients other than the hub
+      // service, which strips them itself, saw e.g. the registration state the hub claimed
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.<String, Object>builder()
+            .put(HubCapability.ATTR_ID, HUB_ID)
+            .put(Capability.ATTR_ID, HUB_ID)
+            .put(HubCapability.ATTR_ACCOUNT, account.toString())
+            .put(HubCapability.ATTR_PLACE, storedPlace.toString())
+            .put(HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_ORPHANED)
+            .put(HubZwaveCapability.ATTR_FIRMWARE, "firmwares")
+            .build()));
+
+      verify(hubDao);
+      assertAuthorizedForStoredPlace();
+      PlatformMessage report = null;
+      for(PlatformMessage event : toPlatform.getValues()) {
+         if(Capability.EVENT_REPORT.equals(event.getMessageType())) {
+            report = event;
+         }
+      }
+      Map<String, Object> reported = report.getValue().getAttributes();
+      assertEquals("firmwares", reported.get(HubZwaveCapability.ATTR_FIRMWARE));
+      assertEquals("2.13.0", reported.get(HubAdvancedCapability.ATTR_AGENTVER));
+      for(String platformOwned : new String[] { HubCapability.ATTR_ID, Capability.ATTR_ID, HubCapability.ATTR_ACCOUNT, HubCapability.ATTR_PLACE, HubCapability.ATTR_REGISTRATIONSTATE }) {
+         assertFalse(platformOwned, reported.containsKey(platformOwned));
+      }
+   }
+
+   @Test
    public void authorizesARegisteredHubReportingItsAccountButNoPlaceForItsStoredPlace() {
       // before, its session was authorized for the place "null"
       HubDAO hubDao = daoFor(registeredHub(account, storedPlace), EasyMock.newCapture());

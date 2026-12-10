@@ -63,8 +63,9 @@ public final class PlatformOwnedHubAttributes {
          HubCapability.ATTR_ACCOUNT, Hub::getAccount,
          // the place the hub is sent devices and PIN hashes for, and reports for; set with the account
          HubCapability.ATTR_PLACE, Hub::getPlace,
-         // set by registration and by hub-bridge's handshake; ORPHANED stops the hub being registered,
-         // and REGISTERED is meant to come with an account and place
+         // set by registration and by hub-bridge's handshake; ORPHANED stops the hub being registered
+         // until its next connect makes it UNREGISTERED, and REGISTERED is meant to come with an account
+         // and place
          HubCapability.ATTR_REGISTRATIONSTATE, Hub::getRegistrationState
    );
 

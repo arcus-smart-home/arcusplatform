@@ -307,8 +307,9 @@ public class HubEventListener
       }
 
       if(HubCapability.REGISTRATIONSTATE_REGISTERED.equals(value.getAttributes().get(HubCapability.ATTR_REGISTRATIONSTATE))) {
-         // if the hub has just been registered, then its partition changes and we need to stop tracking here;
-         // the registration handler saved the account and place before sending this
+         // The registration handlers send this once they've saved the account and place: the hub's
+         // partition changes, so this stops tracking it here. A hub can send one too. Nothing in it is
+         // saved, so the only effect is that the hub isn't tracked here until hub-bridge's next heartbeat.
          hubRegistry.remove(hubId);
       }
       else {

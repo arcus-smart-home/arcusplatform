@@ -296,7 +296,7 @@ public class TestHubEventListener extends IrisMockTestCase {
 
    @Test
    public void testValueChangeCannotOrphanTheHub() throws Exception {
-      // ORPHANED would stop the hub being registered again
+      // ORPHANED would stop the hub being registered until its next connect
       hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
       expectGetHubByIdAndReturn(hub);
       replay();
@@ -305,6 +305,31 @@ public class TestHubEventListener extends IrisMockTestCase {
             MessageBody.buildMessage(
                   Capability.EVENT_VALUE_CHANGE,
                   ImmutableMap.of(HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_ORPHANED)
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testRegisteredValueChangeFromTheHubOnlyStopsTrackingIt() throws Exception {
+      // the registration handlers send this after saving the account and place; a hub can send one
+      // too, and nothing in it is saved
+      expectGetHubByIdAndReturn(hub);
+      EasyMock.expect(mockRegistry.remove(hubId)).andReturn(true);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(
+                        HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED,
+                        HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+                        HubCapability.ATTR_PLACE, UUID.randomUUID().toString(),
+                        HubAdvancedCapability.ATTR_AGENTVER, "1.0.97"
+                  )
             ),
             Address.hubService(hubId, "hub")
       ));
