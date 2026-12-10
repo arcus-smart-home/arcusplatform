@@ -36,6 +36,7 @@ import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.client.ClientFactory;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.RequestAuthorizer;
+import com.iris.bridge.server.http.RequestLog;
 import com.iris.bridge.server.netty.Authenticator;
 
 @Singleton
@@ -60,7 +61,7 @@ public class SessionAuth implements RequestAuthorizer {
       try(Timer.Context timerContext = metrics.startAuthorizationTimer()) {
          Client client = factory.get(ctx.channel());
          if (client == null) {
-         	logger.error("Unable to retrieve client from channel for request {}", req);
+         	logger.error("Unable to retrieve client from channel for request {}", RequestLog.describe(req));
          	return false;
          }
          if(client.isAuthenticated()) {
@@ -71,7 +72,7 @@ public class SessionAuth implements RequestAuthorizer {
          }
          else {
             metrics.incAuthorizationFailedCounter();
-            logger.debug("The client is not authenticated for request: {}", req);
+            logger.debug("The client is not authenticated for request: {}", RequestLog.describe(req));
             return false;
          }
       }
@@ -79,7 +80,7 @@ public class SessionAuth implements RequestAuthorizer {
 
    @Override
    public boolean handleFailedAuth(ChannelHandlerContext ctx, FullHttpRequest req) {
-   	logger.debug("Handling failed auth for request: {}", req);
+   	logger.debug("Handling failed auth for request: {}", RequestLog.describe(req));
       DefaultFullHttpResponse resp = new DefaultFullHttpResponse(HTTP_1_1, UNAUTHORIZED);
       DefaultCookie nettyCookie = authenticator.expireCookie();
       resp.headers().set(HttpHeaders.Names.SET_COOKIE, ServerCookieEncoder.STRICT.encode(nettyCookie));

@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import com.iris.bridge.server.http.HttpException;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.RequestAuthorizer;
+import com.iris.bridge.server.http.RequestLog;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.FullHttpRequest;
@@ -43,15 +44,15 @@ public abstract class BaseAsyncHttpResource extends RequestHandlerImpl {
    @Override
    public void handleRequest(FullHttpRequest req, ChannelHandlerContext ctx) throws Exception {
       if (!authorizer.isAuthorized(ctx, req)) {
-      	logger.warn("Authorization failed for request {}", req);
+      	logger.warn("Authorization failed for request {}", RequestLog.describe(req));
          if (!authorizer.handleFailedAuth(ctx, req))  {
-         	logger.error("Failed to handle authorization failure for request {}", req);
+         	logger.error("Failed to handle authorization failure for request {}", RequestLog.describe(req));
             throw new HttpException(HttpResponseStatus.FORBIDDEN.code());
          }
          return;
       }
 
-      logger.debug("Handling request for [{} {}]", req.getMethod(), req.getUri());
+      logger.debug("Handling request for [{} {}]", req.getMethod(), RequestLog.uri(req.uri()));
 
       /*
        * This call prevents an "io.netty.util.IllegalReferenceCountException: refCnt: 0" when we try to read the content
