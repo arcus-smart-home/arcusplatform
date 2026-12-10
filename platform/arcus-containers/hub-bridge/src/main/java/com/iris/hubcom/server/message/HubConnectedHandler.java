@@ -125,18 +125,26 @@ public class HubConnectedHandler extends DirectMessageHandler {
       HubSession hubSession = (HubSession) session;
       // the hub the session's client certificate names; everything below reads and writes only its row
       String hubId = hubSession.getHubId();
+      // The agent sends one connect per connection. Handlers run concurrently, so a second one would
+      // race the first, and could leave the session authorized for a place its row no longer has.
+      // It is refused before anything is read, and the session closed; the hub's next connection is
+      // handled from the start.
+      if(!hubSession.firstConnect()) {
+         repeatedConnectWarnings.warn(log, hubId, "Closing session for hub [{}]: it sent a second connect", hubId);
+         hubSession.revoke(CLOSE_REFUSED);
+         return;
+      }
       if(!isFromSessionHub(hubId, msg)) {
          hubSession.revoke(CLOSE_REFUSED);
          return;
       }
 
-      // A working agent sends one connect per connection, but nothing stops a hub sending another.
-      // One that doesn't authorize the hub mustn't leave it acting for the place an earlier one
-      // authorized it for: its row may have moved or gone since. So the session is closed, and the
-      // hub's next connection is handled from the start.
+      // A session can be authorized before its connect is handled, by an answer to a registration
+      // the platform sent. A connect that doesn't authorize the hub mustn't leave it acting for that
+      // place, so the session is closed.
       boolean wasAuthorized = hubSession.getState() == State.AUTHORIZED;
       if(!connect(hubSession, hubId, msg) && wasAuthorized) {
-         repeatedConnectWarnings.warn(log, hubId, "Closing session for hub [{}]: a repeated connect didn't authorize it again", hubId);
+         repeatedConnectWarnings.warn(log, hubId, "Closing session for hub [{}]: its connect didn't authorize it", hubId);
          hubSession.revoke(CLOSE_REFUSED);
       }
    }

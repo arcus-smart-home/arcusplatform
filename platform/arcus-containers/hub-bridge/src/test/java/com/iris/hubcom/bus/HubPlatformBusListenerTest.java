@@ -31,6 +31,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.google.common.base.Predicates;
+import com.google.common.collect.ImmutableMap;
 import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.metrics.BridgeMetrics;
 import com.iris.bridge.server.client.ClientFactory;
@@ -39,9 +40,11 @@ import com.iris.hubcom.authz.DefaultHubMessageFilterImpl;
 import com.iris.hubcom.server.session.HubClientToken;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
+import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.json.JSON;
 import com.iris.messages.HubMessage;
 import com.iris.messages.MessageBody;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
@@ -69,6 +72,7 @@ public class HubPlatformBusListenerTest {
    private EmbeddedChannel channel;
    private SessionRegistry registry;
    private HubSession session;
+   private DefaultHubMessageFilterImpl filter;
    private HubPlatformBusListener listener;
 
    @Before
@@ -84,9 +88,8 @@ public class HubPlatformBusListenerTest {
       expect(registry.getClientFactory()).andReturn(clients).anyTimes();
       PlatformBusService bus = createNiceMock(PlatformBusService.class);
       replay(clients, bus);
-      listener = new HubPlatformBusListener(
-            new DefaultHubMessageFilterImpl(HUB_SERVICE::equals, Predicates.alwaysFalse(), bus),
-            registry);
+      filter = new DefaultHubMessageFilterImpl(HUB_SERVICE::equals, Predicates.alwaysFalse(), bus);
+      listener = new HubPlatformBusListener(filter, registry);
    }
 
    @Test
@@ -201,6 +204,61 @@ public class HubPlatformBusListenerTest {
       assertNull(channel.readOutbound());
       assertTrue(channel.isOpen());
       assertEquals(State.AUTHORIZED, session.getState());
+   }
+
+   @Test
+   public void marksTheSessionAsRegisteringWhenItForwardsTheHubServicesRegistration() {
+      // the filter only lets through an answer to a registration that was sent
+      replay(registry);
+      unregistered();
+
+      listener.onMessage(session.getClientToken(), registration(HUB_SERVICE));
+
+      assertEquals(MessageConstants.MSG_HUB_REGISTERED_REQUEST, platformMessage(channel.readOutbound()).getMessageType());
+      assertEquals(State.PENDING_REG_ACK, session.getState());
+      assertEquals(UnauthorizedReason.REGISTERING, session.getUnauthReason());
+      assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+      assertEquals(State.REGISTERED, session.getState());
+   }
+
+   @Test
+   public void doesNotMarkTheSessionForARegistrationFromAnotherSender() {
+      // a service may leave out the place header, so this reaches the hub, but isn't a registration
+      replay(registry);
+      unregistered();
+      PlatformMessage fromAnotherService = PlatformMessage.buildMessage(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_REQUEST, ImmutableMap.of()), Address.platformService("subs"), HUB)
+            .create();
+
+      listener.onMessage(session.getClientToken(), fromAnotherService);
+
+      assertEquals(State.CONNECTED, session.getState());
+      assertFalse(filter.acceptFromHub(session, registrationAnswer()));
+   }
+
+   // a connected hub that isn't registered, waiting for the account owner to register it
+   private void unregistered() {
+      session.setActivePlace(null);
+      session.setUnauthReason(UnauthorizedReason.UNREGISTERED);
+      session.setState(State.CONNECTED);
+   }
+
+   // as AbstractRegisterHubHandler sends it
+   private PlatformMessage registration(Address from) {
+      return PlatformMessage.buildMessage(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_REQUEST, ImmutableMap.of(
+                  HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+                  HubCapability.ATTR_PLACE, placeId.toString())),
+            from,
+            HUB)
+            .withPlaceId(placeId)
+            .create();
+   }
+
+   private static PlatformMessage registrationAnswer() {
+      return PlatformMessage.buildMessage(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_RESPONSE, ImmutableMap.of()), HUB, HUB_SERVICE)
+            .create();
    }
 
    // as HubDeleteHandler sends it

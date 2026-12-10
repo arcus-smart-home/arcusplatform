@@ -58,6 +58,7 @@ public class HubSession extends DefaultSessionImpl {
    private final AtomicBoolean sourceMismatchWarned = new AtomicBoolean(false);
    private final AtomicBoolean revoked = new AtomicBoolean(false);
    private final AtomicBoolean disconnected = new AtomicBoolean(false);
+   private final AtomicBoolean connectSeen = new AtomicBoolean(false);
 
    /**
     * @param channel
@@ -86,6 +87,13 @@ public class HubSession extends DefaultSessionImpl {
       }
       Session current = registry.getSession(getClientToken());
       return current != null && current != this;
+   }
+
+   /**
+    * True the first time this is called. The agent sends one connect event per connection.
+    */
+   public boolean firstConnect() {
+      return connectSeen.compareAndSet(false, true);
    }
 
    /**
