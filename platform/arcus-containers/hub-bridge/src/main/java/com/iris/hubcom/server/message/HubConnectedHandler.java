@@ -57,6 +57,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
    public static final String INCORRECT_ACCOUNT_CODE = "error.hub.incorrectaccount";
    public static final String INCORRECT_ACCOUNT_MSG = "Reported incorrect account.";
+   public static final String INCORRECT_PLACE_CODE = "error.hub.incorrectplace";
+   public static final String INCORRECT_PLACE_MSG = "Reported incorrect place.";
    public static final String DEFAULT_HUB_NAME = "Smart Hub";
    // WebSocket close status for a policy violation
    static final int CLOSE_REFUSED = 1008;
@@ -185,13 +187,15 @@ public class HubConnectedHandler extends DirectMessageHandler {
          verifyHub(session, persistedHub, incomingHub, msg.getCorrelationId(), isBelowMinimumFirmwareVersion, hubConnectedEvent);
       }
 
-      // at this point we have a hub record so we can associate it with the proper partition
+      // at this point we have a hub record so we can associate it with the proper partition: its
+      // row's place, never the one the hub reported (a new row has none)
+      UUID placeId = persistedHub == null ? null : persistedHub.getPlace();
       PlatformPartition partition = null;
-      if(incomingHub.getPlace() == null) {
-         partition = partitioner.getPartitionForHubId(incomingHub.getId());
+      if(placeId == null) {
+         partition = partitioner.getPartitionForHubId(hubId);
       }
       else {
-         partition = partitioner.getPartitionForPlaceId(incomingHub.getPlace());
+         partition = partitioner.getPartitionForPlaceId(placeId);
       }
       ((HubSession) session).setPartition(partition);
    }
@@ -316,19 +320,35 @@ public class HubConnectedHandler extends DirectMessageHandler {
          sendHubRegistered(session, incomingHub.getId(), persistedHub.getAccount(), persistedHub.getPlace());
 
       }
-      else if(Objects.equals(persistedHub.getAccount(), incomingHub.getAccount())) {
-         notifyAuthorized(session, incomingHub, correlationId, changes, evt);
+      else if(!Objects.equals(persistedHub.getAccount(), incomingHub.getAccount())) {
+         refuse(session, incomingHub, correlationId, INCORRECT_ACCOUNT_CODE, INCORRECT_ACCOUNT_MSG);
+      }
+      // An authorized session acts for its place: hub-bridge stamps that place on everything the hub
+      // sends and delivers that place's messages to it. So it is the row's place, never the reported
+      // one. A hub reporting another place in the same account, e.g. after restoring a backup from
+      // that place's hub, holds that place's devices, PIN hashes and alarm settings, so it is refused
+      // like a hub reporting another account. Re-sending its registration wouldn't correct it: the
+      // agent rejects a registration, without answering, once it has an account.
+      else if(incomingHub.getPlace() != null && !Objects.equals(persistedHub.getPlace(), incomingHub.getPlace())) {
+         log.warn("Not authorizing hub [{}]: it reported place [{}] but is registered at [{}]", persistedHub.getId(), incomingHub.getPlace(), persistedHub.getPlace());
+         refuse(session, incomingHub, correlationId, INCORRECT_PLACE_CODE, INCORRECT_PLACE_MSG);
       }
       else {
-         updateUnauthorizedReason(session, UnauthorizedReason.INVALID_ACCOUNT);
-         sendToHub(session, PlatformMessage.buildMessage(
-               Errors.fromCode(INCORRECT_ACCOUNT_CODE, INCORRECT_ACCOUNT_MSG),
-               Address.platformService(PlatformConstants.SERVICE_HUB),
-               Address.fromString(incomingHub.getAddress()))
-               .withCorrelationId(correlationId)
-               .withPlaceId(incomingHub.getPlace())
-               .create());
+         notifyAuthorized(session, persistedHub, correlationId, changes, evt);
       }
+   }
+
+   // doesn't authorize the hub, so the agent reconnects after a while; a session an earlier connect
+   // authorized keeps its row's place
+   private void refuse(Session session, Hub incomingHub, String correlationId, String code, String message) {
+      updateUnauthorizedReason(session, UnauthorizedReason.INVALID_ACCOUNT);
+      sendToHub(session, PlatformMessage.buildMessage(
+            Errors.fromCode(code, message),
+            Address.platformService(PlatformConstants.SERVICE_HUB),
+            Address.fromString(incomingHub.getAddress()))
+            .withCorrelationId(correlationId)
+            .withPlaceId(incomingHub.getPlace())
+            .create());
    }
 
    private <V> V updateIfChanged(V persistedValue, V incomingValue, String attribute, Map<String, Object> changes) {
@@ -357,6 +377,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
             .create());
    }
 
+   // hub is the hub's row, so the session, and the events sent for it, get the row's place
    private void notifyAuthorized(Session session, Hub hub, String correlationId, Map<String, Object> changes, MessageBody evt) {
       Address hubAddress = Address.fromString(hub.getAddress());
       authorized(session, hub, correlationId);
