@@ -22,11 +22,11 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.builder.ToStringBuilder;
 
 import com.iris.io.json.JSON;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.Redaction;
 import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.type.EmailRecipient;
 
@@ -115,13 +115,36 @@ public class Notification {
         deliveryAttempts++;
     }
 
+    /**
+     * Prints the notification for a log. Parameter values are left out because they carry password reset
+     * tokens, email verification tokens and invitation codes; so are the custom message, the delivery
+     * endpoint (a push token, phone number or email address) and the email recipient. A field that is set
+     * prints as {@value Redaction#REDACTED}.
+     */
     @Override
     public String toString() {
-        return ToStringBuilder.reflectionToString(this);
+        return "Notification [method=" + method
+              + ", priority=" + priority
+              + ", placeId=" + placeId
+              + ", personId=" + personId
+              + ", messageKey=" + messageKey
+              + ", messageParams=" + (messageParams == null ? null : messageParams.keySet())
+              + ", customMessage=" + redacted(customMessage)
+              + ", deliveryEndpoint=" + redacted(deliveryEndpoint)
+              + ", emailRecipient=" + redacted(emailRecipient)
+              + ", deliveryAttempts=" + deliveryAttempts
+              + ", txTimestamp=" + txTimestamp
+              + ", rxTimestamp=" + rxTimestamp
+              + ", timeToLive=" + timeToLive
+              + "]";
     }
 
     public String toJsonString() {
         return JSON.toJson(this);
+    }
+
+    private static String redacted(Object value) {
+        return value == null ? null : Redaction.REDACTED;
     }
 
     public static Notification fromJsonString(String json) {

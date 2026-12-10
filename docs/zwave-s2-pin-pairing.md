@@ -287,8 +287,10 @@ Logging:
 
 - `MessageBody.toString()` prints `<redacted>` for the attributes of
   `hubzwave:S2PinRequired`, `hubzwave:SubmitS2Pin`, `subpairing:SubmitS2Pin`
-  and `subpairing:GetS2PinRequestResponse`. Every log line that prints a
-  `MessageBody`, a `PlatformMessage` or the bridges' `com.iris.messages.ClientMessage`
+  and `subpairing:GetS2PinRequestResponse` (the list, and the rules that
+  hide other secrets by attribute name, are in `com.iris.messages.Redaction`).
+  Every log line that prints a `MessageBody`, a `PlatformMessage` or the
+  bridges' `com.iris.messages.ClientMessage`
   goes through it, on the platform and on the hub. The JVM client library
   (`com.iris.client`, used by Oculus) has its own message classes and is not
   covered. `MessageBodySecretsTest` builds each one through
