@@ -21,6 +21,7 @@ package com.iris.hubcom.server.session;
 import io.netty.channel.Channel;
 
 import java.util.Date;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.Nullable;
@@ -175,12 +176,32 @@ public class HubSession extends DefaultSessionImpl {
     * ignores it if a newer session has replaced this one.
     */
    public void revoke(int closeStatus) {
+      revoke(closeStatus, 0, TimeUnit.MILLISECONDS);
+   }
+
+   /**
+    * As {@link #revoke(int)}, but the socket is closed only after the given delay, unless the hub
+    * closes it first. The session is refused at once and drops out of hub-bridge's heartbeat; it
+    * leaves the registry when the socket closes. (Destroying it at once would drop its reference to
+    * the socket, and the next frame from the hub would then close the socket with an error.)
+    */
+   public void revoke(int closeStatus, long closeAfter, TimeUnit unit) {
       if(!revoked.compareAndSet(false, true)) {
          return;
       }
       this.state = State.CONNECTED;
       this.lastStateChange = new Date();
       this.unauthReason = UnauthorizedReason.REVOKED;
+      if(closeAfter <= 0) {
+         close(closeStatus);
+      }
+      else {
+         getChannel().eventLoop().schedule(() -> close(closeStatus), closeAfter, unit);
+      }
+   }
+
+   // also safe once the socket has closed by itself and the session was destroyed then
+   private void close(int closeStatus) {
       disconnect(closeStatus);
       destroy();
       setActivePlace(null);

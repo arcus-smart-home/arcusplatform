@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.easymock.Capture;
@@ -58,7 +59,10 @@ import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.HubConnectionCapability;
 import com.iris.platform.hub.registration.HubRegistrationRegistry;
+import com.iris.platform.hubbridge.HeartbeatMessage;
+import com.iris.platform.partition.DefaultPartition;
 import com.iris.platform.partition.Partitioner;
+import com.iris.platform.partition.PlatformPartition;
 import com.iris.population.PlacePopulationCacheManager;
 
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -75,6 +79,9 @@ public class HubSessionRevokeTest {
    // what the connection-state listener broadcasts
    private final Capture<PlatformMessage> broadcasts = EasyMock.newCapture(CaptureType.ALL);
    private final AtomicInteger offline = new AtomicInteger();
+   private static final PlatformPartition PARTITION = new DefaultPartition(0);
+   // what hub-bridge's heartbeat sends
+   private final Capture<PlatformMessage> heartbeats = EasyMock.newCapture(CaptureType.ALL);
 
    private HubSessionRegistry registry;
    private HubSessionFactory factory;
@@ -86,6 +93,8 @@ public class HubSessionRevokeTest {
       expect(bus.send(capture(broadcasts))).andReturn(null).anyTimes();
       Partitioner partitioner = createNiceMock(Partitioner.class);
       expect(partitioner.getMemberId()).andReturn(0).anyTimes();
+      expect(partitioner.getPartitionCount()).andReturn(1).anyTimes();
+      expect(partitioner.getPartitionById(EasyMock.anyInt())).andReturn(PARTITION).anyTimes();
       HubRegistrationRegistry registrations = createNiceMock(HubRegistrationRegistry.class);
       registrations.offline(HUB_ID);
       expectLastCall().andAnswer(() -> {
@@ -96,6 +105,7 @@ public class HubSessionRevokeTest {
       PlacePopulationCacheManager populations = createNiceMock(PlacePopulationCacheManager.class);
       ClientFactory clients = createNiceMock(ClientFactory.class);
       IntraServiceMessageBus intraService = createNiceMock(IntraServiceMessageBus.class);
+      expect(intraService.send(EasyMock.anyObject(PlatformPartition.class), capture(heartbeats))).andReturn(null).anyTimes();
       PlatformBusService platformBus = createNiceMock(PlatformBusService.class);
       replay(bus, partitioner, registrations, places, populations, clients, intraService, platformBus);
 
@@ -127,6 +137,48 @@ public class HubSessionRevokeTest {
       assertNull(registry.getSession(session.getClientToken()));
       assertFalse(channel.isOpen());
       assertFalse(filter.acceptFromHub(session, report()));
+   }
+
+   @Test
+   public void aDelayedCloseTellsThePlatformOnceThatTheHubDisconnected() {
+      // a deregistered hub's socket is closed after a delay, and the hub usually closes it first
+      EmbeddedChannel channel = new EmbeddedChannel();
+      channel.freezeTime();
+      HubSession session = authorized(connect(channel));
+      broadcasts.reset();
+
+      session.revoke(1000, 3, TimeUnit.MINUTES);
+      assertTrue(channel.isOpen());
+      assertSame("still registered until the socket closes", session, registry.getSession(session.getClientToken()));
+      assertFalse(filter.acceptFromHub(session, report()));
+      // as BaseWebSocketServerHandler does when the hub closes the socket
+      session.destroy();
+      channel.advanceTimeBy(3, TimeUnit.MINUTES);
+      channel.runScheduledPendingTasks();
+
+      List<PlatformMessage> heard = heard();
+      assertEquals("only the disconnect: " + heard, 1, heard.size());
+      assertEquals(HubCapability.HubDisconnectedEvent.NAME, heard.get(0).getMessageType());
+      assertEquals(placeId, heard.get(0).getPlaceId());
+      assertEquals(1, offline.get());
+      assertNull(registry.getSession(session.getClientToken()));
+      assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void aRevokedSessionIsLeftOutOfTheHeartbeat() {
+      // still registered while its socket stays open, but the platform mustn't think the hub connected
+      EmbeddedChannel channel = new EmbeddedChannel();
+      HubSession session = authorized(connect(channel));
+      session.setPartition(PARTITION);
+      registry.heartbeat();
+      assertEquals(Collections.singleton(HUB_ID), HeartbeatMessage.getConnectedHubIds(heartbeats.getValue().getValue().getAttributes()));
+      heartbeats.reset();
+
+      session.revoke(1000, 3, TimeUnit.MINUTES);
+      registry.heartbeat();
+
+      assertFalse("no hubs connected, so no heartbeat", heartbeats.hasCaptured());
    }
 
    @Test
