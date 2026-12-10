@@ -71,8 +71,9 @@ public final class LogThrottle {
    }
 
    /**
-    * A value a peer sent, safe to log: at most {@link #MAX_VALUE_LENGTH} characters, with line breaks
-    * and other control characters replaced by '?', so it can't start a log line of its own.
+    * A value a peer sent, safe to log: at most {@link #MAX_VALUE_LENGTH} characters, with line breaks,
+    * other control characters and format characters (bidi overrides and isolates, zero-width
+    * characters) replaced by '?', so it can't start a log line of its own or reorder how one reads.
     */
    public static String clean(@Nullable Object value) {
       if(value == null) {
@@ -81,12 +82,20 @@ public final class LogThrottle {
       String text = value.toString();
       boolean truncated = text.length() > MAX_VALUE_LENGTH;
       int length = truncated ? MAX_VALUE_LENGTH : text.length();
+      if(truncated && Character.isHighSurrogate(text.charAt(length - 1))) {
+         // don't cut a character in two
+         length--;
+      }
       StringBuilder cleaned = new StringBuilder(length + 3);
       for(int i = 0; i < length; i++) {
          char c = text.charAt(i);
          int type = Character.getType(c);
-         boolean breaks = Character.isISOControl(c) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
-         cleaned.append(breaks ? '?' : c);
+         boolean unsafe =
+               Character.isISOControl(c) ||
+               type == Character.LINE_SEPARATOR ||
+               type == Character.PARAGRAPH_SEPARATOR ||
+               type == Character.FORMAT;
+         cleaned.append(unsafe ? '?' : c);
       }
       if(truncated) {
          cleaned.append("...");

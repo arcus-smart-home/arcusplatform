@@ -509,6 +509,38 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
+   public void closesAnAuthorizedSessionWhenHandlingItsConnectFails() {
+      // and the warning, once an hour per hub, has the source's service name, which the hub chose,
+      // and the error cleaned
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andThrow(new IllegalStateException("bad\r\n2026-12-10 WARN forged")).times(2);
+      replay(hubDao);
+      HubConnectedHandler handler = handler(hubDao);
+      PlatformMessage connect = connected(Address.hubService(HUB_ID, "hub\r\n2026-12-10 WARN forged"), ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString()));
+
+      List<ILoggingEvent> logged = logged(() -> {
+         handler.handle(authenticatedSession(State.AUTHORIZED), connect);
+         handler.handle(authenticatedSession(State.AUTHORIZED), connect);
+      });
+
+      verify(hubDao);
+      assertEquals(1002, closed.getValue().intValue());
+      List<ILoggingEvent> warnings = new ArrayList<>();
+      for(ILoggingEvent event : logged) {
+         if(event.getLevel() == Level.WARN) {
+            warnings.add(event);
+         }
+      }
+      assertEquals(1, warnings.size());
+      String message = warnings.get(0).getFormattedMessage();
+      assertTrue(message, message.startsWith("Error processing connection for hub [" + HUB_ID + "]"));
+      assertFalse(message, message.contains("\r") || message.contains("\n"));
+      assertTrue(message, message.contains("forged"));
+   }
+
+   @Test
    public void refusesASecondConnectBeforeReadingAnything() {
       // the agent sends one per connection, and a second one would race the first
       firstConnect = false;

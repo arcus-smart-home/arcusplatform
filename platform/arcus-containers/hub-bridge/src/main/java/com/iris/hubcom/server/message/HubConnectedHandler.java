@@ -78,6 +78,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
    private final LogThrottle refusedHubWarnings = new LogThrottle(1, TimeUnit.HOURS);
    private final LogThrottle refusedPlaceWarnings = new LogThrottle(1, TimeUnit.HOURS);
    private final LogThrottle repeatedConnectWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle errorWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle firmwareWarnings = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject(optional = true)
    @Named("hub.auto_deregister")
@@ -116,7 +118,10 @@ public class HubConnectedHandler extends DirectMessageHandler {
          onConnected(session, msg);
       }
       catch(Exception e) {
-         log.warn("Error processing connection for hub [{}], closing session", msg.getSource(), e);
+         // the source's service name and the exception's message can hold what the hub sent
+         String hubId = ((HubSession) session).getHubId();
+         errorWarnings.warn(log, hubId, "Error processing connection for hub [{}] from [{}], closing session: {}", hubId, LogThrottle.clean(msg.getSource()), LogThrottle.clean(e));
+         log.debug("Error processing connection for hub [{}]", hubId, e);
          ((HubSession) session).revoke(1002);
       }
    }
@@ -183,7 +188,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
          updateUnauthorizedReason(session, UnauthorizedReason.BELOW_MIN_FW);
       }
       if (isBelowMinimumFirmwareVersion && persistedHub == null) {
-         log.info("Not saving hub [{}] because it is below min version and has not yet been registered", msg.getSource());
+         log.info("Not saving hub [{}] because it is below min version and has not yet been registered", hubId);
          return false;
       }
 
@@ -269,7 +274,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
             LogThrottle.clean(hardwareVersion), LogThrottle.clean(firmwareVersion), LogThrottle.clean(agentVersion));
 
       if (firmwareVersion == null || firmwareVersion.equalsIgnoreCase("unknown")) {
-         log.warn("Hub [{}] firmware version is unknown", hub.getId());
+         firmwareWarnings.warn(log, hub.getId(), "Hub [{}] firmware version is unknown", hub.getId());
          return false;
       }
 
