@@ -28,6 +28,7 @@ public class AuthzMetrics {
    private final Counter unauthorizedSupportRequest;
    private final Counter unauthorizedDisabled;
    private final Counter unauthorizedClientDestination;
+   private final Counter unauthorizedFirmwareUpdate;
 
    public AuthzMetrics() {
       this(IrisMetrics.metrics("bridge.authz"));
@@ -42,6 +43,11 @@ public class AuthzMetrics {
       unauthorizedSupportRequest = metrics.counter("unauthorized.supportrequest");
       unauthorizedDisabled = metrics.counter("unauthorized.disabled");
       unauthorizedClientDestination = metrics.counter("unauthorized.clientdestination");
+      unauthorizedFirmwareUpdate = metrics.counter("unauthorized.firmwareupdate");
+   }
+
+   public void onUnauthorizedFirmwareUpdate() {
+      unauthorizedFirmwareUpdate.inc();
    }
 
    public void onUnauthorizedDisabled() {

@@ -30,6 +30,7 @@ import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.DeviceOtaCapability;
+import com.iris.messages.capability.DoorLockCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
 import com.iris.security.apikey.ApiKeyPrincipal;
@@ -116,6 +117,22 @@ public class LayeredAuthorizerTest extends IrisTestCase {
             .getAttributes();
       assertFalse(allowed(key("*:*:*"), DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID())));
       assertFalse(allowed(key("devota:*:*"), DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID())));
+      for(String type : RoleAuthorizerScopeTest.INSTANCED_FIRMWARE_UPDATES) {
+         assertFalse(type, allowed(key("*:*:*"), type, update, Address.platformDriverAddress(UUID.randomUUID())));
+         assertFalse(type, allowed(key("devota:*:*"), type, update, Address.platformDriverAddress(UUID.randomUUID())));
+      }
+   }
+
+   // a driver handles base:SetAttributes:x as base:SetAttributes, so it needs the same write permission
+   // for each attribute, not just permission to run base methods
+   @Test
+   public void testInstancedSetAttributesNeedsWritePermissionForEachAttribute() {
+      AuthorizationContext key = key("swit:*:*", "base:x:*");
+      Map<String, Object> unlock = ImmutableMap.of(DoorLockCapability.ATTR_LOCKSTATE, DoorLockCapability.LOCKSTATE_UNLOCKED);
+      Address device = Address.platformDriverAddress(UUID.randomUUID());
+      assertFalse(allowed(key, Capability.CMD_SET_ATTRIBUTES, unlock, device));
+      assertFalse(allowed(key, Capability.CMD_SET_ATTRIBUTES + ":x", unlock, device));
+      assertTrue(allowed(key, Capability.CMD_SET_ATTRIBUTES + ":x", ImmutableMap.of("swit:state", "ON"), device));
    }
 
    @Test

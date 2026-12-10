@@ -81,7 +81,10 @@ public class RoleAuthorizer implements Authorizer {
       }
 
       // things that can bypass place header
-      switch(message.getMessageType()) {
+
+      // refused or limited to the owner, matched by the named type: a driver handles an instanced
+      // type such as devota:FirmwareUpdate:x as devota:FirmwareUpdate
+      switch(AuthzUtil.namedType(message.getMessageType())) {
 
       // not allowed
       case AccountCapability.IssueInvoiceRefundRequest.NAME:
@@ -93,12 +96,15 @@ public class RoleAuthorizer implements Authorizer {
       case PopulationService.RemovePlacesRequest.NAME:
       //// clients create accounts through /account/CreateAccount, which doesn't come through here
       case MessageConstants.MSG_CREATE_ACCOUNT:
-      //// the device installs whatever the URL in the request serves, fetched by the hub for ZigBee
-      //// devices. Only the place monitor subsystem sends these, with a URL from the firmware catalog
-      case DeviceOtaCapability.FirmwareUpdateRequest.NAME:
    		this.metrics.onUnauthorizedSupport();
          return deny("supportrequest", placeId, null, message);
-      
+
+      // the device installs whatever the URL in the request serves, fetched by the hub for ZigBee
+      // devices. Only the place monitor subsystem sends these, with a URL from the firmware catalog
+      case DeviceOtaCapability.FirmwareUpdateRequest.NAME:
+         this.metrics.onUnauthorizedFirmwareUpdate();
+         return deny("firmwareupdate", placeId, null, message);
+
       // requires owner
       //// billing
       case AccountCapability.AddPlaceRequest.NAME:
@@ -125,6 +131,10 @@ public class RoleAuthorizer implements Authorizer {
             this.metrics.onUnauthorizedNonAccountHolder();
             return deny("notowner", placeId, targetPlace, message);
          }
+      }
+
+      // let through, matched exactly so an instanced type can't use them to skip the place header
+      switch(message.getMessageType()) {
 
       // open to anyone
       case PlaceService.ValidateAddressRequest.NAME:
@@ -167,7 +177,7 @@ public class RoleAuthorizer implements Authorizer {
       
       // service requests
       if(message.getDestination().getId() == null || Address.ZERO_UUID.equals(message.getDestination().getId())) {
-      	switch(message.getMessageType()) {
+      	switch(AuthzUtil.namedType(message.getMessageType())) {
       	case RuleService.ListRulesRequest.NAME:
       	case SceneService.ListScenesRequest.NAME:
       	case SceneService.ListSceneTemplatesRequest.NAME:
@@ -222,7 +232,7 @@ public class RoleAuthorizer implements Authorizer {
 
       // the place is in the body, so the destination checks above don't cover it. a blank place
       // means the active place
-      if(PersonCapability.RemoveFromPlaceRequest.NAME.equals(message.getMessageType())) {
+      if(PersonCapability.RemoveFromPlaceRequest.NAME.equals(AuthzUtil.namedType(message.getMessageType()))) {
          String requestedPlaceId = PersonCapability.RemoveFromPlaceRequest.getPlaceId(message.getValue());
          UUID placeUuid = parsePlaceId(requestedPlaceId);
          if(placeUuid != null && !hasAccessToPlace(placeUuid, context)) {
@@ -277,7 +287,7 @@ public class RoleAuthorizer implements Authorizer {
    }
 
    private String extractPlaceId(String sessionPlaceId, PlatformMessage msg) {
-      switch(msg.getMessageType()) {
+      switch(AuthzUtil.namedType(msg.getMessageType())) {
       case PlaceCapability.DeleteRequest.NAME:
          return String.valueOf(msg.getDestination().getId());
       case AccountCapability.UpdateServicePlanRequest.NAME:

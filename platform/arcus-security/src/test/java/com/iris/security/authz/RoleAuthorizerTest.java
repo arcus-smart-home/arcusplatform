@@ -90,13 +90,28 @@ public class RoleAuthorizerTest {
 
    @Test
    public void testDeviceFirmwareUpdateDenied() {
-      metrics.onUnauthorizedSupport();
+      metrics.onUnauthorizedFirmwareUpdate();
       EasyMock.replay(metrics);
 
-      Map<String, Object> update = DeviceOtaCapability.FirmwareUpdateRequest.builder().withUrl("https://example.com/firmware.ota").build().getAttributes();
-      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, Address.platformDriverAddress(UUID.randomUUID()));
+      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), Address.platformDriverAddress(UUID.randomUUID()));
       assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
-      assertDenied("supportrequest", message, "activePlace=" + placeId);
+      assertDenied("firmwareupdate", message, "activePlace=" + placeId);
+      // the URL is the client's, so it stays out of the log
+      assertFalse(appender.list.get(0).getFormattedMessage().contains("example.com"));
+   }
+
+   @Test
+   public void testInstancedDeviceFirmwareUpdateDenied() {
+      metrics.onUnauthorizedFirmwareUpdate();
+      EasyMock.replay(metrics);
+
+      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x", firmwareUpdate(), Address.platformDriverAddress(UUID.randomUUID()));
+      assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
+      assertDenied("firmwareupdate", message, "activePlace=" + placeId);
+   }
+
+   private static Map<String, Object> firmwareUpdate() {
+      return DeviceOtaCapability.FirmwareUpdateRequest.builder().withUrl("https://example.com/firmware.ota").build().getAttributes();
    }
 
    @Test

@@ -263,6 +263,29 @@ public class RoleAuthorizerScopeTest {
       assertFalse(authorizer.isAuthorized(context, guestPlace.toString(), request(actor, DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), device())));
    }
 
+   // a driver falls back from an instanced type to the named handler, so these reach the same code
+   static final String[] INSTANCED_FIRMWARE_UPDATES = {
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x:y",
+   };
+
+   @Test
+   public void testNobodyCanUpdateADevicesFirmwareWithAnInstancedType() {
+      for(String type : INSTANCED_FIRMWARE_UPDATES) {
+         assertFalse(type, allowed(type, firmwareUpdate(), device()));
+         assertFalse(type, authorizer.isAuthorized(context, guestPlace.toString(), request(actor, type, firmwareUpdate(), device())));
+         assertFalse(type, authorizer.isAuthorized(keyContext, ownPlace.toString(), request(keyActor, type, firmwareUpdate(), device())));
+      }
+   }
+
+   // owner-only and platform-only requests are checked by their named type too
+   @Test
+   public void testInstancedTypesAreCheckedAsTheirNamedType() {
+      assertFalse(authorizer.isAuthorized(context, guestPlace.toString(), request(actor, PlaceCapability.DeleteRequest.NAME + ":x", ImmutableMap.of(), Address.platformService(guestPlace, PlaceCapability.NAMESPACE))));
+      assertFalse(allowed(PopulationService.AddPlacesRequest.NAME + ":x", Address.platformService(PopulationService.NAMESPACE)));
+   }
+
    @Test
    public void testOtherDeviceCommandsAreStillAllowed() {
       assertTrue(allowed(Capability.CMD_SET_ATTRIBUTES, ImmutableMap.of("swit:state", "ON"), device()));

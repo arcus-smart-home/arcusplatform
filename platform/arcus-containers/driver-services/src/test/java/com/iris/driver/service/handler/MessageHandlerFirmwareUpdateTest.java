@@ -15,7 +15,9 @@
  */
 package com.iris.driver.service.handler;
 
-import static org.junit.Assert.fail;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.UUID;
 
@@ -24,11 +26,15 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.codahale.metrics.Counter;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.Futures;
+import com.iris.device.attributes.AttributeMap;
+import com.iris.driver.DeviceDriver;
 import com.iris.driver.DeviceDriverContext;
 import com.iris.driver.service.executor.DriverExecutor;
 import com.iris.driver.service.executor.DriverExecutorRegistry;
+import com.iris.messages.ErrorEvent;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
@@ -37,25 +43,34 @@ import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.PlaceMonitorSubsystemCapability;
 import com.iris.messages.capability.SchedulerCapability;
 import com.iris.messages.capability.SwitchCapability;
-import com.iris.messages.errors.UnauthorizedRequestException;
+import com.iris.messages.errors.Errors;
 import com.iris.messages.services.PlatformConstants;
+import com.iris.metrics.IrisMetrics;
 
 /**
  * A device downloads the firmware from the URL in devota:FirmwareUpdate and installs it, so the
- * driver only gets one from the place monitor subsystem, which takes the URL from the platform's
- * firmware catalog. Clients are refused by the bridges' authorizer; this covers whatever relays a
- * request for them, such as a scheduled command, and any other sender.
+ * driver only gets one from the place monitor subsystem of the device's own place, which takes the
+ * URL from the platform's firmware catalog. Clients are refused by the bridges' authorizer; this
+ * covers whatever relays a request for them, such as a scheduled command, and any other sender.
  */
 public class MessageHandlerFirmwareUpdateTest {
+
+   private static final String[] INSTANCED = {
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x:y",
+   };
 
    private final UUID devicePlace = UUID.randomUUID();
    private final Address device = Address.platformDriverAddress(UUID.randomUUID());
    // parsed the way it arrives off the bus; PlatformSubsystemContext sends from the subsystem's address
    private final Address placeMonitor = Address.fromString("SERV:" + PlaceMonitorSubsystemCapability.NAMESPACE + ":" + devicePlace);
+   private final Counter refused = IrisMetrics.metrics("drivers").counter("refused.firmwareupdate");
 
    private DriverExecutorRegistry registry;
    private DriverExecutor executor;
    private DeviceDriverContext context;
+   private DeviceDriver driver;
    private MessageHandler handler;
 
    @Before
@@ -63,27 +78,35 @@ public class MessageHandlerFirmwareUpdateTest {
       registry = EasyMock.createMock(DriverExecutorRegistry.class);
       executor = EasyMock.createMock(DriverExecutor.class);
       context = EasyMock.createMock(DeviceDriverContext.class);
+      driver = EasyMock.createMock(DeviceDriver.class);
       handler = new MessageHandler(registry);
 
       EasyMock.expect(registry.loadConsumer(device)).andReturn(executor).anyTimes();
       EasyMock.expect(executor.context()).andReturn(context).anyTimes();
+      EasyMock.expect(executor.driver()).andReturn(driver).anyTimes();
       EasyMock.expect(context.getPlaceId()).andReturn(devicePlace).anyTimes();
+      EasyMock.expect(driver.getBaseAttributes()).andReturn(AttributeMap.newMap()).anyTimes();
    }
 
    @After
    public void tearDown() {
-      EasyMock.verify(registry, executor, context);
+      EasyMock.verify(registry, executor, context, driver);
    }
 
    private void replay() {
-      EasyMock.replay(registry, executor, context);
+      EasyMock.replay(registry, executor, context, driver);
    }
 
    private static MessageBody firmwareUpdate() {
-      return DeviceOtaCapability.FirmwareUpdateRequest.builder()
+      return firmwareUpdate(DeviceOtaCapability.FirmwareUpdateRequest.NAME);
+   }
+
+   private static MessageBody firmwareUpdate(String type) {
+      MessageBody update = DeviceOtaCapability.FirmwareUpdateRequest.builder()
             .withUrl("https://example.com/firmware.ota")
             .withPriority(DeviceOtaCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
             .build();
+      return MessageBody.buildMessage(type, update.getAttributes());
    }
 
    private PlatformMessage request(MessageBody body, Address source) {
@@ -96,14 +119,14 @@ public class MessageHandlerFirmwareUpdateTest {
                .create();
    }
 
+   // answered as not found, like a device at another place, without throwing, so the bus doesn't
+   // log the request and its URL again; the strict executor mock fails the test if the driver saw it
    private void assertRefused(PlatformMessage message) throws Exception {
-      try {
-         handler.handleMessage(message);
-         fail("expected a firmware update from " + message.getSource() + " to be refused");
-      }
-      catch(UnauthorizedRequestException e) {
-         // expected; the strict executor mock fails the test if the driver saw the message
-      }
+      long before = refused.getCount();
+      MessageBody response = handler.handleMessage(message);
+      assertTrue(message.getMessageType() + " from " + message.getSource() + " should be refused", response instanceof ErrorEvent);
+      assertEquals(Errors.CODE_NOT_FOUND, ((ErrorEvent) response).getCode());
+      assertEquals(before + 1, refused.getCount());
    }
 
    @Test
@@ -112,7 +135,13 @@ public class MessageHandlerFirmwareUpdateTest {
       EasyMock.expect(executor.fire(message)).andReturn(Futures.immediateFuture(null));
       replay();
 
-      handler.handleMessage(message);
+      assertNull(handler.handleMessage(message));
+   }
+
+   @Test
+   public void testFirmwareUpdateFromAnotherPlacesMonitorNeverReachesTheDriver() throws Exception {
+      replay();
+      assertRefused(request(firmwareUpdate(), Address.platformService(UUID.randomUUID(), PlaceMonitorSubsystemCapability.NAMESPACE)));
    }
 
    @Test
@@ -141,6 +170,27 @@ public class MessageHandlerFirmwareUpdateTest {
       assertRefused(request(firmwareUpdate(), Address.platformService(PlatformConstants.SERVICE_RULE)));
       assertRefused(request(firmwareUpdate(), Address.platformService(devicePlace, "subsecurity")));
       assertRefused(request(firmwareUpdate(), Address.hubService("ABC-1234", "hub")));
+   }
+
+   // the driver falls back from an instanced type to onFirmwareUpdate
+   @Test
+   public void testInstancedFirmwareUpdateNeverReachesTheDriver() throws Exception {
+      replay();
+      for(String type : INSTANCED) {
+         assertRefused(request(firmwareUpdate(type), Address.clientAddress("android", "1")));
+         assertRefused(request(firmwareUpdate(type), Address.platformService(UUID.randomUUID(), SchedulerCapability.NAMESPACE)));
+      }
+   }
+
+   // the device has no devota instance, so even the place monitor can't use one
+   @Test
+   public void testInstancedFirmwareUpdateFromThePlaceMonitorNeverReachesTheDriver() throws Exception {
+      replay();
+      for(String type : INSTANCED) {
+         MessageBody response = handler.handleMessage(request(firmwareUpdate(type), placeMonitor));
+         assertTrue(type, response instanceof ErrorEvent);
+         assertEquals(type, Errors.CODE_UNSUPPORTED_TYPE, ((ErrorEvent) response).getCode());
+      }
    }
 
    @Test

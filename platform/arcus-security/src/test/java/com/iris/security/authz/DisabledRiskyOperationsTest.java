@@ -176,6 +176,14 @@ public class DisabledRiskyOperationsTest {
       assertDisabledBy("login.delete", message(PersonCapability.DeleteLoginRequest.NAME, self));
    }
 
+   // an instance on the type doesn't change what the request does where the handler falls back to
+   // the named type, as drivers do
+   @Test
+   public void testInstancedTypesAreMatchedByTheirNamedType() {
+      assertDisabledBy("hub.delete", message(HubCapability.DeleteRequest.NAME + ":x", hub));
+      assertDisabledBy("email.change", message(Capability.CMD_SET_ATTRIBUTES + ":x", ImmutableMap.of(PersonCapability.ATTR_EMAIL, "new@example.com"), self));
+   }
+
    @Test
    public void testIsRiskyWhateverIsDisabled() {
       assertTrue(RiskyOperation.isRisky(emailChange()));
