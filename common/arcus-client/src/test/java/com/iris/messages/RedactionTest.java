@@ -1,0 +1,103 @@
+/*
+ * Copyright 2019 Arcus Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.iris.messages;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.junit.Test;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+
+public class RedactionTest {
+
+   @Test
+   public void testSecretNames() {
+      for(String name : Arrays.asList(
+            "password", "currentPassword", "newPassword", "secret", "clientSecret", "session", "sessionId",
+            "token", "emailVerificationToken", "billingToken", "mobiledevice:notificationToken",
+            "code", "inviteCode", "couponCode", "gateCode",
+            "pin", "pins", "key", "linkkey", "nwkkey", "installcode", "apikey", "credentials"
+      )) {
+         assertTrue(name, Redaction.isSecretName(name));
+      }
+   }
+
+   @Test
+   public void testNotSecretNames() {
+      for(String name : Arrays.asList(
+            "msgKey", "prefKey", "notificationKey", "alertkey", "keyId", "keypads", "keywords",
+            "nextToken", "tokenId", "tokenNum", "numPetTokensSupported",
+            "errorCode", "stateCode", "zipCode", "productCode", "modelcode", "degradedCode", "videoCodec", "easCodes",
+            "numPins", "numPinsSupported", "placesWithPin", "person:placesWithPin", "lastPINUsage", "s2PinRequestId",
+            "pingTime", "passkeyName", "deviceName", "placeId", "", null
+      )) {
+         assertFalse(String.valueOf(name), Redaction.isSecretName(name));
+      }
+   }
+
+   @Test
+   public void testWords() {
+      assertEquals(Arrays.asList("last", "pin", "usage"), Redaction.words("lastPINUsage"));
+      assertEquals(Arrays.asList("s2", "pin", "request", "id"), Redaction.words("s2PinRequestId"));
+      assertEquals(Arrays.asList("email", "verification", "token"), Redaction.words("emailVerificationToken"));
+      assertEquals(Arrays.asList("place", "zip", "code"), Redaction.words("_place.zipCode"));
+      assertEquals(Arrays.asList("pin"), Redaction.words("PIN"));
+   }
+
+   @Test
+   public void testUnchangedAttributesAreReturnedAsIs() {
+      Map<String, Object> attributes = ImmutableMap.<String, Object>of("name", "Porch", "levels", ImmutableList.of(1, 2));
+      assertSame(attributes, Redaction.attributesForLog("dev:Example", attributes));
+   }
+
+   @Test
+   public void testNestedSecretsAreHidden() {
+      Map<String, Object> attributes = ImmutableMap.<String, Object>of(
+            "people", ImmutableList.of(ImmutableMap.of("name", "Pat", "pin", "4321")),
+            "settings", ImmutableMap.of("wifi", ImmutableMap.of("key", "hunter2")));
+
+      String printed = String.valueOf(Redaction.attributesForLog("dev:Example", attributes));
+      assertFalse(printed, printed.contains("4321"));
+      assertFalse(printed, printed.contains("hunter2"));
+      assertTrue(printed, printed.contains("Pat"));
+      assertTrue(printed, printed.contains("pin=<redacted>"));
+   }
+
+   @Test
+   public void testNullsAndBooleansPrint() {
+      Map<String, Object> attributes = new HashMap<>();
+      attributes.put("token", null);
+      attributes.put("hasPin", true);
+      attributes.put("pin", false);
+      assertSame(attributes, Redaction.attributesForLog("dev:Example", attributes));
+   }
+
+   @Test
+   public void testMaskSecretValues() {
+      Map<String, String> params = ImmutableMap.of("token", "abc123", "deviceName", "Porch", "inviteCode", "XYZ");
+      assertEquals(
+            ImmutableMap.of("token", Redaction.REDACTED, "deviceName", "Porch", "inviteCode", Redaction.REDACTED),
+            Redaction.maskSecretValues(params));
+   }
+}
