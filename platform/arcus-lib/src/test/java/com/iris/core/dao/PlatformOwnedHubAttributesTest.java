@@ -98,6 +98,14 @@ public class PlatformOwnedHubAttributesTest {
    }
 
    @Test
+   public void namesWhatOnlyThePlatformSets() {
+      for(String name : new String[] { HubCapability.ATTR_ID, Capability.ATTR_ID, HubCapability.ATTR_ACCOUNT, HubCapability.ATTR_PLACE, HubCapability.ATTR_REGISTRATIONSTATE }) {
+         assertTrue(name, PlatformOwnedHubAttributes.isPlatformOwned(name));
+      }
+      assertFalse(PlatformOwnedHubAttributes.isPlatformOwned(HubAdvancedCapability.ATTR_OSVER));
+   }
+
+   @Test
    public void stripsBaseIdBecauseItAlsoSetsTheRowsId() {
       BeanAttributesTransformer<Hub> transformer = new ReflectiveBeanAttributesTransformer<Hub>(
             new DefinitionTransformCapabilityRegistry(ClasspathDefinitionRegistry.instance()),
