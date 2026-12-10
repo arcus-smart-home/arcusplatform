@@ -447,6 +447,8 @@ Behavior monitoring for elder care scenarios. Detects activity anomalies and gen
 
 **Key Feature:** Person authorization management — queues lock authorization operations to prevent overloading devices.
 
+**Removed people's codes** (`PinRemovals`): when a person loses access to the place, their entry in `authorizationByLock` stays `PENDING` on every lock that may hold their code until the lock confirms it is gone (`doorlock:PersonDeauthorized`, `doorlock:AllPinsCleared`, or a `doorlock:PinOperationFailed` with no slot). Unconfirmed removals are re-sent 5 min, 15 min, 1 h, 4 h, 12 h and 24 h after each attempt (6 attempts), then go to `ERROR` with a WARN and the `subsystem.doorsnlocks.pinremoval.stuck` metric; a failed clear that the driver stops tracking goes to `ERROR` straight away. After that the request is only re-sent when the lock reconnects or reports its codes, at most every 5 minutes. `SynchAuthorization` clears an `ERROR`. The records and the retry are kept in the `pinRemovals` and `pinRemovalRetry` subsystem variables, so they survive a restart.
+
 ---
 
 ### Presence
