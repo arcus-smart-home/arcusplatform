@@ -53,7 +53,9 @@ import com.iris.test.Modules;
 
 /**
  * Hub logs, configuration, debug dumps (the whole agent database among them), 4G and metrics
- * requests are for the platform only, even from a client at the hub's own place. Uses the
+ * requests are for the platform only, even from a client at the hub's own place. So is a
+ * firmware update: the hub installs whatever the URL in the request serves, and only hub-bridge
+ * sends one, when a hub connects below its target version. Uses the
  * shipped hub-bridge.properties through the real providers, so the configured list is what's
  * tested.
  */
@@ -68,6 +70,7 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
          HubCapability.ResetLogLevelsRequest.NAME,
          HubCapability.GetConfigRequest.NAME,
          HubCapability.SetConfigRequest.NAME,
+         HubAdvancedCapability.FirmwareUpdateRequest.NAME,
          HubDebugCapability.GetFilesRequest.NAME,
          HubDebugCapability.GetAgentDbRequest.NAME,
          HubDebugCapability.GetSyslogRequest.NAME,
@@ -89,6 +92,8 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
 
    private final String place = UUID.randomUUID().toString();
    private final Address client = Address.clientAddress("android", "1");
+   // api-bridge sessions (API keys) send from CLNT:api:<session>
+   private final Address apiClient = Address.clientAddress("api", "1");
 
    private InMemoryPlatformMessageBus bus;
    private HubMessageFilter filter;
@@ -143,6 +148,19 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
       }
    }
 
+   @Test
+   public void testApiKeySessionAtTheHubsPlaceCannotSendAdminOnlyRequests() {
+      for(String type: ADMIN_ONLY) {
+         assertFalse(type + " from an API key session should be refused", filter.acceptFromPlatform(session, request(type, apiClient)));
+
+         PlatformMessage response = bus.poll();
+         assertNotNull(type + " should be answered with an error", response);
+         assertEquals(ErrorEvent.MESSAGE_TYPE, response.getMessageType());
+         assertEquals(apiClient, response.getDestination());
+         assertNull(bus.poll());
+      }
+   }
+
    // the list applies even when there's no place header to compare
    @Test
    public void testServiceWithoutAPlaceHeaderCannotSendAdminOnlyRequests() {
@@ -174,6 +192,32 @@ public class HubAdminOnlyMessagesTest extends IrisTestCase {
          assertTrue(type + " from the hub service should be accepted", filter.acceptFromPlatform(session, request(type, Address.platformService(HubCapability.NAMESPACE))));
       }
       assertNull(bus.poll());
+   }
+
+   // what a person or API key with full permissions at the hub's place could send before
+   @Test
+   public void testFirmwareUpdateWithAUrlIsRefusedFromClientsAndAcceptedFromTheHubService() {
+      assertFalse(filter.acceptFromPlatform(session, firmwareUpdate(client)));
+      assertEquals(ErrorEvent.MESSAGE_TYPE, bus.poll().getMessageType());
+
+      assertFalse(filter.acceptFromPlatform(session, firmwareUpdate(apiClient)));
+      assertEquals(ErrorEvent.MESSAGE_TYPE, bus.poll().getMessageType());
+
+      assertTrue(filter.acceptFromPlatform(session, firmwareUpdate(Address.platformService(HubCapability.NAMESPACE))));
+      assertNull(bus.poll());
+   }
+
+   private PlatformMessage firmwareUpdate(Address from) {
+      MessageBody update = HubAdvancedCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/firmware.bin")
+            .withPriority(HubAdvancedCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
+            .withType(HubAdvancedCapability.FirmwareUpdateRequest.TYPE_FIRMWARE)
+            .build();
+      return PlatformMessage
+            .buildRequest(update, from, Address.hubService(HUB_ID, "hub"))
+            .withCorrelationId("test")
+            .withPlaceId(place)
+            .create();
    }
 
    @Test
