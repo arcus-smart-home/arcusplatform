@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
@@ -59,6 +60,7 @@ import com.iris.capability.key.NamespacedKey;
 import com.iris.capability.registry.CapabilityRegistry;
 import com.iris.core.dao.HubAttributesPersistenceFilter;
 import com.iris.core.dao.HubDAO;
+import com.iris.core.dao.PlatformOwnedHubAttributes;
 import com.iris.core.dao.cassandra.DeviceDAOImpl.NonEntityColumns;
 import com.iris.core.dao.metrics.DaoMetrics;
 import com.iris.device.attributes.AttributeKey;
@@ -622,17 +624,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    }
 
    private Map<String,Object> toAttributes(Row r) {
-      Map<String, String> encoded = r.getMap(NonEntityColumns.ATTRIBUTES, String.class, String.class);
-      AttributeMap attributes = AttributeMap.newMap();
-      for(Map.Entry<String, String> entry: encoded.entrySet()) {
-         AttributeKey<?> key = key(entry.getKey());
-         if(key == null) {
-            continue;
-         }
-         Object value = deserialize(key, entry.getValue());
-         attributes.add(key.coerceToValue(value));
-      }
-      Map<String, Object> model = attributes.toMap();
+      Map<String, Object> model = decodeAttributes(r.getMap(NonEntityColumns.ATTRIBUTES, String.class, String.class), this::key);
 
       // base attributes
       String id = r.getString(HubEntityColumns.ID);
@@ -700,7 +692,29 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       return attribute.getKey();
    }
 
-   private Object deserialize(AttributeKey<?> key, String value) {
+   /**
+    * The attributes column. The typed columns hold the attributes only the platform sets, and a value
+    * for one of them here was written by the hub (connects used to save everything it reported), so it
+    * is left out: it must not stand in for a typed column that is empty, as the account and place are
+    * for an orphaned or unregistered hub.
+    */
+   static Map<String, Object> decodeAttributes(Map<String, String> encoded, Function<String, AttributeKey<?>> keys) {
+      AttributeMap attributes = AttributeMap.newMap();
+      for(Map.Entry<String, String> entry: encoded.entrySet()) {
+         if(PlatformOwnedHubAttributes.isPlatformOwned(entry.getKey())) {
+            continue;
+         }
+         AttributeKey<?> key = keys.apply(entry.getKey());
+         if(key == null) {
+            continue;
+         }
+         Object value = deserialize(key, entry.getValue());
+         attributes.add(key.coerceToValue(value));
+      }
+      return attributes.toMap();
+   }
+
+   private static Object deserialize(AttributeKey<?> key, String value) {
       if(value == null) {
          return null;
       }

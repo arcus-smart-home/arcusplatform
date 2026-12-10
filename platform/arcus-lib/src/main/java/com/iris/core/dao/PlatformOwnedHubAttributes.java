@@ -73,6 +73,13 @@ public final class PlatformOwnedHubAttributes {
    }
 
    /**
+    * True for an attribute only the platform sets.
+    */
+   public static boolean isPlatformOwned(String attribute) {
+      return ATTRIBUTES.containsKey(attribute);
+   }
+
+   /**
     * Removes the platform-owned attributes from what a hub reported, logging those whose value
     * differs from the hub's row (at warn once an hour per hub, and at debug in between).
     *
