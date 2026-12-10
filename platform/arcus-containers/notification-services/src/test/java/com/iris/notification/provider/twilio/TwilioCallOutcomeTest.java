@@ -16,8 +16,10 @@
 package com.iris.notification.provider.twilio;
 
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.AMBIGUOUS;
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.MISCONFIGURED;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.NOT_PLACED;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.NUMBER_REJECTED;
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.REJECTED;
 import static org.junit.Assert.assertEquals;
 
 import java.io.IOException;
@@ -53,7 +55,7 @@ public class TwilioCallOutcomeTest {
 
    @Test
    public void aRefusedRequestWasNotPlaced() {
-      assertEquals(NOT_PLACED, answer(400, 21205));
+      assertEquals(NOT_PLACED, answer(400, 21999)); // not known to be permanent
       assertEquals(NOT_PLACED, answer(400, null));
       assertEquals(NOT_PLACED, answer(429, 20429));
       assertEquals(NOT_PLACED, answer(503, 20503));
@@ -64,6 +66,36 @@ public class TwilioCallOutcomeTest {
    public void aBadNumberIsRejected() {
       assertEquals(NUMBER_REJECTED, answer(400, 21211));
       assertEquals(NUMBER_REJECTED, answer(400, 13224));
+      assertEquals(NUMBER_REJECTED, answer(400, 21214));
+      assertEquals(NUMBER_REJECTED, answer(400, 21217));
+   }
+
+   // the account, not the number, is what is wrong; during a Twilio incident these can clear on their own
+   @Test
+   public void anAccountProblemIsRejected() {
+      assertEquals(REJECTED, answer(401, 20003));
+      assertEquals(REJECTED, answer(400, 21215));
+      assertEquals(REJECTED, answer(403, 20005));
+      assertEquals(REJECTED, answer(401, 10001));
+      assertEquals(REJECTED, answer(404, 20404));
+      assertEquals(REJECTED, answer(400, 21210));
+   }
+
+   // a setting sent unchanged with every call: no retry can succeed
+   @Test
+   public void aBadSettingIsMisconfigured() {
+      assertEquals(MISCONFIGURED, answer(400, 21205));
+      assertEquals(MISCONFIGURED, answer(400, 21212));
+      assertEquals(MISCONFIGURED, answer(400, 21213));
+      assertEquals(MISCONFIGURED, answer(400, 21218));
+   }
+
+   // an error page in front of Twilio has no code, but the status alone says the credentials or account are wrong
+   @Test
+   public void unauthorizedForbiddenAndNotFoundAreRejected() {
+      assertEquals(REJECTED, answer(401, null));
+      assertEquals(REJECTED, answer(403, null));
+      assertEquals(REJECTED, answer(404, null));
    }
 
    @Test

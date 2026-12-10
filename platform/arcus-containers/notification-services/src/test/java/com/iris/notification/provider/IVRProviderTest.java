@@ -16,6 +16,8 @@
 package com.iris.notification.provider;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.UUID;
@@ -44,6 +46,8 @@ import com.iris.notification.provider.twilio.TwilioCallOutcome;
 import com.iris.notification.provider.twilio.TwilioSender;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
+import com.iris.platform.notification.NotificationMethod;
+import com.iris.platform.notification.NotificationPriority;
 
 @RunWith(MockitoJUnitRunner.class)
 public class IVRProviderTest {
@@ -110,6 +114,7 @@ public class IVRProviderTest {
           fail("expected a DispatchException so the dispatcher tries again");
        }
        catch (DispatchException expected) {
+          assertTrue(expected.isRetryable());
        }
        Mockito.verify(responder, Mockito.never()).handleHandOff(notification);
     }
@@ -123,6 +128,65 @@ public class IVRProviderTest {
        }
        catch (DispatchUnsupportedByUserException expected) {
        }
+    }
+
+    // a refused credential or an inactive account during a Twilio incident can clear, and a missed alarm call is worse than a late one
+    @Test
+    public void aRejectedAlarmCallIsRetriedAndCounted() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long rejected = counter(IVRProvider.REJECTED_COUNTER);
+       long rejectedCritical = counter(IVRProvider.REJECTED_CRITICAL_COUNTER);
+       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.REJECTED, "Twilio answered HTTP 401, error 20003", null));
+       try {
+          ivr.notifyCustomer(alarm);
+          fail("expected a DispatchException");
+       }
+       catch (DispatchException e) {
+          assertTrue("an alarm call is tried again", e.isRetryable());
+       }
+       assertEquals(rejected + 1, counter(IVRProvider.REJECTED_COUNTER));
+       assertEquals(rejectedCritical + 1, counter(IVRProvider.REJECTED_CRITICAL_COUNTER));
+    }
+
+    @Test
+    public void aRejectedOrdinaryCallIsNotRetried() throws Exception {
+       Notification call = notification(NotificationPriority.HIGH);
+       long rejected = counter(IVRProvider.REJECTED_COUNTER);
+       long rejectedCritical = counter(IVRProvider.REJECTED_CRITICAL_COUNTER);
+       Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.REJECTED, "Twilio answered HTTP 401, error 20003", null));
+       try {
+          ivr.notifyCustomer(call);
+          fail("expected a DispatchException");
+       }
+       catch (DispatchException e) {
+          assertFalse("the priority strategy falls back to the next channel instead", e.isRetryable());
+       }
+       assertEquals(rejected + 1, counter(IVRProvider.REJECTED_COUNTER));
+       assertEquals(rejectedCritical, counter(IVRProvider.REJECTED_CRITICAL_COUNTER));
+    }
+
+    // a bad caller ID, callback URL or application SID is sent with every call, so retrying cannot help even an alarm
+    @Test
+    public void aMisconfiguredAlarmCallIsNotRetried() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.MISCONFIGURED, "Twilio answered HTTP 400, error 21212", null));
+       try {
+          ivr.notifyCustomer(alarm);
+          fail("expected a DispatchException");
+       }
+       catch (DispatchException e) {
+          assertFalse(e.isRetryable());
+       }
+    }
+
+    private Notification notification(NotificationPriority priority) {
+       Notification n = new NotificationBuilder()
+          .withPersonId(notification.getPersonId())
+          .withPlaceId(notification.getPlaceId())
+          .withMethod(NotificationMethod.IVR)
+          .withPriority(priority)
+          .build();
+       return n;
     }
 
     // Twilio may have the call, so it is recorded as an error rather than handed back to be retried

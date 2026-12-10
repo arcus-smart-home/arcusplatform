@@ -48,6 +48,21 @@ public enum TwilioCallOutcome {
    NUMBER_REJECTED,
 
    /**
+    * Twilio refused the call because of the credentials, the state of the account or its permissions, such
+    * as a 401, an inactive account or missing geographic permissions. No call was created. This usually
+    * needs someone to fix the account, but during a Twilio incident the same answers can come back for a
+    * while, so an alarm call is tried again.
+    */
+   REJECTED,
+
+   /**
+    * Twilio refused a value this service sends with every call: the callback URL, the caller ID or the
+    * application SID, or the request could not even be built. No call was created, and none to anyone
+    * will be until the setting is fixed, so trying again is pointless.
+    */
+   MISCONFIGURED,
+
+   /**
     * Twilio may have created the call, but nothing says whether it did: a read timeout or a dropped
     * connection after the request was sent, a 500, 502 or 504, or a success that could not be read.
     */
@@ -55,9 +70,42 @@ public enum TwilioCallOutcome {
 
    // Twilio error codes for a 'To' number it will not call.
    static final Set<Integer> NUMBER_CODES = ImmutableSet.of(
+         13223, // Dial: Invalid phone number format
          13224, // Dial: Twilio does not support calling this number or the number is invalid
-         21211  // Invalid 'To' phone number
+         13225, // Dial: Forbidden phone number
+         13226, // Dial: Invalid country code
+         21211, // Invalid 'To' phone number
+         21214, // 'To' phone number cannot be reached
+         21216, // Account not allowed to call this phone number
+         21217, // Phone number does not appear to be valid
+         21401  // Invalid phone number
    );
+
+   // Twilio error codes for a call refused because of the credentials, the account or its permissions.
+   static final Set<Integer> REJECTED_CODES = ImmutableSet.of(
+         10001, // Account is not active
+         10002, // Trial account does not support this feature
+         13227, // Dial: No international authorization
+         20003, // Authentication error: bad account SID or auth token
+         20005, // Account not active
+         20008, // Test credentials cannot reach this resource
+         20404, // Resource not found, such as a wrong account SID
+         21203, // International calling not enabled
+         21210, // 'From' phone number not verified
+         21215, // Geo permissions do not allow calling this number
+         21219  // 'To' phone number not verified (trial account)
+   );
+
+   // Twilio error codes for a setting this service sends unchanged with every call, so no retry can succeed.
+   static final Set<Integer> MISCONFIGURED_CODES = ImmutableSet.of(
+         21205, // Url is not a valid URL: twilio.callback.serverurl or twilio.fallbackUrl
+         21212, // Invalid 'From' phone number: twilio.account.from
+         21213, // 'From' phone number is required: twilio.account.from
+         21218  // Invalid ApplicationSid: twilio.applicationSid
+   );
+
+   // Unauthorized, forbidden and not found: the credentials or the account SID are wrong, whatever the body says.
+   static final Set<Integer> REJECTED_STATUSES = ImmutableSet.of(401, 403, 404);
 
    /**
     * Classifies an exception thrown while creating a call.
@@ -77,9 +125,19 @@ public enum TwilioCallOutcome {
             return AMBIGUOUS;
          }
          if(status >= 400 && status < 500) {
-            // Twilio validates a call before creating it, and a 4xx means it did not create one.
+            // Twilio validates a call before creating it, and a 4xx means it did not create one. Codes not
+            // known to be permanent are tried again: that cannot ring anyone twice.
             Integer code = error instanceof ApiException ? ((ApiException) error).getCode() : null;
-            return NUMBER_CODES.contains(code) ? NUMBER_REJECTED : NOT_PLACED;
+            if(NUMBER_CODES.contains(code)) {
+               return NUMBER_REJECTED;
+            }
+            if(MISCONFIGURED_CODES.contains(code)) {
+               return MISCONFIGURED;
+            }
+            if(REJECTED_CODES.contains(code) || REJECTED_STATUSES.contains(status)) {
+               return REJECTED;
+            }
+            return NOT_PLACED;
          }
          if(status == 503) {
             // The server could not take the request at all (RFC 9110 15.6.4). Apache HttpClient's default

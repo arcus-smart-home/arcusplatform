@@ -15,19 +15,44 @@
  */
 package com.iris.notification.dispatch;
 
+/**
+ * A technical problem delivering a notification. The dispatcher tries it again later unless
+ * {@link #isRetryable()} is false.
+ */
 public class DispatchException extends Exception {
 	private static final long serialVersionUID = 1L;
 
+	private final boolean retryable;
+
 	public DispatchException () {
 		super();
+		this.retryable = true;
 	}
-	
+
 	public DispatchException (String message) {
 		super(message);
+		this.retryable = true;
 	}
-	
+
 	public DispatchException (Exception exception) {
 		super(exception);
+		this.retryable = true;
+	}
+
+	private DispatchException (Exception exception, boolean retryable) {
+		super(exception);
+		this.retryable = retryable;
+	}
+
+	/**
+	 * A failure that trying again will not fix, such as a provider rejecting its credentials.
+	 */
+	public static DispatchException permanent(Exception exception) {
+		return new DispatchException(exception, false);
+	}
+
+	public boolean isRetryable() {
+		return retryable;
 	}
 }
 

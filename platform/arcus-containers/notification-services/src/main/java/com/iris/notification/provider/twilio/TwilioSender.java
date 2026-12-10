@@ -24,8 +24,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.io.SocketConfig;
+import org.apache.hc.core5.util.Timeout;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -66,8 +70,8 @@ public class TwilioSender {
    private final HttpClient transport;
 
    @Inject
-   public TwilioSender(@Named("twilio.account.sid") String twilioAccountSid, @Named("twilio.account.auth") String twilioAccountAuth) {
-      this(twilioAccountSid, twilioAccountAuth, newTransport());
+   public TwilioSender(@Named("twilio.account.sid") String twilioAccountSid, @Named("twilio.account.auth") String twilioAccountAuth, TwilioHttpConfig httpConfig) {
+      this(twilioAccountSid, twilioAccountAuth, newTransport(httpConfig.getConnectTimeoutMs(), httpConfig.getReadTimeoutMs()));
    }
 
    TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport) {
@@ -77,18 +81,32 @@ public class TwilioSender {
    }
 
    /**
-    * The SDK's default client, with Apache HttpClient's own retries turned off: its default strategy
-    * re-sends any request, a POST included, that is answered 429 or 503.
+    * The SDK's default client with explicit timeouts (see {@link TwilioHttpConfig}), and with Apache
+    * HttpClient's own retries turned off: its default strategy re-sends any request, a POST included,
+    * that is answered 429 or 503.
     */
-   static HttpClient newTransport() {
+   static HttpClient newTransport(int connectTimeoutMs, int readTimeoutMs) {
+      Timeout connect = Timeout.ofMilliseconds(connectTimeoutMs);
+      Timeout read = Timeout.ofMilliseconds(readTimeoutMs);
       return new NetworkHttpClient(HttpClientBuilder.create()
             .useSystemProperties()
             .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
-                  .setDefaultSocketConfig(HttpClient.DEFAULT_SOCKET_CONFIG)
+                  .setDefaultConnectionConfig(ConnectionConfig.custom()
+                        .setConnectTimeout(connect)
+                        .setSocketTimeout(read)
+                        .build())
+                  .setDefaultSocketConfig(SocketConfig.custom()
+                        .setSoTimeout(read)
+                        .setSoKeepAlive(true)
+                        .build())
                   .setMaxConnPerRoute(20)
                   .setMaxConnTotal(100)
                   .build())
-            .setDefaultRequestConfig(HttpClient.DEFAULT_REQUEST_CONFIG)
+            .setDefaultRequestConfig(RequestConfig.custom()
+                  .setConnectionRequestTimeout(connect)
+                  .setResponseTimeout(read)
+                  .setConnectionKeepAlive(HttpClient.CONNECTION_KEEP_ALIVE)
+                  .build())
             .disableAutomaticRetries());
    }
 
@@ -122,7 +140,8 @@ public class TwilioSender {
          creator = creatorFor(notification, recipient);
       }
       catch(RuntimeException e) {
-         throw new TwilioCallException(TwilioCallOutcome.NOT_PLACED, "could not build the call request: " + e, e);
+         // a bad setting, such as the callback URL, and it will be just as bad next time
+         throw new TwilioCallException(TwilioCallOutcome.MISCONFIGURED, "could not build the call request: " + e, e);
       }
 
       // a client of its own, so what it saw can only be this call's (the connection pool is shared)
@@ -150,7 +169,8 @@ public class TwilioSender {
             .put(TwilioHelper.NOTIFICATION_ID_PARAM_NAME, notification.getEventIdentifier())
             .put(TwilioHelper.NOTIFICATION_EVENT_TIME_PARAM_NAME, Long.toString(notification.getRxTimestamp().toEpochMilli()))
             .put(TwilioHelper.PERSON_ID_PARAM_NAME, notification.getPersonId().toString())
-            .put(TwilioHelper.PLACE_ID_PARAM_NAME, notification.getPlaceId().toString())
+            // a phone password reset is about a person, not a place; the script handler reads a blank place as none
+            .put(TwilioHelper.PLACE_ID_PARAM_NAME, notification.getPlaceId() != null ? notification.getPlaceId().toString() : "")
             .build().entrySet().stream()
             .map(e -> format("%s=%s", e.getKey(), Net.urlEncode(e.getValue())))
             .collect(Collectors.toList()));

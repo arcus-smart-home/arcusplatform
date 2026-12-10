@@ -44,19 +44,23 @@ public class MethodDispatchStrategy extends AbstractDispatcher {
            logger.error("Failed to dispatch notification: {}:", notification, e);
             // Send the task to the retry processor for later retry attempt
             instrumentFailedDispatch(notification.getMethod(), e);
-            retryProcessor.retry(notification, e);
+            if (e.isRetryable()) {
+               retryProcessor.retry(notification, e);
+            } else {
+               fail(notification, AuditEventState.FAILED, e);
+            }
         }
         catch (DispatchUnsupportedByUserException | NoSuchProviderException e) {
             // Unable to dispatch notification, but should not be retried
            logger.error("Failed to dispatch notification: {}:", notification, e);
             instrumentFailedDispatch(notification.getMethod(), e);
-            audit.log(notification, AuditEventState.ERROR, e);
+            fail(notification, AuditEventState.ERROR, e);
         }
         catch (RuntimeException e) {
            logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
             // Something unexpectedly catastrophic happened; terminal state
             instrumentFailedDispatch(notification.getMethod(), e);
-            audit.log(notification, AuditEventState.FAILED, e);
+            fail(notification, AuditEventState.FAILED, e);
         }
     }
 }

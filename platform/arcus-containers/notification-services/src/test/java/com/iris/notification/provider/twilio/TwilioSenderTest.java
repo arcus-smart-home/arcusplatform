@@ -17,6 +17,7 @@ package com.iris.notification.provider.twilio;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.InputStream;
@@ -36,6 +37,7 @@ import com.iris.messages.model.Person;
 import com.iris.notification.message.NotificationBuilder;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
+import com.iris.platform.notification.NotificationPriority;
 import com.twilio.exception.ApiException;
 import com.twilio.http.HttpClient;
 import com.twilio.http.Request;
@@ -51,6 +53,7 @@ public class TwilioSenderTest {
    private static class ScriptedTransport extends HttpClient {
       private final Supplier<Response> answer;
       int requests = 0;
+      Request lastRequest;
 
       ScriptedTransport(Supplier<Response> answer) {
          this.answer = answer;
@@ -59,6 +62,7 @@ public class TwilioSenderTest {
       @Override
       public Response makeRequest(Request request) {
          requests++;
+         lastRequest = request;
          return answer.get();
       }
    }
@@ -205,10 +209,42 @@ public class TwilioSenderTest {
       assertEquals(1, transport.requests);
    }
 
+   // a bad callback URL will be just as bad next time
    @Test
    public void aRequestThatCannotBeBuiltIsNeverSent() {
       TwilioCallException e = failure(sender(respond(201, "{\"sid\": \"CA1\"}"), "https://callback.invalid/not a url"));
-      assertEquals(TwilioCallOutcome.NOT_PLACED, e.getOutcome());
+      assertEquals(TwilioCallOutcome.MISCONFIGURED, e.getOutcome());
       assertEquals(0, transport.requests);
+   }
+
+   // a phone password reset has a person but no place; building its request used to throw
+   @Test
+   public void aCallWithNoPlaceIsPlaced() throws Exception {
+      Notification reset = new NotificationBuilder()
+            .withMethod(NotificationMethod.IVR)
+            .withPriority(NotificationPriority.HIGH)
+            .withPersonId(UUID.randomUUID())
+            .withPlaceId(null)
+            .withMessageKey("person.passwordreset")
+            .build();
+
+      String sid = sender(respond(201, "{\"sid\": \"CA00000000000000000000000000000002\", \"status\": \"queued\"}")).sendIVR(reset, recipient());
+
+      assertEquals("CA00000000000000000000000000000002", sid);
+      assertEquals(1, transport.requests);
+      String url = transport.lastRequest.getPostParams().get("Url").get(0);
+      assertTrue(url, url.contains("&placeId=&"));
+      assertTrue(url, url.contains("personId=" + reset.getPersonId()));
+   }
+
+   @Test
+   public void badCredentialsAreRejected() {
+      assertEquals(TwilioCallOutcome.REJECTED, failure(twilioError(401, 20003)).getOutcome());
+      assertEquals(1, transport.requests);
+   }
+
+   @Test
+   public void missingGeoPermissionsAreRejected() {
+      assertEquals(TwilioCallOutcome.REJECTED, failure(twilioError(400, 21215)).getOutcome());
    }
 }

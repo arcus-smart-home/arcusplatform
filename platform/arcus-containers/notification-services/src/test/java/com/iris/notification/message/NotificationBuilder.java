@@ -41,7 +41,7 @@ public class NotificationBuilder {
     private EmailRecipient emailRecipient;
 
     public Notification build() {
-        return new Notification(isCustomMessage, isEmailRequest, priority, method, placeId.toString(), personId.toString(), messageKey, messageParams, customMessage, timestamp, timeToLive, emailRecipient);
+        return new Notification(isCustomMessage, isEmailRequest, priority, method, placeId == null ? null : placeId.toString(), personId.toString(), messageKey, messageParams, customMessage, timestamp, timeToLive, emailRecipient);
     }
 
     public NotificationBuilder withPersonId(UUID personId) {
