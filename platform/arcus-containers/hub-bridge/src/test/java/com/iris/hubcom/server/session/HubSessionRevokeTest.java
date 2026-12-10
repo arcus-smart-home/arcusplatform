@@ -53,6 +53,7 @@ import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.hubcom.server.session.listener.HubConnectionSessionListener;
 import com.iris.messages.MessageBody;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
@@ -246,6 +247,13 @@ public class HubSessionRevokeTest {
 
       assertFalse(unauthenticated.isRevoked());
       assertTrue(first.isOpen());
+      // and the older one's frames still go through, its connect among them, which can get it a
+      // firmware upgrade
+      assertFalse(unauthenticated.isClosed());
+      Address self = Address.hubService(HubClient.UNAUTHENTICATED_HUB_ID, "hub");
+      PlatformMessage connect = PlatformMessage.buildEvent(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_CONNECTED_EVENT, Collections.<String, Object>emptyMap()), self).create();
+      assertTrue(filter.acceptFromHub(unauthenticated, connect));
    }
 
    // as BaseWebSocketServerHandler does once the socket is upgraded

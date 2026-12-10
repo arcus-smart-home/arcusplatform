@@ -109,6 +109,15 @@ public class HubSession extends DefaultSessionImpl {
    }
 
    /**
+    * True if hub-bridge lets nothing through for this session any more: it was revoked, or a newer
+    * session for the hub replaced it. Sessions without a valid certificate all share one token, and
+    * each new one replaces the one before in the registry, so for them only a revoke counts.
+    */
+   public boolean isClosed() {
+      return revoked.get() || (!HubClient.UNAUTHENTICATED_HUB_ID.equals(hubId) && isReplaced());
+   }
+
+   /**
     * True once {@link #revoke} has been called. hub-bridge's message filter refuses everything to or
     * from a revoked session.
     */

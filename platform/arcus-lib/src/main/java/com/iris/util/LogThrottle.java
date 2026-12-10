@@ -74,7 +74,15 @@ public final class LogThrottle {
     * for that key, unless this minute's warnings are used up.
     */
    public boolean allow(String key) {
-      return warned.asMap().putIfAbsent(key, Boolean.TRUE) == null && withinLimit();
+      if(warned.asMap().putIfAbsent(key, Boolean.TRUE) != null) {
+         return false;
+      }
+      if(withinLimit()) {
+         return true;
+      }
+      // not logged, so it doesn't count against the key: it is let through once the limit allows
+      warned.asMap().remove(key, Boolean.TRUE);
+      return false;
    }
 
    private boolean withinLimit() {
