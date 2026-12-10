@@ -61,6 +61,22 @@ public class LogThrottleTest {
    }
 
    @Test
+   public void cleansFormatCharactersThatReorderOrHideText() {
+      // bidi embeddings, overrides and isolates, zero-width characters and the byte order mark
+      assertEquals("a?b?c?d?e", LogThrottle.clean("a\u202Eb\u2066c\u2069d\u200Be"));
+      assertEquals("??", LogThrottle.clean("\u202A\uFEFF"));
+   }
+
+   @Test
+   public void doesNotCutACharacterInTwo() {
+      // U+1F600 is a surrogate pair that would straddle the limit
+      String text = Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH - 1) + "\uD83D\uDE00";
+      assertEquals(Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH - 1) + "...", LogThrottle.clean(text));
+      String fits = Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH - 2) + "\uD83D\uDE00";
+      assertEquals(fits, LogThrottle.clean(fits));
+   }
+
+   @Test
    public void truncatesLongValues() {
       String cleaned = LogThrottle.clean(Strings.repeat("x", 10_000));
       assertEquals(Strings.repeat("x", LogThrottle.MAX_VALUE_LENGTH) + "...", cleaned);
