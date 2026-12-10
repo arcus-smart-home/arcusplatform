@@ -26,10 +26,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.Nullable;
 
+import com.codahale.metrics.Counter;
 import com.iris.bridge.metrics.BridgeMetrics;
 import com.iris.bridge.server.session.DefaultSessionImpl;
 import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
+import com.iris.metrics.IrisMetrics;
 import com.iris.platform.partition.PlatformPartition;
 
 /**
@@ -39,6 +41,14 @@ public class HubSession extends DefaultSessionImpl {
 
    public static enum State {
       CONNECTED, PENDING_REG_ACK, REGISTERED, AUTHORIZED;
+   }
+
+   /** Why hub-bridge revoked a session; each is counted as bridge.hub.sessions.revoked.&lt;cause&gt;. */
+   public static enum RevokeCause {
+      SECOND_CONNECT, OTHER_HUB, REFUSED_CONNECT, CONNECT_ERROR, REPLACED, DEREGISTERED;
+
+      private final Counter counter =
+            IrisMetrics.metrics("bridge.hub.sessions").counter("revoked." + name().toLowerCase());
    }
 
    public static enum UnauthorizedReason {
@@ -117,9 +127,63 @@ public class HubSession extends DefaultSessionImpl {
       return state;
    }
 
+   /**
+    * Changes the state, unless the session has been revoked, which leaves it as revoke set it.
+    */
    public void setState(State state) {
+      synchronized(this) {
+         if(revoked.get()) {
+            return;
+         }
+         change(state);
+      }
+      stateChanged(state);
+   }
+
+   /**
+    * Marks a registration as sent to the hub, so that its answer is let through. Not when the hub
+    * has already answered one (REGISTERED) or is authorized: a second registration would take it
+    * back to waiting for an answer it never sends, since the agent ignores a registration once it
+    * has an account. Nor when the session is revoked.
+    *
+    * @return true if the session is now waiting for an answer
+    */
+   public boolean startRegistration() {
+      synchronized(this) {
+         if(revoked.get() || state == State.REGISTERED || state == State.AUTHORIZED) {
+            return false;
+         }
+         change(State.PENDING_REG_ACK);
+      }
+      stateChanged(State.PENDING_REG_ACK);
+      return true;
+   }
+
+   /**
+    * Notes the hub's answer to a registration it was sent.
+    *
+    * @return true if a registration was waiting for it
+    */
+   public boolean answerRegistration() {
+      synchronized(this) {
+         if(revoked.get() || state != State.PENDING_REG_ACK) {
+            return false;
+         }
+         change(State.REGISTERED);
+      }
+      stateChanged(State.REGISTERED);
+      return true;
+   }
+
+   private void change(State state) {
       this.state = state;
       this.lastStateChange = new Date();
+   }
+
+   /**
+    * Called after each change of state, outside the session's lock.
+    */
+   protected void stateChanged(State state) {
    }
 
    /**
@@ -175,23 +239,25 @@ public class HubSession extends DefaultSessionImpl {
     * one did). The listener hears of the disconnect while the session still has its place, and
     * ignores it if a newer session has replaced this one.
     */
-   public void revoke(int closeStatus) {
-      revoke(closeStatus, 0, TimeUnit.MILLISECONDS);
+   public void revoke(RevokeCause cause, int closeStatus) {
+      revoke(cause, closeStatus, 0, TimeUnit.MILLISECONDS);
    }
 
    /**
-    * As {@link #revoke(int)}, but the socket is closed only after the given delay, unless the hub
+    * As {@link #revoke(RevokeCause, int)}, but the socket is closed only after the given delay, unless the hub
     * closes it first. The session is refused at once and drops out of hub-bridge's heartbeat; it
     * leaves the registry when the socket closes. (Destroying it at once would drop its reference to
     * the socket, and the next frame from the hub would then close the socket with an error.)
     */
-   public void revoke(int closeStatus, long closeAfter, TimeUnit unit) {
-      if(!revoked.compareAndSet(false, true)) {
-         return;
+   public void revoke(RevokeCause cause, int closeStatus, long closeAfter, TimeUnit unit) {
+      synchronized(this) {
+         if(!revoked.compareAndSet(false, true)) {
+            return;
+         }
+         change(State.CONNECTED);
+         this.unauthReason = UnauthorizedReason.REVOKED;
       }
-      this.state = State.CONNECTED;
-      this.lastStateChange = new Date();
-      this.unauthReason = UnauthorizedReason.REVOKED;
+      cause.counter.inc();
       if(closeAfter <= 0) {
          close(closeStatus);
       }

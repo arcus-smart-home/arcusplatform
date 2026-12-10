@@ -28,7 +28,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.Before;
@@ -43,10 +46,13 @@ import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.core.dao.HubDAO;
 import com.iris.hubcom.authz.DefaultHubMessageFilterImpl;
 import com.iris.hubcom.authz.HubMessageFilter;
+import com.iris.hubcom.bus.HubPlatformBusListener;
 import com.iris.hubcom.server.session.HubClient;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
+import com.iris.io.json.JSON;
+import com.iris.messages.HubMessage;
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
@@ -62,7 +68,9 @@ import com.iris.platform.partition.Partitioner;
 import com.iris.population.HubPopulationResolver;
 import com.iris.population.PlacePopulationCacheManager;
 
+import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
 
 /**
  * hub-bridge's message filter and the connect handler together, on a real session, as
@@ -202,6 +210,170 @@ public class HubConnectedHandlerFilterTest {
 
       assertFalse(filter.acceptFromHub(session, connected(HUB, storedPlace)));
       assertEquals(State.CONNECTED, session.getState());
+   }
+
+   @Test
+   public void theAccountOwnerRegisteringAConnectedHubAuthorizesItForThatPlace() {
+      // the platform's registration, end to end: forwarded to the hub, answered, authorized
+      Hub unregistered = row(storedPlace);
+      unregistered.setAccount(null);
+      unregistered.setPlace(null);
+      unregistered.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
+      expect(hubDao.findById(HUB_ID)).andReturn(unregistered);
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(unregistered);
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      // what RegisterHubV2Handler saved before sending the registration
+      expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
+      replay(hubDao);
+      HubSession session = session(HUB_ID, true);
+      receive(session, HubConnectedHandlerTest.connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+      assertEquals(UnauthorizedReason.UNREGISTERED, session.getUnauthReason());
+
+      busListener(session).onMessage(session.getClientToken(), registration());
+      assertEquals(State.PENDING_REG_ACK, session.getState());
+      assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+      registeredHandler().handle(session, registrationAnswer());
+
+      verify(hubDao);
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(storedPlace.toString(), session.getActivePlace());
+      assertEquals(
+            Arrays.asList(MessageConstants.MSG_HUB_REGISTERED_REQUEST, MessageConstants.MSG_HUB_AUTHORIZED_EVENT),
+            sentToHub());
+   }
+
+   @Test
+   public void anAnswerThatAuthorizesTheHubWhileItsConnectIsHandledIsNotUndone() {
+      // the hub is registered while it connects; it answers before it had stored its account, so its
+      // connect reports none, and the connect must not send it a registration it won't answer
+      HubSession session = session(HUB_ID, true);
+      expect(hubDao.findById(HUB_ID)).andAnswer(() -> {
+         assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+         registeredHandler().handle(session, registrationAnswer());
+         return row(storedPlace);
+      });
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
+      replay(hubDao);
+      busListener(session).onMessage(session.getClientToken(), registration());
+
+      receive(session, HubConnectedHandlerTest.connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+
+      verify(hubDao);
+      assertFalse(session.isRevoked());
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(storedPlace.toString(), session.getActivePlace());
+      assertEquals(
+            "no second registration",
+            Arrays.asList(MessageConstants.MSG_HUB_REGISTERED_REQUEST, MessageConstants.MSG_HUB_AUTHORIZED_EVENT),
+            sentToHub());
+   }
+
+   @Test
+   public void anAnswerLetThroughWhileTheConnectIsHandledIsHandledAfterIt() {
+      // the filter has noted the answer, but its handler runs after the connect's
+      HubSession session = session(HUB_ID, true);
+      expect(hubDao.findById(HUB_ID)).andAnswer(() -> {
+         assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+         return row(storedPlace);
+      });
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
+      replay(hubDao);
+      busListener(session).onMessage(session.getClientToken(), registration());
+      receive(session, HubConnectedHandlerTest.connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+      assertEquals("not taken back to waiting", State.REGISTERED, session.getState());
+
+      registeredHandler().handle(session, registrationAnswer());
+
+      verify(hubDao);
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(storedPlace.toString(), session.getActivePlace());
+   }
+
+   @Test
+   public void aRefusedConnectWinsOverAnAnswerThatAuthorizedTheHubMeanwhile() {
+      HubSession session = session(HUB_ID, true);
+      expect(hubDao.findById(HUB_ID)).andAnswer(() -> {
+         assertTrue(filter.acceptFromHub(session, registrationAnswer()));
+         registeredHandler().handle(session, registrationAnswer());
+         return row(storedPlace);
+      });
+      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
+      replay(hubDao);
+      busListener(session).onMessage(session.getClientToken(), registration());
+
+      // the hub reports another place in the account
+      receive(session, connected(HUB, otherPlace));
+
+      verify(hubDao);
+      assertTrue(session.isRevoked());
+      assertNull(session.getActivePlace());
+      assertFalse(channel.isOpen());
+   }
+
+   @Test
+   public void aPlatformRegistrationSentToAnAuthorizedHubLeavesItAlone() {
+      expectRow(storedPlace, 1);
+      HubSession session = session(HUB_ID, true);
+      receive(session, connected(HUB, storedPlace));
+      assertEquals(State.AUTHORIZED, session.getState());
+
+      busListener(session).onMessage(session.getClientToken(), registration());
+
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertNull(session.getUnauthReason());
+      assertEquals(storedPlace.toString(), session.getActivePlace());
+      assertFalse("its answer isn't let through", filter.acceptFromHub(session, registrationAnswer()));
+   }
+
+   // as AbstractRegisterHubHandler sends it, once it has saved the row
+   private PlatformMessage registration() {
+      return PlatformMessage.buildMessage(
+            MessageBody.buildMessage(MessageConstants.MSG_HUB_REGISTERED_REQUEST, ImmutableMap.of(
+                  HubCapability.ATTR_ACCOUNT, account.toString(),
+                  HubCapability.ATTR_PLACE, storedPlace.toString())),
+            Address.platformService(PlatformConstants.SERVICE_HUB),
+            HUB)
+            .withPlaceId(storedPlace)
+            .create();
+   }
+
+   private ModelEntity registeredModel() {
+      return new ModelEntity(ImmutableMap.<String, Object>of(
+            Capability.ATTR_ADDRESS, HUB.getRepresentation(),
+            Capability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString()));
+   }
+
+   private HubPlatformBusListener busListener(HubSession session) {
+      SessionRegistry registry = createNiceMock(SessionRegistry.class);
+      expect(registry.getSession(session.getClientToken())).andReturn(session).anyTimes();
+      replay(registry);
+      return new HubPlatformBusListener(filter, registry);
+   }
+
+   // the types of the platform messages written to the hub, in order
+   private List<String> sentToHub() {
+      List<String> types = new ArrayList<>();
+      Object frame;
+      while((frame = channel.readOutbound()) != null) {
+         if(frame instanceof BinaryWebSocketFrame) {
+            byte[] bytes = ByteBufUtil.getBytes(((BinaryWebSocketFrame) frame).content());
+            HubMessage message = JSON.createDeserializer(HubMessage.class).deserialize(bytes);
+            types.add(JSON.createDeserializer(PlatformMessage.class).deserialize(message.getPayload()).getMessageType());
+         }
+      }
+      return types;
    }
 
    // what the agent sends back to a registration (Gateway.HandleRegisteredEvent), to the hub service

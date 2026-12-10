@@ -54,6 +54,7 @@ import com.iris.capability.registry.DefinitionTransformCapabilityRegistry;
 import com.iris.core.dao.HubDAO;
 import com.iris.hubcom.server.session.HubClient;
 import com.iris.hubcom.server.session.HubSession;
+import com.iris.hubcom.server.session.HubSession.RevokeCause;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.json.JSON;
@@ -443,7 +444,7 @@ public class HubConnectedHandlerTest {
 
       verify(hubDao);
       assertFalse(closed.hasCaptured());
-      assertEquals(State.PENDING_REG_ACK, state.getValue());
+      assertTrue("waiting for its answer", registrationStarted);
       assertEquals(UnauthorizedReason.REGISTERING, unauthReason.getValue());
       assertFalse("no place until it answers", place.hasCaptured());
       assertSame(STORED_PARTITION, partition.getValue());
@@ -527,6 +528,7 @@ public class HubConnectedHandlerTest {
 
       verify(hubDao);
       assertEquals(1002, closed.getValue().intValue());
+      assertEquals(RevokeCause.CONNECT_ERROR, revokeCause.getValue());
       List<ILoggingEvent> warnings = new ArrayList<>();
       for(ILoggingEvent event : logged) {
          if(event.getLevel() == Level.WARN) {
@@ -538,6 +540,37 @@ public class HubConnectedHandlerTest {
       assertTrue(message, message.startsWith("Error processing connection for hub [" + HUB_ID + "]"));
       assertFalse(message, message.contains("\r") || message.contains("\n"));
       assertTrue(message, message.contains("forged"));
+   }
+
+   @Test
+   public void doesNotAuthorizeAHubWhoseRowHasAnAccountButNoPlace() {
+      // registration sets both, so the row is broken; before, the session was authorized for "null"
+      HubDAO hubDao = daoFor(registeredHub(account, null), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString())));
+
+      verify(hubDao);
+      assertFalse(state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse("no place", place.hasCaptured());
+      assertEquals(UnauthorizedReason.UNREGISTERED, unauthReason.getValue());
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertFalse("not closed: it was never authorized", closed.hasCaptured());
+   }
+
+   @Test
+   public void doesNotSendARegistrationWithoutAPlace() {
+      // the hub reports no account, as after losing its data; a registration for place "null" would
+      // be no use to it
+      HubDAO hubDao = daoFor(registeredHub(account, null), EasyMock.newCapture());
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+
+      verify(hubDao);
+      assertFalse(registrationStarted);
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
    }
 
    @Test
@@ -641,9 +674,16 @@ public class HubConnectedHandlerTest {
    private MessageBody upgrade = null;
    // false for a session that has already had a connect
    private boolean firstConnect = true;
+   private boolean registrationStarted = false;
+   private final Capture<RevokeCause> revokeCause = EasyMock.newCapture();
 
    private void assertClosedAfterConnect() {
+      assertClosedAfterConnect(RevokeCause.REFUSED_CONNECT);
+   }
+
+   private void assertClosedAfterConnect(RevokeCause cause) {
       assertTrue("session closed", closed.hasCaptured());
+      assertEquals(cause, revokeCause.getValue());
       assertEquals(HubConnectedHandler.CLOSE_REFUSED, closed.getValue().intValue());
       assertFalse("not authorized again", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
       assertFalse("no place set", place.hasCaptured());
@@ -651,13 +691,14 @@ public class HubConnectedHandlerTest {
 
    private void assertRevokedBeforeAnythingWasRead(HubDAO hubDao) {
       verify(hubDao);
-      assertClosedAfterConnect();
+      assertClosedAfterConnect(RevokeCause.SECOND_CONNECT);
       assertFalse("nothing sent to the hub", toHub.hasCaptured());
       assertFalse("nothing sent for the hub", toPlatform.hasCaptured());
    }
 
    private void assertRefused() {
       assertTrue("session closed", closed.hasCaptured());
+      assertEquals(RevokeCause.OTHER_HUB, revokeCause.getValue());
       assertEquals(HubConnectedHandler.CLOSE_REFUSED, closed.getValue().intValue());
       assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
       assertFalse("no place", place.hasCaptured());
@@ -742,7 +783,7 @@ public class HubConnectedHandlerTest {
       return authenticatedSession(State.CONNECTED);
    }
 
-   // a session in the given state, as an earlier connect may have left it
+   // a session in the given state, e.g. authorized by an answer to a registration the platform sent
    private HubSession authenticatedSession(State current) {
       return session(HUB_ID, true, current);
    }
@@ -770,8 +811,13 @@ public class HubConnectedHandlerTest {
       expectLastCall().anyTimes();
       session.sendMessage(capture(toHub));
       expectLastCall().anyTimes();
-      session.revoke(EasyMock.captureInt(closed));
+      session.revoke(capture(revokeCause), EasyMock.captureInt(closed));
       expectLastCall().anyTimes();
+      // a registration is sent unless the hub already answered one or is authorized
+      expect(session.startRegistration()).andAnswer(() -> {
+         registrationStarted = true;
+         return true;
+      }).anyTimes();
       replay(channel, client, session);
       return session;
    }

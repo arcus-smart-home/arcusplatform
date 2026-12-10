@@ -73,6 +73,10 @@ public abstract class DirectMessageHandler {
    }
 
    private void authorized(Session session, Address hubAddress, String placeId, String correlationId) {
+      if (session instanceof HubSession && ((HubSession) session).isRevoked()) {
+         // closing: it acts for no place, whatever was decided before it was revoked
+         return;
+      }
       if (!placeId.equals(session.getActivePlace())) {
          SessionUtil.setPlace(placeId, session);
       }

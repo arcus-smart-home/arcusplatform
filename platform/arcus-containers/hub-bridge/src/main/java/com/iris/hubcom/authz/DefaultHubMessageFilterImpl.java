@@ -124,8 +124,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       // the check for answers to admin requests below would let it through in any state.
       String type = msg.getMessageType();
       if(MessageConstants.MSG_HUB_REGISTERED_RESPONSE.equals(type)) {
-         if(session.getState() == State.PENDING_REG_ACK) {
-            session.setState(State.REGISTERED);
+         if(session.answerRegistration()) {
             return true;
          }
          UNSOLICITED_REGISTRATION_DROPPED.inc();

@@ -50,12 +50,8 @@ public class HubSessionFactory implements SessionFactory {
       HubClientToken token = ((HubClient) client).getToken();
       HubSession session = new HubSession(parent, channel, bridgeMetrics, token) {
 
-         /* (non-Javadoc)
-          * @see com.iris.hubcom.server.session.HubSession#setState(com.iris.hubcom.server.session.HubSession.State)
-          */
          @Override
-         public void setState(State state) {
-            super.setState(state);
+         protected void stateChanged(State state) {
             fire(getMethod(state), this);
          }
 

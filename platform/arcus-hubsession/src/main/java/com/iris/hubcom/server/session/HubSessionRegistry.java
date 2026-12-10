@@ -117,7 +117,7 @@ public class HubSessionRegistry extends DefaultSessionRegistryImpl {
    protected void replaced(Session previous, Session current) {
       if(previous instanceof HubSession && !HubClient.UNAUTHENTICATED_HUB_ID.equals(((HubSession) previous).getHubId())) {
          logger.debug("Closing the replaced session of hub [{}]", ((HubSession) previous).getHubId());
-         ((HubSession) previous).revoke(CLOSE_REPLACED);
+         ((HubSession) previous).revoke(HubSession.RevokeCause.REPLACED, CLOSE_REPLACED);
       }
    }
 
