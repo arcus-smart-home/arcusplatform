@@ -236,9 +236,10 @@ public class HubSession extends DefaultSessionImpl {
 
    /**
     * As {@link #revoke(RevokeCause, int)}, but the socket is closed only after the given delay, unless the hub
-    * closes it first. The session is refused at once and drops out of hub-bridge's heartbeat; it
-    * leaves the registry when the socket closes. (Destroying it at once would drop its reference to
-    * the socket, and the next frame from the hub would then close the socket with an error.)
+    * closes it first. The session is refused at once, loses its place and drops out of hub-bridge's
+    * heartbeat; it leaves the registry when the socket closes, and the disconnect then reports no
+    * place. (Destroying it at once would drop its reference to the socket, and the next frame from
+    * the hub would then close the socket with an error.)
     */
    public void revoke(RevokeCause cause, int closeStatus, long closeAfter, TimeUnit unit) {
       synchronized(this) {
@@ -253,6 +254,8 @@ public class HubSession extends DefaultSessionImpl {
          close(closeStatus);
       }
       else {
+         // registered for a while yet, so nothing may match its place meanwhile
+         setActivePlace(null);
          getChannel().eventLoop().schedule(() -> close(closeStatus), closeAfter, unit);
       }
    }

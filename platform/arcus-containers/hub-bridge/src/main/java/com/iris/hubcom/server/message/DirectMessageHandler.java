@@ -93,6 +93,11 @@ public abstract class DirectMessageHandler {
    }
 
    protected void sendToHub(Session session, PlatformMessage msg) {
+      if (session instanceof HubSession && ((HubSession) session).isRevoked()) {
+         // a handler that was under way when the session was revoked
+         log.debug("discarding message {} for revoked session {}", msg.getMessageType(), session.getClientToken());
+         return;
+      }
       byte[] payload = platformMessageSerializer.serialize(msg);
       byte[] message = hubMessageSerializer.serialize(HubMessage.createPlatform(payload));
       if (session.getChannel().isActive()) {
