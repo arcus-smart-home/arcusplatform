@@ -20,6 +20,7 @@ package com.iris.agent.zigbee.service;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,9 +44,14 @@ import com.iris.agent.zigbee.node.ZBNode;
 
 public class ZBOfflineServiceTest {
    private static final long BASE_PERIOD_MS = TimeUnit.SECONDS.toMillis(60);
+   private static final long MINUTE_MS = TimeUnit.MINUTES.toMillis(1);
    private static final long HOUR_MS = TimeUnit.HOURS.toMillis(1);
+   private static final long DAY_MS = TimeUnit.DAYS.toMillis(1);
    // Receiver on when idle
    private static final int LISTENS = 0x08;
+
+   // The monotonic clock
+   private long now = 7 * DAY_MS;
 
    private final List<Runnable> scheduled = new ArrayList<>();
    private final List<Long> delays = new ArrayList<>();
@@ -88,7 +94,7 @@ public class ZBOfflineServiceTest {
          return Arrays.asList(sensor);
       });
       offline.start();
-      quiet(sensor);
+      passes(2 * HOUR_MS);
 
       networkMissing.set(true);
       runScheduled();
@@ -111,7 +117,7 @@ public class ZBOfflineServiceTest {
       ZBNode last = sleepyNode(7);
       ZBOfflineService offline = service(() -> Arrays.asList(first, failing, last));
       offline.start();
-      quiet(first, failing, last);
+      passes(2 * HOUR_MS);
       reportFails.add(6L);
 
       runScheduled();
@@ -129,7 +135,7 @@ public class ZBOfflineServiceTest {
       ZBNode last = listeningNode(7);
       ZBOfflineService offline = service(() -> Arrays.asList(first, failing, last));
       offline.start();
-      quiet(first, failing, last);
+      passes(2 * HOUR_MS);
       reportFails.add(6L);
 
       // Queued on the first check, then a strike on each check after it,
@@ -144,11 +150,45 @@ public class ZBOfflineServiceTest {
       assertEquals(1, scheduled.size());
    }
 
+   @Test
+   public void aStepForwardOfTheHubsClockTakesNothingOffline() {
+      ZBNode sensor = sleepyNode(5);
+      ZBNode plug = listeningNode(6);
+      ZBOfflineService offline = service(() -> Arrays.asList(sensor, plug));
+      offline.start();
+      passes(MINUTE_MS);
+      // NTP steps the clock forward a day: to the check, that is the same as each
+      // device's wall-clock last call being a day older
+      wallClockSteps(DAY_MS, sensor, plug);
+
+      for (int i = 0; i < 4; i++) {
+         runScheduled();
+      }
+
+      assertTrue(sensor.isOnline());
+      assertTrue(plug.isOnline());
+      assertTrue(reportedOffline.isEmpty());
+   }
+
+   @Test
+   public void aStepBackOfTheHubsClockDoesNotHideASilentDevice() {
+      ZBNode sensor = sleepyNode(5);
+      ZBOfflineService offline = service(() -> Arrays.asList(sensor));
+      offline.start();
+      passes(2 * HOUR_MS);
+      wallClockSteps(-2 * HOUR_MS, sensor);
+
+      runScheduled();
+
+      assertFalse(sensor.isOnline());
+      assertEquals(Arrays.asList(5L), reportedOffline);
+   }
+
    private ZBOfflineService service(Supplier<Collection<ZBNode>> nodes) {
       return new ZBOfflineService(nodes, (task, delayMs) -> {
          scheduled.add(task);
          delays.add(delayMs);
-      });
+      }, () -> now);
    }
 
    // Runs the one task waiting, as the scheduler would once its delay passed
@@ -159,9 +199,13 @@ public class ZBOfflineServiceTest {
       task.run();
    }
 
-   private static void quiet(ZBNode... nodes) {
+   private void passes(long ms) {
+      now += ms;
+   }
+
+   private static void wallClockSteps(long ms, ZBNode... nodes) {
       for (ZBNode n : nodes) {
-         n.setLastCall(System.currentTimeMillis() - 2 * HOUR_MS);
+         n.setLastCall(n.getLastCall() - ms);
       }
    }
 

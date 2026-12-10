@@ -20,6 +20,7 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -44,7 +45,8 @@ import com.iris.agent.zwave.util.ZWScheduler;
  * except for the controller. If the node hasn't communicated with the hub agent
  * for a period of time greater than the node's offline timeout, then mark the device 
  * offline if it is a wakeup device or place it in the offline check queue if it is 
- * not a wakeup device.
+ * not a wakeup device. That time is measured on a monotonic clock, so a change of
+ * the hub's time doesn't count as silence.
  * 
  * 3. Adjust timings based on the size of the queue.
  * 
@@ -69,6 +71,8 @@ public class ZWOfflineService {
    private final Supplier<Collection<ZWNode>> nodes;
    private final IntConsumer basicGet;
    private final Scheduler scheduler;
+   // Monotonic: silences are timed on it (ZWNode.getLastHeard)
+   private final LongSupplier clock;
 
    // The minimum time that a device must be silent before being checked.
    private long minimumOfflineTimeout = ZWConfig.getMinimumOfflineTimeoutInSecs() * 1000l;
@@ -76,13 +80,15 @@ public class ZWOfflineService {
    public ZWOfflineService() {
       this(() -> ZWServices.INSTANCE.getNetwork().getNodes(),
             nodeId -> ZWServices.INSTANCE.getNetwork().requestBasicGet(nodeId),
-            (task, delayMs) -> ZWScheduler.INSTANCE.startProcess(task, delayMs, TimeUnit.MILLISECONDS));
+            (task, delayMs) -> ZWScheduler.INSTANCE.startProcess(task, delayMs, TimeUnit.MILLISECONDS),
+            ZWNode::monotonicMillis);
    }
 
-   ZWOfflineService(Supplier<Collection<ZWNode>> nodes, IntConsumer basicGet, Scheduler scheduler) {
+   ZWOfflineService(Supplier<Collection<ZWNode>> nodes, IntConsumer basicGet, Scheduler scheduler, LongSupplier clock) {
       this.nodes = nodes;
       this.basicGet = basicGet;
       this.scheduler = scheduler;
+      this.clock = clock;
    }
 
    /**
@@ -92,8 +98,12 @@ public class ZWOfflineService {
     */
    public void start() {
       scheduler.schedule(new ZWOfflineTask(), ZWConfig.getBaseOfflineCheckPeriodInSecs() * 1000l);
-      long currentTime = System.currentTimeMillis();
-      nodes.get().forEach(n -> n.setLastCall(n.isOnline() ? currentTime : 0l));
+      long currentTime = clock.getAsLong();
+      long wallTime = System.currentTimeMillis();
+      nodes.get().forEach(n -> {
+         n.setLastHeard(n.isOnline() ? currentTime : 0l);
+         n.setLastCall(n.isOnline() ? wallTime : 0l);
+      });
    }
    
    /**
@@ -142,13 +152,13 @@ public class ZWOfflineService {
          });
          
          // Part Two, Iterate Through Nodes
-         long currentTime = System.currentTimeMillis();
+         long currentTime = clock.getAsLong();
          clearOfflineCheckQueue();
          nodes.get().forEach(n -> {
             if (!n.isGateway()) {
                if (n.isOnline()) {
                   long offlineTimeout = Math.max(minimumOfflineTimeout, n.getOfflineTimeout() * 1000l);
-                  if ((currentTime - n.getLastCall()) > offlineTimeout) {
+                  if ((currentTime - n.getLastHeard()) > offlineTimeout) {
                      if (n.isWakeupDevice()) {
                         markOffline(n);
                      } else {
