@@ -94,6 +94,19 @@ public class LogThrottleTest {
    }
 
    @Test
+   public void aKeyTheLimitHeldBackIsLetThroughLater() {
+      // before, it was recorded as warned and held back for the whole period without being logged
+      LogThrottle throttle = new LogThrottle(1, TimeUnit.HOURS, 1, ticker);
+      assertTrue(throttle.allow("junk"));
+      assertFalse(throttle.allow("real"));
+      assertFalse(throttle.allow("real"));
+
+      now += TimeUnit.MINUTES.toNanos(1);
+      assertTrue(throttle.allow("real"));
+      assertFalse(throttle.allow("real"));
+   }
+
+   @Test
    public void cleansFormatCharactersOutsideTheBasicPlane() {
       // tag characters (U+E0041 is a surrogate pair) can hide text, and a lone surrogate is no character
       assertEquals("a?b", LogThrottle.clean("a\uDB40\uDC41b"));

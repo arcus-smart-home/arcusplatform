@@ -71,13 +71,13 @@ public class HubRegisteredResponseHandler extends DirectMessageHandler {
       // on this session, and marks the session REGISTERED as it does. Checked again here, since this
       // authorizes the hub without the checks HubConnectedHandler makes.
       if(hubSession.getState() != State.REGISTERED) {
-         warnings.warn(log, hubId, "Ignoring a registration answer from hub [{}], which wasn't sent a registration", hubId);
+         warnings.warn(log, hubId + " unsolicited", "Ignoring a registration answer from hub [{}], which wasn't sent a registration", hubId);
          return;
       }
       Model m = hubDao.findHubModel(hubId);
       String placeId = m == null ? null : HubModel.getPlace(m);
       if(placeId == null) {
-         warnings.warn(log, hubId, "Ignoring a registration answer from hub [{}], which isn't registered at a place", hubId);
+         warnings.warn(log, hubId + " no place", "Ignoring a registration answer from hub [{}], which isn't registered at a place", hubId);
          return;
       }
       authorized(session, m, msg.getCorrelationId());

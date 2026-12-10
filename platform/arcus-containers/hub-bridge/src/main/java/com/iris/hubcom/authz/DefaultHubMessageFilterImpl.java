@@ -71,6 +71,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    // once an hour per hub: a hub claiming another hub's address is a security event, but it can send
    // such messages at message rate on as many connections as it likes
    private final LogThrottle sourceMismatchWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle misaddressedPinWarnings = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject
    public DefaultHubMessageFilterImpl(
@@ -88,7 +89,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
     * passes either way.
     */
    private static boolean isClosed(HubSession session, Object msg) {
-      if(session.isRevoked() || session.isReplaced()) {
+      if(session.isClosed()) {
          CLOSED_SESSION_DROPPED.inc();
          logger.debug("Dropping message for closed session [{}]: {}", session, msg);
          return true;
@@ -107,7 +108,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       // the DSK must not get out onto a broadcast, however the hub addressed it
       if(HubZwaveCapability.S2PinRequiredEvent.NAME.equals(msg.getMessageType()) && !isPairingSubsystem(session, msg.getDestination())) {
          S2_PIN_REJECTED.inc();
-         logger.warn("Dropping [{}] from hub [{}] not addressed to its pairing subsystem", msg.getMessageType(), hubId);
+         misaddressedPinWarnings.warn(logger, hubId, "Dropping [{}] from hub [{}] not addressed to its pairing subsystem", msg.getMessageType(), hubId);
          return false;
       }
 

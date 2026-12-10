@@ -198,8 +198,7 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
 
    // a revoked session is closing, and a replaced one belongs to a connection the hub has moved off
    private static boolean isClosed(Session session) {
-      HubSession hubSession = (HubSession) session;
-      return hubSession.isRevoked() || hubSession.isReplaced();
+      return ((HubSession) session).isClosed();
    }
 
    private void handleMetricsMessage(JsonObject metrics, String placeId, ClientToken token) {

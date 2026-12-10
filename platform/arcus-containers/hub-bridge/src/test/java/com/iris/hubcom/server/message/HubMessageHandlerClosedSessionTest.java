@@ -37,6 +37,7 @@ import com.iris.bridge.metrics.BridgeMetrics;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.core.messaging.kafka.KafkaOpsConfig;
 import com.iris.hubcom.authz.HubMessageFilter;
+import com.iris.hubcom.server.session.HubClient;
 import com.iris.hubcom.server.session.HubClientToken;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.io.json.JSON;
@@ -114,6 +115,24 @@ public class HubMessageHandlerClosedSessionTest {
       EasyMock.replay(hubLogger);
 
       handler.handleMessage(session(), frame(HubMessage.createLog("[]".getBytes(StandardCharsets.UTF_8))));
+
+      EasyMock.verify(hubLogger);
+   }
+
+   @Test
+   public void passesOnLogsFromAnOlderSessionWithoutACertificate() {
+      // they all share one token, so a newer one replaces it in the registry, but doesn't close it
+      hubLogger.log(EasyMock.anyObject(HubMessage.class), EasyMock.anyObject(), EasyMock.eq(HubClient.UNAUTHENTICATED_HUB_ID));
+      EasyMock.expectLastCall();
+      EasyMock.replay(hubLogger);
+      SessionRegistry registry = EasyMock.createNiceMock(SessionRegistry.class);
+      HubSession newer = new HubSession(registry, new EmbeddedChannel(), new BridgeMetrics("test"), HubClient.unauthenticated().getToken());
+      EasyMock.expect(registry.getSession(newer.getClientToken())).andReturn(newer).anyTimes();
+      EasyMock.replay(registry);
+      HubSession older = new HubSession(registry, new EmbeddedChannel(), new BridgeMetrics("test"), HubClient.unauthenticated().getToken());
+      assertTrue(older.isReplaced());
+
+      handler.handleMessage(older, frame(HubMessage.createLog("[]".getBytes(StandardCharsets.UTF_8))));
 
       EasyMock.verify(hubLogger);
    }
