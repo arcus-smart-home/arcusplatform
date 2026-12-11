@@ -102,11 +102,15 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
       }
 
-      // sent to an email that had a login then, so that person accepts it in the app, where it's in
-      // their pending invitations. this is the error the apps already get when the email has a
-      // login, and they show it as such
+      // sent to an email that had a login then. while that person still has a login, even under
+      // another email by now, they accept it in the app, where it's in their pending invitations.
+      // this is the error the apps already get when the email has a login, and they show it as
+      // such. if the login has been deleted since, they can't log in, so they sign up here
       if(invite.getInviteeId() != null) {
-         throw new EmailInUseException(invite.getInviteeEmail());
+         Person invitee = personDao.findById(UUID.fromString(invite.getInviteeId()));
+         if(invitee != null && invitee.getHasLogin()) {
+            throw new EmailInUseException(invite.getInviteeEmail());
+         }
       }
 
       if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {

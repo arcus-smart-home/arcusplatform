@@ -242,9 +242,14 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
 
    @Test
    public void testSendsAnExistingInviteeToTheApp() throws Exception {
-      // the invitation was sent to an email that had a login
-      invite.setInviteeId(UUID.randomUUID().toString());
+      // the invitation was sent to an email that had a login, which has another email by now
+      Person invitee = new Person();
+      invitee.setId(UUID.randomUUID());
+      invitee.setEmail("changed@example.com");
+      invitee.setHasLogin(true);
+      invite.setInviteeId(invitee.getId().toString());
       expectFind();
+      EasyMock.expect(personDao.findById(invitee.getId())).andReturn(invitee);
       replay();
 
       try {
@@ -256,6 +261,25 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
          assertEquals("EmailInUseException", Errors.fromException(e).getCode());
       }
       assertNull(bus.poll());
+   }
+
+   @Test
+   public void testLetsAnInviteeWhoseLoginWasDeletedSignUp() throws Exception {
+      UUID deletedId = UUID.randomUUID();
+      invite.setInviteeId(deletedId.toString());
+      expectFind();
+      EasyMock.expect(personDao.findById(deletedId)).andReturn(null);
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Capture<Person> created = expectCreate();
+      expectGrantSaved();
+      expectClaim();
+      replay();
+
+      handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+
+      assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
+      assertNotNull(bus.poll());
    }
 
    @Test
