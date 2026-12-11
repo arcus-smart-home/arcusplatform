@@ -352,7 +352,10 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
          added();
          save(ImmutableMap.of());
       } else if(entity.isDirty()) {
-         Map<String,Object> newValues = changed();
+         // the event leaves out variables (names starting with _), but they're saved with
+         // everything else, so a failed save has to retry them too
+         Map<String,Object> newValues = entity.getDirtyAttributes();
+         changed();
          try {
             save(newValues);
          } finally {
@@ -456,15 +459,14 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
       this.added = true;
    }
    
-   private Map<String,Object> changed() {
+   private void changed() {
       Map<String, Object> attributes = filterVariables(entity.getDirtyAttributes());
       if (attributes.isEmpty()) {
-         return attributes;
+         return;
       }
 
       MessageBody changed = MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, attributes);
       broadcast(changed);
-      return attributes;
    }
 
    private void fireChangeEvents(List<ModelChangedEvent> changes) {
