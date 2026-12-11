@@ -137,7 +137,8 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       MessageBody response = handler.doHandle(request("Invitee@Example.com", "INVITEE@example.com"));
 
       assertEquals(InvitationService.AcceptInvitationCreateLoginResponse.NAME, response.getMessageType());
-      assertEquals("INVITEE@example.com", created.getValue().getEmail());
+      // the login is for the address as it was invited
+      assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
       assertEquals(place.getId(), grant.getValue().getPlaceId());
       assertEquals(created.getValue().getId(), grant.getValue().getEntityId());
       assertNotNull(bus.poll());
@@ -266,6 +267,39 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       replay();
 
       assertRefused(Errors.CODE_INVALID_PARAM, request(INVITEE_EMAIL, "someone.else@example.com"));
+   }
+
+   @Test
+   public void testIgnoresSpacesAroundTheEmail() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Capture<Person> created = expectCreate();
+      expectGrantSaved();
+      expectClaim();
+      replay();
+
+      handler.doHandle(request(INVITEE_EMAIL, "  Invitee@Example.com \t"));
+
+      assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
+   }
+
+   @Test
+   public void testRefusesLookalikeEmails() throws Exception {
+      invite.setInviteeEmail("kristen@example.com");
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      replay();
+
+      // equalsIgnoreCase matched each of these to kristen@, but logins are lowercased, so each made
+      // a login for another address
+      for(String lookalike : Arrays.asList(
+            "kr\u0131sten@example.com",     // dotless i
+            "kr\u0130sten@example.com",     // capital I with a dot
+            "kri\u017Ften@example.com")) {  // long s
+         assertRefused(Errors.CODE_INVALID_PARAM, request("kristen@example.com", lookalike));
+      }
    }
 
    @Test

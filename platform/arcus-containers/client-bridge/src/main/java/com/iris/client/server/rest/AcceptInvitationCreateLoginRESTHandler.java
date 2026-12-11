@@ -16,6 +16,7 @@
 package com.iris.client.server.rest;
 
 import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -112,11 +113,15 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       }
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
-      // the code and invitee email are all this endpoint asks for, so the login it creates is tied to
-      // the address the invitation was sent to
-      if(!StringUtils.equalsIgnoreCase(person.getEmail(), invite.getInviteeEmail())) {
-         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "pers:email must be the email address invitation " + code + " was sent to");
+      // the code and invitee email are all this endpoint asks for, so the login it creates is for the
+      // address the invitation was sent to. this ignores case and surrounding spaces, nothing else:
+      // equalsIgnoreCase also matched lookalikes such as a dotless i (U+0131) for an i, which the
+      // login then kept as a different address
+      if(!Objects.equal(invite.getInviteeEmail(), StringUtils.trimToEmpty(person.getEmail()).toLowerCase(Locale.ROOT))) {
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address invitation " + code + " was sent to");
       }
+      // and the login gets the address exactly as it was invited
+      person.setEmail(invite.getInviteeEmail());
       person.setHasLogin(true);
       person.setOwner(false);
 
@@ -164,7 +169,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getCode(body), "invitationCode");
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getInviteeEmail(body), "inviteeEmail");
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getPassword(body), "password");
-      Errors.assertRequiredParam(person.get(PersonCapability.ATTR_EMAIL), "pers:email");
+      Errors.assertRequiredParam(person.get(PersonCapability.ATTR_EMAIL), PersonCapability.ATTR_EMAIL);
    }
 }
 

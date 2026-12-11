@@ -58,7 +58,7 @@
          <s:parameter
             name="inviteeEmail"
             type="string"
-            description="The email the invitation was sent to. The login is created for this address, so the person's pers:email must be the same address (case doesn't matter)."
+            description="The email the invitation was sent to. The login is created for this address, so the person's person:email must be the same address. Case and surrounding spaces don't matter."
             optional="false"/>
          
          <s:return
