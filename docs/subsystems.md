@@ -550,6 +550,8 @@ State machine managing device pairing workflows.
 
 **Protocols:** ZigBee, Z-Wave, WiFi, Bluetooth, IPCD, OAuth
 
+**Pairing duration:** a product's `pairingTimeoutMs`, or `pairing.search.timeoutMs` (5 min), held between 1 s and 15 min by `PairingDuration`, for StartPairing, Search, FactoryReset and the `bridge:StartPairing` a search sends. hub-bridge applies the same bounds to every pairing and unpairing request to a hub, so none keeps a hub's radios open longer. A `bridge:StartPairing` sent straight to a bridge device isn't bounded.
+
 **Kit Support:** Maps ZigBee EUI-64 IDs to protocol addresses via `ManufactureKittingDao`.
 
 ---

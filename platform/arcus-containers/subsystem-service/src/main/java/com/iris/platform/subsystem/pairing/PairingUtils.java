@@ -19,6 +19,7 @@ import java.util.Date;
 import java.util.Optional;
 
 import org.apache.commons.lang3.StringUtils;
+import org.eclipse.jdt.annotation.Nullable;
 
 import com.google.common.base.Predicate;
 import com.google.common.collect.Iterables;
@@ -29,6 +30,7 @@ import com.iris.messages.capability.PairingDeviceCapability;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.model.predicate.Predicates;
+import com.iris.platform.pairing.PairingDuration;
 import com.iris.platform.subsystem.pairing.ProductLoaderForPairing.ProductCacheInfo;
 import com.iris.platform.subsystem.pairing.state.PairingStateName;
 import com.iris.prodcat.ProductCatalogEntry;
@@ -93,28 +95,29 @@ public enum PairingUtils {
 		return config().getIdleTimeoutMs();
 	}
 	
+	// Every pairing timeout sent to a hub or a bridge comes from one of these, held to PairingDuration's
+	// bounds: while one is pairing, any device that joins is added without asking anyone.
+
 	public static long pairingTimeoutMs() {
-		return config().getPairingTimeoutMs();
+		return PairingDuration.clamp(config().getPairingTimeoutMs(), "pairing.search.timeoutMs");
 	}
 	
 	public static long pairingTimeoutMs(SubsystemContext<PairingSubsystemModel> context) {
 		ProductCacheInfo info = ProductCacheInfo.get(context);
-		if(info != null && info.getPairingTimeoutMs() != null) {
-			return info.getPairingTimeoutMs();
-		}else{
-			return config().getPairingTimeoutMs();
-		}
+		return pairingTimeoutMs(info == null ? null : info.getPairingTimeoutMs());
 	}
 	
 	public static long pairingTimeoutMs(Optional<ProductCatalogEntry> product) {
-		if(product != null) {
-			Integer value = product.map(ProductCatalogEntry::getPairingTimeoutMs).orElse(null);
-			if(value != null) {
-				return value.longValue();
-			}
+		Integer value = product == null ? null : product.map(ProductCatalogEntry::getPairingTimeoutMs).orElse(null);
+		return pairingTimeoutMs(value);
+	}
+
+	/** A product's pairingTimeoutMs, or the configured default when it has none. */
+	public static long pairingTimeoutMs(@Nullable Integer productTimeoutMs) {
+		if(productTimeoutMs == null) {
+			return pairingTimeoutMs();
 		}
-			
-		return config().getPairingTimeoutMs();
+		return PairingDuration.clamp(productTimeoutMs, "product pairingTimeoutMs");
 	}
 	
 	public static long requestTimeoutMs() {

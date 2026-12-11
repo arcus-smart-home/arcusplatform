@@ -259,6 +259,7 @@ The `authorized()` method on `DirectMessageHandler`:
 - `hubzwave:SubmitS2Pin` and `hubzwave:CancelS2Pin` only from the pairing subsystem of the hub's place, admin addresses included (see [zwave-s2-pin-pairing.md](zwave-s2-pin-pairing.md))
 - Admin-only messages (below) only from an admin address, with or without a place header
 - A refused S2 PIN answer or admin-only request is answered with an Unauthorized error
+- A pairing or unpairing duration is held between 1 s and 15 min (5 min when it's missing) before the message goes out: the `timeout` of a `hub:PairingRequest` START_PAIRING, a `hub:UnpairingRequest` START_UNPAIRING, `hubzigbee:PairingLinkKey` and `hubzigbee:PairingInstallCode` (`HubPairingDurations`, limits in `PairingDuration`). A client can send `hub:PairingRequest` or `hub:UnpairingRequest` straight to its hub, so this is the one check every such request passes. A clamped value is logged at INFO
 
 ### Message Handler
 
