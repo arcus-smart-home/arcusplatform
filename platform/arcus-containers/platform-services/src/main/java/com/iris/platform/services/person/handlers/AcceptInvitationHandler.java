@@ -15,6 +15,7 @@
  */
 package com.iris.platform.services.person.handlers;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -25,6 +26,7 @@ import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.core.dao.PlaceDAO;
+import com.iris.core.dao.cassandra.CassandraWriteFailure;
 import com.iris.core.platform.ContextualRequestMessageHandler;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.MessageBody;
@@ -79,7 +81,7 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       if(invite == null) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " not found");
       }
-      if(!Objects.equals(email, invite.getInviteeEmail())) {
+      if(!Objects.equals(InvitationDAO.normalizeEmail(email), InvitationDAO.normalizeEmail(invite.getInviteeEmail()))) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + email + " not found");
       }
       if(invite.getInviteeId() != null && !Objects.equals(invite.getInviteeId(), context.getId().toString())) {
@@ -99,17 +101,66 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       List<AuthorizationGrant> grants = authGrantDao.findForEntity(context.getId());
       // user is already associated with this place
       if(grants.stream().anyMatch((g) -> { return Objects.equals(g.getPlaceId(), place.getId()); })) {
-         invitationDao.accept(invite.getCode(), context.getId());
+         // nothing to grant, so it doesn't matter whether this claims it: it's only taken out of
+         // the pending lists
+         invitationDao.claim(invite, context.getId());
          return PersonCapability.AcceptInvitationResponse.instance();
       }
 
-      InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, context, place);
-      invitationDao.accept(invite.getCode(), context.getId());
+      if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
+      }
+
+      // the checks above read the invitation, so another accept could have passed them too. only
+      // the one that claims it gets access
+      Date claimed = invitationDao.claim(invite, context.getId());
+      if(claimed == null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted, rejected or cancelled.");
+      }
+      try {
+         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, context, place);
+      }
+      catch(RuntimeException e) {
+         // put it back so the person can try again
+         unclaimUnlessGranted(invite, claimed, context.getId(), place.getId(), e);
+         throw e;
+      }
 
       // TODO:  notifications/events
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, context, place);
       InvitationHandlerHelper.sendInvitationAcceptedNotifications(bus, invite, place.getPopulation());
       return PersonCapability.AcceptInvitationResponse.instance();
+   }
+
+   /**
+    * Puts back an invitation claimed for a person who didn't get access after all. A grant write
+    * that failed may have been written anyway, or may be later, and putting the invitation back
+    * then would let a second person accept it. So it stays used unless the failure shows the grant
+    * wasn't written, or a read shows there is none when the failure doesn't say.
+    */
+   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID personId, UUID placeId, RuntimeException cause) {
+      try {
+         if(mayHaveGranted(personId, placeId, cause)) {
+            return;
+         }
+         invitationDao.unclaim(invite, claimed);
+      }
+      catch(RuntimeException unclaimFailure) {
+         cause.addSuppressed(unclaimFailure);
+      }
+   }
+
+   private boolean mayHaveGranted(UUID personId, UUID placeId, RuntimeException failure) {
+      switch(CassandraWriteFailure.of(failure)) {
+      case NOT_WRITTEN:
+         return false;
+      case MAY_BE_WRITTEN:
+         // the grant is a logged batch: a timeout can mean it's in the batchlog and will be
+         // replayed seconds later, or still on its way, so a read now could miss it
+         return true;
+      default:
+         return authGrantDao.findForEntity(personId).stream().anyMatch((g) -> Objects.equals(g.getPlaceId(), placeId));
+      }
    }
 
    private void validate(MessageBody body) {

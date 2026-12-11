@@ -15,8 +15,6 @@
  */
 package com.iris.client.server.rest;
 
-import org.apache.commons.lang3.StringUtils;
-
 import com.google.common.base.Objects;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
@@ -26,6 +24,7 @@ import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.annotation.HttpPost;
 import com.iris.bridge.server.http.handlers.RESTHandler;
 import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.messages.ClientMessage;
 import com.iris.messages.MessageBody;
@@ -33,22 +32,26 @@ import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.service.InvitationService;
 import com.iris.messages.type.Invitation;
+import com.iris.platform.person.InvitationHandlerHelper;
 
 @Singleton
 @HttpPost("/invite/GetInvitation")
 public class GetInvitationRESTHandler extends RESTHandler {
 
    private final InvitationDAO invitationDao;
+   private final AuthorizationGrantDAO authGrantDao;
 
    @Inject
    public GetInvitationRESTHandler(
          AlwaysAllow alwaysAllow,
          BridgeMetrics metrics,
          InvitationDAO invitationDao,
+         AuthorizationGrantDAO authGrantDao,
          RESTHandlerConfig restHandlerConfig) {
 
       super(alwaysAllow, new HttpSender(GetInvitationRESTHandler.class, metrics),restHandlerConfig);
       this.invitationDao = invitationDao;
+      this.authGrantDao = authGrantDao;
    }
 
    @Override
@@ -62,9 +65,11 @@ public class GetInvitationRESTHandler extends RESTHandler {
       Invitation invite = invitationDao.find(code);
 
       if(invite == null ||
-            !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail)) ||
+            !Objects.equal(InvitationDAO.normalizeEmail(invite.getInviteeEmail()), InvitationDAO.normalizeEmail(inviteeEmail)) ||
             invite.getAccepted() != null ||
-            invite.getRejected() != null) {
+            invite.getRejected() != null ||
+            // accepting it would be refused, so don't offer it
+            !InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
       }
 

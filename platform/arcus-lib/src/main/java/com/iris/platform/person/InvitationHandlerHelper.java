@@ -17,6 +17,7 @@ package com.iris.platform.person;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 import com.google.common.collect.ImmutableMap;
 import com.iris.capability.attribute.transform.BeanAttributesTransformer;
@@ -50,6 +51,17 @@ public class InvitationHandlerHelper {
       authGrantDao.save(grant);
       return grant;
     }
+
+   /**
+    * Whether the person who sent the invitation still has a grant at its place. Removing someone
+    * from a place doesn't cancel the invitations they sent, so this keeps a removed person's
+    * invitation from letting anyone back in.
+    */
+   public static boolean inviterHasAccessToPlace(AuthorizationGrantDAO authGrantDao, Invitation invite) {
+      UUID placeId = UUID.fromString(invite.getPlaceId());
+      return authGrantDao.findForEntity(UUID.fromString(invite.getInvitorId())).stream()
+            .anyMatch((g) -> Objects.equals(g.getPlaceId(), placeId));
+   }
 
 	public static void emitPersonAddedEvent(PlatformMessageBus bus, BeanAttributesTransformer<Person> personTransformer, Person person, Place place) {
       MessageBody addedBody = MessageBody.buildMessage(Capability.EVENT_ADDED, personTransformer.transform(person));

@@ -25,11 +25,14 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.codahale.metrics.Counter;
 import com.codahale.metrics.Timer;
 import com.codahale.metrics.Timer.Context;
 import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.DriverException;
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchStatementBuilder;
@@ -55,16 +58,19 @@ import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.*;
 
 @Singleton
 public class InvitationDAOImpl implements InvitationDAO {
+   private static final Logger logger = LoggerFactory.getLogger(InvitationDAOImpl.class);
 
    private static final String TABLE = "invitation";
    private static final String TABLE_PLACE_IDX = "invitation_place_idx";
    private static final String TABLE_PERSON_IDX = "invitation_person_idx";
 
    private static final long TTL = TimeUnit.SECONDS.convert(7, TimeUnit.DAYS);
+   // a claim outlives its invitation by up to this much, see claimTtl
+   private static final long CLAIM_TTL_MARGIN = TimeUnit.SECONDS.convert(1, TimeUnit.DAYS);
 
    private static final Timer insertTimer = DaoMetrics.insertTimer(InvitationDAO.class, "insert");
-   private static final Timer acceptTimer = DaoMetrics.updateTimer(InvitationDAO.class, "accept");
-   private static final Timer acceptWithInviteeTimer = DaoMetrics.updateTimer(InvitationDAO.class, "acceptwithinvitee");
+   private static final Timer claimTimer = DaoMetrics.updateTimer(InvitationDAO.class, "claim");
+   private static final Timer unclaimTimer = DaoMetrics.updateTimer(InvitationDAO.class, "unclaim");
    private static final Timer rejectTimer = DaoMetrics.updateTimer(InvitationDAO.class, "reject");
    private static final Timer findTimer = DaoMetrics.readTimer(InvitationDAO.class, "find");
    private static final Timer pendingForInviteeTimer = DaoMetrics.readTimer(InvitationDAO.class, "pendingForInvitee");
@@ -102,8 +108,8 @@ public class InvitationDAOImpl implements InvitationDAO {
    private final PreparedStatement insert;
    private final PreparedStatement insertPlaceIdx;
    private final PreparedStatement insertPersonIdx;
-   private final PreparedStatement acceptExistingPerson;
-   private final PreparedStatement accept;
+   private final PreparedStatement claim;
+   private final PreparedStatement unclaim;
    private final PreparedStatement reject;
    private final PreparedStatement select;
    private final PreparedStatement selectCodesForPerson;
@@ -118,8 +124,8 @@ public class InvitationDAOImpl implements InvitationDAO {
       insert = prepareInsert(session);
       insertPlaceIdx = prepareInsertPlaceIdx(session);
       insertPersonIdx = prepareInsertPersonIdx(session);
-      acceptExistingPerson = prepareAcceptExistingPerson(session);
-      accept = prepareAccept(session);
+      claim = prepareClaim(session);
+      unclaim = prepareUnclaim(session);
       reject = prepareReject(session);
       select = prepareSelect(session);
       selectCodesForPerson = prepareSelectCodesForPerson(session);
@@ -151,18 +157,20 @@ public class InvitationDAOImpl implements InvitationDAO {
             .prepare(session);
    }
 
-   private PreparedStatement prepareAcceptExistingPerson(CqlSession session) {
-      return CassandraQueryBuilder.update(TABLE)
-            .addColumn(Column.accepted.name())
-            .addWhereColumnEquals(Column.code.name())
-            .prepare(session);
+   // the placeId condition fails once the row is gone, so a claim can't bring back an invitation
+   // that was cancelled or expired after it was read
+   private PreparedStatement prepareClaim(CqlSession session) {
+      return session.prepare(
+            "UPDATE " + TABLE + " USING TTL ? SET " + Column.accepted + " = ?, " + Column.inviteeId + " = ? " +
+            "WHERE " + Column.code + " = ? " +
+            "IF " + Column.placeId + " = ? AND " + Column.accepted + " = null AND " + Column.rejected + " = null");
    }
 
-   private PreparedStatement prepareAccept(CqlSession session) {
-      return CassandraQueryBuilder.update(TABLE)
-            .addColumns(Column.accepted.name(), Column.inviteeId.name())
-            .addWhereColumnEquals(Column.code.name())
-            .prepare(session);
+   private PreparedStatement prepareUnclaim(CqlSession session) {
+      return session.prepare(
+            "UPDATE " + TABLE + " USING TTL ? SET " + Column.accepted + " = null, " + Column.inviteeId + " = ? " +
+            "WHERE " + Column.code + " = ? " +
+            "IF " + Column.accepted + " = ?");
    }
 
    private PreparedStatement prepareReject(CqlSession session) {
@@ -231,7 +239,7 @@ public class InvitationDAOImpl implements InvitationDAO {
                .setString(Column.stateProv.name(), invitation.getStateProv())
                .setString(Column.zipCode.name(), invitation.getZipCode())
                .setUuid(Column.inviteeId.name(), invitation.getInviteeId() == null ? null : UUID.fromString(invitation.getInviteeId()))
-               .setString(Column.inviteeEmail.name(), invitation.getInviteeEmail().toLowerCase())
+               .setString(Column.inviteeEmail.name(), InvitationDAO.normalizeEmail(invitation.getInviteeEmail()))
                .setString(Column.inviteeFirstName.name(), invitation.getInviteeFirstName())
                .setString(Column.inviteeLastName.name(), invitation.getInviteeLastName())
                .setUuid(Column.invitorId.name(), UUID.fromString(invitation.getInvitorId()))
@@ -279,32 +287,77 @@ public class InvitationDAOImpl implements InvitationDAO {
    }
 
    @Override
-   public void accept(String code) {
-      Preconditions.checkNotNull(code, "code is required");
+   public Date claim(Invitation invitation, UUID inviteeId) {
+      Preconditions.checkNotNull(invitation, "invitation is required");
+      Preconditions.checkNotNull(invitation.getCode(), "code is required");
+      Preconditions.checkNotNull(invitation.getPlaceId(), "placeId is required");
 
-      try(Context timer = acceptTimer.time()) {
-         BoundStatement stmt = acceptExistingPerson.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code))
-            .setInstant(Column.accepted.name(), new Date().toInstant());
-         session.execute(stmt);
+      String code = StringUtils.lowerCase(invitation.getCode());
+      UUID invitee = inviteeId == null ? toUuid(invitation.getInviteeId()) : inviteeId;
+      Date accepted = new Date();
+      try(Context timer = claimTimer.time()) {
+         if(inviteeId != null) {
+            // a conditional update can't share a batch with another table, so this goes first: if
+            // the claim then fails, the entry points at an invitation that isn't pending, which
+            // pendingForInvitee leaves out
+            session.execute(bindInsertPersonIdx(inviteeId, code));
+         }
+         ResultSet rs;
+         try {
+            rs = session.execute(claim.bind(
+                  claimTtl(invitation, accepted), accepted.toInstant(), invitee, code, UUID.fromString(invitation.getPlaceId())));
+         }
+         catch(DriverException e) {
+            // a conditional write that fails can still commit afterwards, which would use the
+            // invitation up with nothing granted, so try to undo this attempt. the unclaim matches
+            // only its time. when Cassandra reported the failure, as a CAS write timeout or
+            // CASWriteUnknown, the unclaim's Paxos round completes the claim's round or supersedes
+            // it, so the claim ends up undone or never happens. when the driver gave up or lost the
+            // connection, the claim may not have reached Cassandra yet, and can still commit after
+            // the unclaim found nothing to undo
+            try {
+               unclaim(invitation, accepted);
+            }
+            catch(RuntimeException unclaimFailure) {
+               logger.warn("Unable to undo an accept of invitation [{}] to place [{}] that failed, it may stay accepted with nothing granted", code, invitation.getPlaceId(), unclaimFailure);
+               e.addSuppressed(unclaimFailure);
+            }
+            throw e;
+         }
+         return rs.wasApplied() ? accepted : null;
       }
    }
 
    @Override
-   public void accept(String code, UUID inviteeId) {
-      Preconditions.checkNotNull(code, "code is required");
-      Preconditions.checkNotNull(inviteeId, "inviteeId is required");
+   public boolean unclaim(Invitation invitation, Date claimed) {
+      Preconditions.checkNotNull(invitation, "invitation is required");
+      Preconditions.checkNotNull(invitation.getCode(), "code is required");
+      Preconditions.checkNotNull(claimed, "claimed is required");
 
-      try(Context timer = acceptWithInviteeTimer.time()) {
-         BatchStatementBuilder batch = BatchStatement.builder(DefaultBatchType.LOGGED);
-         BoundStatement stmt = accept.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code))
-            .setInstant(Column.accepted.name(), new Date().toInstant())
-            .setUuid(Column.inviteeId.name(), inviteeId);
-         batch.addStatement(stmt);
-         batch.addStatement(bindInsertPersonIdx(inviteeId, code));
-         session.execute(batch.build());
+      try(Context timer = unclaimTimer.time()) {
+         ResultSet rs = session.execute(unclaim.bind(
+               claimTtl(invitation, new Date()), toUuid(invitation.getInviteeId()), StringUtils.lowerCase(invitation.getCode()), claimed.toInstant()));
+         return rs.wasApplied();
       }
+   }
+
+   /**
+    * The TTL for the cells a claim writes. Cells written without one would outlive the invitation,
+    * which expires seven days after it was sent, and leave a fragment of it behind. This is the time
+    * the invitation has left plus a margin, so that clock differences can't expire the claim first
+    * and make an accepted invitation pending again for a moment. build() ignores the fragment the
+    * margin leaves.
+    */
+   static int claimTtl(Invitation invitation, Date now) {
+      long left = TTL;
+      if(invitation.getCreated() != null) {
+         left -= TimeUnit.MILLISECONDS.toSeconds(now.getTime() - invitation.getCreated().getTime());
+      }
+      return (int) (Math.max(0, Math.min(TTL, left)) + CLAIM_TTL_MARGIN);
+   }
+
+   private static UUID toUuid(String id) {
+      return id == null ? null : UUID.fromString(id);
    }
 
    @Override
@@ -393,12 +446,21 @@ public class InvitationDAOImpl implements InvitationDAO {
             .build()
             .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM);
       List<Invitation> invitations = new ArrayList<>(codes.size());
-      session.execute(getInvites).forEach((r) -> { if(filter.test(r)) { invitations.add(build(r)); } });
+      session.execute(getInvites).forEach((r) -> {
+         if(filter.test(r)) {
+            Invitation invitation = build(r);
+            if(invitation != null) {
+               invitations.add(invitation);
+            }
+         }
+      });
       return invitations;
    }
 
    private Invitation build(Row r) {
-      if(r == null) {
+      // a row with no place is a fragment, not an invitation: cells that an accept or reject wrote
+      // with no TTL, or with a longer one, outlive the invitation that expired or was cancelled
+      if(r == null || r.isNull(Column.placeId.name())) {
          return null;
       }
       Invitation invitation = new Invitation();

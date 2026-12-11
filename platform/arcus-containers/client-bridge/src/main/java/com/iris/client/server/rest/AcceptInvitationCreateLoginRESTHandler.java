@@ -15,10 +15,9 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.Date;
 import java.util.Map;
 import java.util.UUID;
-
-import org.apache.commons.lang3.StringUtils;
 
 import com.google.common.base.Objects;
 import com.google.inject.Inject;
@@ -34,6 +33,7 @@ import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
+import com.iris.core.dao.cassandra.CassandraWriteFailure;
 import com.iris.core.dao.exception.EmailInUseException;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.ClientMessage;
@@ -91,8 +91,28 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
 
       Invitation invite = invitationDao.find(code);
 
-      if(invite == null || !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail))) {
+      if(invite == null || !Objects.equal(InvitationDAO.normalizeEmail(invite.getInviteeEmail()), InvitationDAO.normalizeEmail(inviteeEmail))) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
+      }
+
+      // an invitation lets one person in, the same as person:AcceptInvitation
+      if(invite.getAccepted() != null || invite.getRejected() != null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
+      }
+
+      // sent to an email that had a login then. while that person still has a login, even under
+      // another email by now, they accept it in the app, where it's in their pending invitations.
+      // this is the error the apps already get when the email has a login, and they show it as
+      // such. if the login has been deleted since, they can't log in, so they sign up here
+      if(invite.getInviteeId() != null) {
+         Person invitee = personDao.findById(UUID.fromString(invite.getInviteeId()));
+         if(invitee != null && invitee.getHasLogin()) {
+            throw new EmailInUseException(invite.getInviteeEmail());
+         }
+      }
+
+      if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
       }
 
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
@@ -102,12 +122,40 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       }
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
+      // the code and invitee email are all this endpoint asks for, so the login it creates is for the
+      // address the invitation was sent to. this ignores case and surrounding spaces, nothing else:
+      // equalsIgnoreCase also matched lookalikes such as a dotless i (U+0131) for an i, which the
+      // login then kept as a different address
+      String invitedEmail = InvitationDAO.normalizeEmail(invite.getInviteeEmail());
+      if(!Objects.equal(invitedEmail, InvitationDAO.normalizeEmail(person.getEmail()))) {
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address invitation " + code + " was sent to");
+      }
+      // and the login gets the address exactly as it was invited
+      person.setEmail(invitedEmail);
       person.setHasLogin(true);
       person.setOwner(false);
-      person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
+      // the request can carry a base:id, but the new person gets one of its own
+      person.setId(null);
 
-      InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, person, place);
-      invitationDao.accept(invite.getCode(), person.getId());
+      // the checks above read the invitation, so another accept could have passed them too. only
+      // the one that claims it creates a login. the login doesn't exist yet, so the invitation
+      // keeps no record of who accepted it, which nothing reads once it's accepted
+      Date claimed = invitationDao.claim(invite, null);
+      if(claimed == null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted, rejected or cancelled.");
+      }
+      Person created = null;
+      try {
+         created = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
+         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, created, place);
+      }
+      catch(RuntimeException e) {
+         // put it back, so the invitee can still accept it: in the app if the email already has a
+         // login (or this one was created before the grant failed), or by trying again here
+         unclaimUnlessGranted(invite, claimed, created == null ? null : created.getId(), place.getId(), e);
+         throw e;
+      }
+      person = created;
 
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, person, place);
       InvitationHandlerHelper.sendInvitationAcceptedNotifications(bus, invite, place.getPopulation());
@@ -115,6 +163,40 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       return response;
    }
    
+
+   /**
+    * Puts back an invitation claimed for a person who didn't get access after all. A grant write
+    * that failed may have been written anyway, or may be later, and putting the invitation back
+    * then would let a second person accept it. So it stays used unless the failure shows the grant
+    * wasn't written, or a read shows there is none when the failure doesn't say.
+    *
+    * @param createdId the person this request created, or null if creating them failed, in which
+    *    case no grant write was attempted
+    */
+   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID createdId, UUID placeId, RuntimeException cause) {
+      try {
+         if(createdId != null && mayHaveGranted(createdId, placeId, cause)) {
+            return;
+         }
+         invitationDao.unclaim(invite, claimed);
+      }
+      catch(RuntimeException unclaimFailure) {
+         cause.addSuppressed(unclaimFailure);
+      }
+   }
+
+   private boolean mayHaveGranted(UUID personId, UUID placeId, RuntimeException failure) {
+      switch(CassandraWriteFailure.of(failure)) {
+      case NOT_WRITTEN:
+         return false;
+      case MAY_BE_WRITTEN:
+         // the grant is a logged batch: a timeout can mean it's in the batchlog and will be
+         // replayed seconds later, or still on its way, so a read now could miss it
+         return true;
+      default:
+         return authGrantDao.findForEntity(personId).stream().anyMatch((g) -> placeId.equals(g.getPlaceId()));
+      }
+   }
 
    @Override
 	protected HttpResponseStatus overrideErrorResponseStatus(Throwable error) {
@@ -130,7 +212,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getCode(body), "invitationCode");
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getInviteeEmail(body), "inviteeEmail");
       Errors.assertRequiredParam(InvitationService.AcceptInvitationCreateLoginRequest.getPassword(body), "password");
-      Errors.assertRequiredParam(person.get(PersonCapability.ATTR_EMAIL), "pers:email");
+      Errors.assertRequiredParam(person.get(PersonCapability.ATTR_EMAIL), PersonCapability.ATTR_EMAIL);
    }
 }
 

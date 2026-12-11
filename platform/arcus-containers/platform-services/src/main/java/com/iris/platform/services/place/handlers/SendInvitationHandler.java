@@ -95,6 +95,8 @@ public class SendInvitationHandler implements ContextualRequestMessageHandler<Pl
          accountOwner = getOwner(context.getAccount());
       }
 
+      // as it's stored and compared, so the invitee lookup and the notification use it too
+      inv.setInviteeEmail(InvitationDAO.normalizeEmail(inv.getInviteeEmail()));
       Person invitee = findInvitee(inv.getInviteeEmail());
 
       inv.setPlaceId(context.getId().toString());
