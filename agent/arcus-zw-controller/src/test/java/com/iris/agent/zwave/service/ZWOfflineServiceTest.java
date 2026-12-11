@@ -45,7 +45,6 @@ import com.iris.agent.zwave.node.ZWNodeBuilder;
 public class ZWOfflineServiceTest extends SystemTestCase {
    private static final long HOME_ID = 0x12345678L;
    private static final long BASE_PERIOD_MS = TimeUnit.SECONDS.toMillis(60);
-   private static final long MINUTE_MS = TimeUnit.MINUTES.toMillis(1);
    private static final long HOUR_MS = TimeUnit.HOURS.toMillis(1);
    private static final long DAY_MS = TimeUnit.DAYS.toMillis(1);
 
@@ -187,39 +186,6 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       assertFalse(sensor.isOnline());
    }
 
-   @Test
-   public void aStepForwardOfTheHubsClockTakesNothingOffline() {
-      ZWNode sensor = sleepingNode(5);
-      ZWNode plug = listeningNode(6);
-      ZWOfflineService offline = service(() -> Arrays.asList(sensor, plug));
-      offline.start();
-      passes(MINUTE_MS);
-      // NTP steps the clock forward a day: to the check, that is the same as each
-      // node's wall-clock last call being a day older
-      wallClockSteps(DAY_MS, sensor, plug);
-
-      runScheduled();
-
-      assertTrue(sensor.isOnline());
-      assertTrue(plug.isOnline());
-      assertTrue(reportedOffline.isEmpty());
-      assertTrue(basicGets.isEmpty());
-   }
-
-   @Test
-   public void aStepBackOfTheHubsClockDoesNotHideASilentNode() {
-      ZWNode sensor = sleepingNode(5);
-      ZWOfflineService offline = service(() -> Arrays.asList(sensor));
-      offline.start();
-      passes(2 * HOUR_MS);
-      wallClockSteps(-2 * HOUR_MS, sensor);
-
-      runScheduled();
-
-      assertFalse(sensor.isOnline());
-      assertEquals(Arrays.asList(5), reportedOffline);
-   }
-
    private ZWOfflineService service(Supplier<Collection<ZWNode>> nodes) {
       return new ZWOfflineService(nodes,
             nodeId -> {
@@ -245,12 +211,6 @@ public class ZWOfflineServiceTest extends SystemTestCase {
 
    private void passes(long ms) {
       now += ms;
-   }
-
-   private static void wallClockSteps(long ms, ZWNode... nodes) {
-      for (ZWNode n : nodes) {
-         n.setLastCall(n.getLastCall() - ms);
-      }
    }
 
    private static void outOfStrikes(ZWNode... nodes) {

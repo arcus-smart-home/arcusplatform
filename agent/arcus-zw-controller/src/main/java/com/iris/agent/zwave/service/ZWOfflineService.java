@@ -93,17 +93,13 @@ public class ZWOfflineService {
 
    /**
     * Starts the offline checking process. This should only be called as the hub
-    * agent is starting. All nodes will be initialized so that their last call 
+    * agent is starting. All nodes will be initialized so that their last heard 
     * value is equal to the current time if the device was last known to be online. 
     */
    public void start() {
       scheduler.schedule(new ZWOfflineTask(), ZWConfig.getBaseOfflineCheckPeriodInSecs() * 1000l);
       long currentTime = clock.getAsLong();
-      long wallTime = System.currentTimeMillis();
-      nodes.get().forEach(n -> {
-         n.setLastHeard(n.isOnline() ? currentTime : 0l);
-         n.setLastCall(n.isOnline() ? wallTime : 0l);
-      });
+      nodes.get().forEach(n -> n.setLastHeard(n.isOnline() ? currentTime : 0l));
    }
    
    /**

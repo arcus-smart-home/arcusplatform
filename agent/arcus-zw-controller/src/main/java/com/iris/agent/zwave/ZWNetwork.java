@@ -306,7 +306,6 @@ public class ZWNetwork implements ZWCmdHandler, ZWEventListener {
          int nodeId = ((ZWNodeHeardFromEvent)event).getNodeId();
          ZWNode node = id2node.get(nodeId);
          if (node != null) {
-            node.setLastCall(System.currentTimeMillis());
             node.setLastHeard(ZWNode.monotonicMillis());
             node.setOnline(true);
          }

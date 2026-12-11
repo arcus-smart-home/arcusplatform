@@ -77,11 +77,9 @@ public class ZWNode {
    
    private int strikes = 0;
    
-   // When it was last heard from: lastCall on the wall clock, for the last
-   // contact reported to the platform, and lastHeard on a monotonic one, for
-   // timing its silence. A step of the hub's clock, as when NTP sets it,
-   // moves only the first.
-   private long lastCall = System.currentTimeMillis();
+   // When it was last heard from, on a monotonic clock, so a step of the
+   // hub's clock, as when NTP sets it, neither counts as silence nor skews
+   // the last contact reported to the platform (getLastCall)
    private volatile long lastHeard = monotonicMillis();
    
    // Indicates if the node has been fully paired and set up.
@@ -395,23 +393,15 @@ public class ZWNode {
 
    /**
     * Gets the time (in system milliseconds) that the hub agent
-    * last received communication from the node. 
+    * last received communication from the node, on the clock as it
+    * reads now. It's worked out from {@link #getLastHeard()} when asked,
+    * so a step of the clock since then, as when NTP first sets it after
+    * a boot, doesn't leave it in the old time.
     * 
-    * @param lastCall time in system milliseconds
+    * @return time in system milliseconds
     */
    public long getLastCall() {
-      return lastCall;
-   }
-
-   /**
-    * Sets the time (in system milliseconds) that the hub agent
-    * last received communication from the node. 
-    * 
-    * @param lastCall time in system milliseconds
-    */
-   public void setLastCall(long lastCall) {
-      this.strikes = 0;
-      this.lastCall = lastCall;
+      return System.currentTimeMillis() - (monotonicMillis() - lastHeard);
    }
 
    /**
@@ -424,11 +414,13 @@ public class ZWNode {
    }
 
    /**
-    * Sets when the hub agent last received communication from the node.
+    * Sets when the hub agent last received communication from the node,
+    * and clears its strikes.
     * 
     * @param lastHeard time in {@link #monotonicMillis()}
     */
    public void setLastHeard(long lastHeard) {
+      this.strikes = 0;
       this.lastHeard = lastHeard;
    }
 

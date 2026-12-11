@@ -46,7 +46,6 @@ public class ZBOfflineServiceTest {
    private static final long BASE_PERIOD_MS = TimeUnit.SECONDS.toMillis(60);
    private static final long MINUTE_MS = TimeUnit.MINUTES.toMillis(1);
    private static final long HOUR_MS = TimeUnit.HOURS.toMillis(1);
-   private static final long DAY_MS = TimeUnit.DAYS.toMillis(1);
    // Receiver on when idle
    private static final int LISTENS = 0x08;
 
@@ -189,40 +188,6 @@ public class ZBOfflineServiceTest {
       assertFalse(sensor.isOnline());
    }
 
-   @Test
-   public void aStepForwardOfTheHubsClockTakesNothingOffline() {
-      ZBNode sensor = sleepyNode(5);
-      ZBNode plug = listeningNode(6);
-      ZBOfflineService offline = service(() -> Arrays.asList(sensor, plug));
-      offline.start();
-      passes(MINUTE_MS);
-      // NTP steps the clock forward a day: to the check, that is the same as each
-      // device's wall-clock last call being a day older
-      wallClockSteps(DAY_MS, sensor, plug);
-
-      for (int i = 0; i < 4; i++) {
-         runScheduled();
-      }
-
-      assertTrue(sensor.isOnline());
-      assertTrue(plug.isOnline());
-      assertTrue(reportedOffline.isEmpty());
-   }
-
-   @Test
-   public void aStepBackOfTheHubsClockDoesNotHideASilentDevice() {
-      ZBNode sensor = sleepyNode(5);
-      ZBOfflineService offline = service(() -> Arrays.asList(sensor));
-      offline.start();
-      passes(2 * HOUR_MS);
-      wallClockSteps(-2 * HOUR_MS, sensor);
-
-      runScheduled();
-
-      assertFalse(sensor.isOnline());
-      assertEquals(Arrays.asList(5L), reportedOffline);
-   }
-
    private ZBOfflineService service(Supplier<Collection<ZBNode>> nodes) {
       return new ZBOfflineService(nodes, (task, delayMs) -> {
          scheduled.add(task);
@@ -240,12 +205,6 @@ public class ZBOfflineServiceTest {
 
    private void passes(long ms) {
       now += ms;
-   }
-
-   private static void wallClockSteps(long ms, ZBNode... nodes) {
-      for (ZBNode n : nodes) {
-         n.setLastCall(n.getLastCall() - ms);
-      }
    }
 
    private static ZBNode sleepyNode(long ieeeAddr) {

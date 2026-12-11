@@ -22,6 +22,9 @@ import static org.easymock.EasyMock.newCapture;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.util.concurrent.TimeUnit;
 
 import org.easymock.Capture;
 import org.junit.After;
@@ -47,6 +50,7 @@ import com.iris.protocol.control.DeviceOnlineEvent;
 public class ZWaveControllerTest extends SystemTestCase {
    private static final long HOME_ID = 0x12345678L;
    private static final int NODE_ID = 5;
+   private static final long HOUR_MS = TimeUnit.HOURS.toMillis(1);
 
    private ZWNetwork network;
    private Port port;
@@ -103,6 +107,18 @@ public class ZWaveControllerTest extends SystemTestCase {
       verify(port);
       assertEquals(node.getProtocolAddresss(), sent.getValue().getSource());
       assertEquals(DeviceOfflineEvent.MESSAGE_TYPE, body(sent).getMessageType());
+   }
+
+   @Test
+   public void anOfflineReportCarriesWhenTheNodeWasLastHeardOnTheClockAsItReadsNow() {
+      ZWNode node = addNode();
+      node.setLastHeard(ZWNode.monotonicMillis() - HOUR_MS);
+      Capture<ProtocolMessage> sent = expectSend();
+
+      controller.onZWEvent(new ZWNodeGoneOfflineEvent(NODE_ID));
+
+      long lastContact = ((Number) body(sent).getAttributes().get(DeviceOfflineEvent.ATTR_LAST_CONTACT)).longValue();
+      assertTrue(Math.abs(lastContact - (System.currentTimeMillis() - HOUR_MS)) < 1000);
    }
 
    @Test
