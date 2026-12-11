@@ -354,7 +354,7 @@ public class ZBOtaService {
          conn.setConnectTimeout(limit.connectTimeoutMs);
          conn.setReadTimeout(limit.readTimeoutMs);
          HttpURLConnection download = conn;
-         ScheduledFuture<?> cutOff = watchdog.scheduleWithFixedDelay(download::disconnect,
+         ScheduledFuture<?> cutOff = watchdog.scheduleWithFixedDelay(() -> cutOff(download),
                limit.downloadTimeoutMs, 1000, TimeUnit.MILLISECONDS);
          try (InputStream in = conn.getInputStream()) {
             long length = conn.getContentLengthLong();
@@ -397,6 +397,20 @@ public class ZBOtaService {
          if (conn != null) {
             conn.disconnect();
          }
+      }
+   }
+
+   /**
+    * Disconnects a download past its deadline, for the watchdog. A tick that
+    * threw would end the repeats, and one can: disconnect reads the
+    * connection's state unlocked, while the download may be changing it, as
+    * when it follows a redirect, which drops its socket for a new one.
+    */
+   static void cutOff(HttpURLConnection download) {
+      try {
+         download.disconnect();
+      } catch (RuntimeException ex) {
+         logger.debug("Could not disconnect an OTA firmware download past its deadline", ex);
       }
    }
 
