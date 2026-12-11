@@ -24,6 +24,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
@@ -94,6 +96,24 @@ public class RedactionTest {
       attributes.put("hasPin", true);
       attributes.put("pin", false);
       assertSame(attributes, Redaction.attributesForLog("dev:Example", attributes));
+   }
+
+   @Test
+   public void testOrderIsKeptWhenALaterValueIsHidden() {
+      Map<String, Object> attributes = new LinkedHashMap<>();
+      attributes.put("a", 1);
+      attributes.put("b", ImmutableMap.of("name", "Porch"));
+      attributes.put("pin", "4321");
+      attributes.put("c", ImmutableList.of(ImmutableMap.of("name", "x"), ImmutableMap.of("code", "9988"), ImmutableMap.of("name", "y")));
+
+      Map<?, ?> printed = (Map<?, ?>) Redaction.attributesForLog("dev:Example", attributes);
+      assertEquals(Arrays.asList("a", "b", "pin", "c"), ImmutableList.copyOf(printed.keySet()));
+      assertSame(attributes.get("b"), printed.get("b"));
+      assertEquals(Redaction.REDACTED, printed.get("pin"));
+      List<?> c = (List<?>) printed.get("c");
+      assertEquals(ImmutableMap.of("name", "x"), c.get(0));
+      assertEquals(ImmutableMap.of("code", Redaction.REDACTED), c.get(1));
+      assertEquals(ImmutableMap.of("name", "y"), c.get(2));
    }
 
    @Test

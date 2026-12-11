@@ -181,8 +181,9 @@ public final class Redaction {
 
       Set<String> notSecret = NOT_SECRET_BY_TYPE.getOrDefault(messageType, Collections.<String>emptySet());
       boolean notification = NOTIFICATION_TYPES.contains(messageType);
-      Map<String, Object> printed = new LinkedHashMap<>();
-      boolean changed = false;
+      // copied only once a value has to be hidden
+      Map<Object, Object> printed = null;
+      int index = 0;
       for(Map.Entry<String, ?> entry : attributes.entrySet()) {
          String name = entry.getKey();
          Object value = entry.getValue();
@@ -196,10 +197,9 @@ public final class Redaction {
          else {
             print = forLog(name, value, 0);
          }
-         changed |= print != value;
-         printed.put(name, print);
+         printed = put(printed, attributes, index++, name, print, value);
       }
-      return changed ? printed : attributes;
+      return printed != null ? printed : attributes;
    }
 
    /**
@@ -232,23 +232,59 @@ public final class Redaction {
       if(depth > MAX_DEPTH) {
          return REDACTED;
       }
-      boolean changed = false;
       if(value instanceof Map) {
-         Map<Object, Object> printed = new LinkedHashMap<>();
-         for(Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+         Map<?, ?> map = (Map<?, ?>) value;
+         Map<Object, Object> printed = null;
+         int index = 0;
+         for(Map.Entry<?, ?> entry : map.entrySet()) {
             Object print = forLog(String.valueOf(entry.getKey()), entry.getValue(), depth);
-            changed |= print != entry.getValue();
-            printed.put(entry.getKey(), print);
+            printed = put(printed, map, index++, entry.getKey(), print, entry.getValue());
          }
-         return changed ? printed : value;
+         return printed != null ? printed : value;
       }
-      List<Object> printed = new ArrayList<>();
-      for(Object element : (Collection<?>) value) {
+      Collection<?> elements = (Collection<?>) value;
+      List<Object> printed = null;
+      int index = 0;
+      for(Object element : elements) {
          Object print = nestedForLog(element, depth + 1);
-         changed |= print != element;
-         printed.add(print);
+         if(printed == null && print != element) {
+            printed = new ArrayList<>(elements.size());
+            for(Object earlier : elements) {
+               if(printed.size() == index) {
+                  break;
+               }
+               printed.add(earlier);
+            }
+         }
+         if(printed != null) {
+            printed.add(print);
+         }
+         index++;
       }
-      return changed ? printed : value;
+      return printed != null ? printed : value;
+   }
+
+   /**
+    * Adds the entry at {@code index} of {@code original} to {@code printed}, the copy being built of it.
+    * Until a value has changed there is no copy, and nothing is added. The first changed value starts
+    * the copy with the entries before it, so a map with nothing to hide is never copied.
+    */
+   private static Map<Object, Object> put(Map<Object, Object> printed, Map<?, ?> original, int index, Object key, Object print, Object value) {
+      if(printed == null) {
+         if(print == value) {
+            return null;
+         }
+         printed = new LinkedHashMap<>();
+         int copied = 0;
+         for(Map.Entry<?, ?> earlier : original.entrySet()) {
+            if(copied++ == index) {
+               break;
+            }
+            printed.put(earlier.getKey(), earlier.getValue());
+         }
+      }
+      printed.put(key, print);
+      return printed;
    }
 
    private static Object maskValues(Object value) {
