@@ -81,7 +81,15 @@ public class ZWNode {
    // hub's clock, as when NTP sets it, neither counts as silence nor skews
    // the last contact reported to the platform (getLastCall)
    private volatile long lastHeard = monotonicMillis();
-   
+
+   // lastHeard for a node never heard from (setLastCall(0)): long enough ago
+   // to be past any offline timeout, and far enough from Long.MIN_VALUE that
+   // working out a silence from it doesn't overflow
+   private static final long NEVER_HEARD = Long.MIN_VALUE / 2;
+
+   // See wallOffset()
+   private static volatile long wallOffset = System.currentTimeMillis() - monotonicMillis();
+
    // Indicates if the node has been fully paired and set up.
    private final boolean complete;
    
@@ -398,10 +406,30 @@ public class ZWNode {
     * so a step of the clock since then, as when NTP first sets it after
     * a boot, doesn't leave it in the old time.
     * 
-    * @return time in system milliseconds
+    * @return time in system milliseconds, or 0 if never heard from (see
+    *    {@link #setLastCall(long)})
     */
    public long getLastCall() {
-      return System.currentTimeMillis() - (monotonicMillis() - lastHeard);
+      long heard = lastHeard;
+      return heard == NEVER_HEARD ? 0 : heard + wallOffset();
+   }
+
+   /**
+    * Sets the time (in system milliseconds) that the hub agent last
+    * received communication from the node, and clears its strikes. The
+    * time is moved onto the monotonic clock, and {@link #getLastCall()}
+    * gives it back. 0 or less means never, which getLastCall() gives back
+    * as 0 and the offline check counts as silent for longer than any
+    * offline timeout, as before.
+    * <p>
+    * This was the setter before silences were timed on the monotonic clock.
+    * It stays for code that still keeps these times on the wall clock, as
+    * the open Z-Wave controller does.
+    *
+    * @param wallMs time in system milliseconds, or 0 if never heard from
+    */
+   public void setLastCall(long wallMs) {
+      setLastHeard(wallMs <= 0 ? NEVER_HEARD : wallMs - wallOffset());
    }
 
    /**
@@ -429,5 +457,22 @@ public class ZWNode {
     */
    public static long monotonicMillis() {
       return System.nanoTime() / 1_000_000L;
+   }
+
+   /**
+    * The wall clock less the monotonic one, in milliseconds. Read afresh it
+    * wobbles by a millisecond, as the two clocks tick apart, which would
+    * move a time set with setLastCall() by the time getLastCall() gives it
+    * back. So it only changes once the wall clock has moved more than that
+    * against the monotonic one, as when NTP sets it.
+    */
+   static long wallOffset() {
+      long offset = System.currentTimeMillis() - monotonicMillis();
+      long kept = wallOffset;
+      if (Math.abs(offset - kept) <= 1) {
+         return kept;
+      }
+      wallOffset = offset;
+      return offset;
    }
 }
