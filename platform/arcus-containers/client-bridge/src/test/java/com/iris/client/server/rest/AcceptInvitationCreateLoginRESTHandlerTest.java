@@ -57,6 +57,7 @@ import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.messages.ClientMessage;
 import com.iris.messages.MessageBody;
+import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
@@ -359,6 +360,42 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
 
       assertFailsWith(failure);
       assertEquals(Arrays.asList(checkFailure), Arrays.asList(failure.getSuppressed()));
+   }
+
+   @Test
+   public void testIgnoresAPersonIdInTheRequest() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Date claimed = expectClaim();
+      IllegalStateException failure = new IllegalStateException("cassandra is down");
+      EasyMock.expect(personDao.create(EasyMock.anyObject(Person.class), EasyMock.eq(PASSWORD))).andAnswer(() -> {
+         assertNull(((Person) EasyMock.getCurrentArguments()[0]).getId());
+         throw failure;
+      });
+      // the create failed, so no grant was written. if the inviter's id from the request were
+      // used, their grant would be found and the invitation left used
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      Map<String, Object> person = ImmutableMap.<String, Object>of(
+            Capability.ATTR_ID, inviterId.toString(),
+            PersonCapability.ATTR_EMAIL, INVITEE_EMAIL,
+            PersonCapability.ATTR_FIRSTNAME, "Invitee",
+            PersonCapability.ATTR_LASTNAME, "Person");
+      MessageBody body = InvitationService.AcceptInvitationCreateLoginRequest.builder()
+            .withCode(CODE)
+            .withInviteeEmail(INVITEE_EMAIL)
+            .withPassword(PASSWORD)
+            .withPerson(person)
+            .build();
+      try {
+         handler.doHandle(ClientMessage.builder().withPayload(body).create());
+         fail("expected the request to fail");
+      }
+      catch(IllegalStateException e) {
+         assertSame(failure, e);
+      }
    }
 
    /** Expects everything up to a grant save that throws the given failure, and returns the claim time. */

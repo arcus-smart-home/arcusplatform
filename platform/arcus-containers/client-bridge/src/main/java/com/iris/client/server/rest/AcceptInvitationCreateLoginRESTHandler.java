@@ -134,6 +134,8 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       person.setEmail(invitedEmail);
       person.setHasLogin(true);
       person.setOwner(false);
+      // the request can carry a base:id, but the new person gets one of its own
+      person.setId(null);
 
       // the checks above read the invitation, so another accept could have passed them too. only
       // the one that claims it creates a login. the login doesn't exist yet, so the invitation
@@ -142,16 +144,18 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       if(claimed == null) {
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted, rejected or cancelled.");
       }
+      Person created = null;
       try {
-         person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
-         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, person, place);
+         created = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
+         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, created, place);
       }
       catch(RuntimeException e) {
          // put it back, so the invitee can still accept it: in the app if the email already has a
          // login (or this one was created before the grant failed), or by trying again here
-         unclaimUnlessGranted(invite, claimed, person.getId(), place.getId(), e);
+         unclaimUnlessGranted(invite, claimed, created == null ? null : created.getId(), place.getId(), e);
          throw e;
       }
+      person = created;
 
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, person, place);
       InvitationHandlerHelper.sendInvitationAcceptedNotifications(bus, invite, place.getPopulation());
@@ -165,11 +169,13 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
     * that failed may have been written anyway, or may be later, and putting the invitation back
     * then would let a second person accept it. So it stays used unless the failure shows the grant
     * wasn't written, or a read shows there is none when the failure doesn't say.
+    *
+    * @param createdId the person this request created, or null if creating them failed, in which
+    *    case no grant write was attempted
     */
-   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID personId, UUID placeId, RuntimeException cause) {
+   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID createdId, UUID placeId, RuntimeException cause) {
       try {
-         // no id means the login wasn't created, so neither was a grant
-         if(personId != null && mayHaveGranted(personId, placeId, cause)) {
+         if(createdId != null && mayHaveGranted(createdId, placeId, cause)) {
             return;
          }
          invitationDao.unclaim(invite, claimed);
