@@ -93,6 +93,8 @@ public class ZBNode {
       this.model = model;
       this.strikes = 0;
       this.lastCall = 0;
+      // Just paired or loaded: its silence is timed from now, as ZWNode's is
+      this.lastHeard = monotonicMillis();
       this.deviceId = computeDeviceId(ieeeAddr);
    }
 
