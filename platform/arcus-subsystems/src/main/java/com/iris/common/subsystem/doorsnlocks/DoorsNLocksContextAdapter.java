@@ -108,7 +108,7 @@ class DoorsNLocksContextAdapter {
       long timeoutMs = TIMEOUT;
       if(timeout) {
          timeoutMs += rand.nextInt(TIMEOUT_JITTER);
-         Date timeoutTime = SubsystemUtils.setTimeout(timeoutMs, context, createTimeoutKey(personId, lock));
+         Date timeoutTime = SubsystemUtils.setTimeout(new Date(now() + timeoutMs), context, createTimeoutKey(personId, lock));
          context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(personId, lock, LockAuthorizationOperation.OPERATION_DEAUTHORIZE));
       }
       long answerBy = now() + timeoutMs;
@@ -136,7 +136,7 @@ class DoorsNLocksContextAdapter {
       context.request(lock.getAddress(), DoorLockCapability.AuthorizePersonRequest.builder().withPersonId(person).build());
       context.setVariable(createOpKey(person, lock), LockAuthorizationOperation.OPERATION_AUTHORIZE);
       long timeoutMs = TIMEOUT + rand.nextInt(TIMEOUT_JITTER);
-      Date timeoutTime = SubsystemUtils.setTimeout(timeoutMs, context, createTimeoutKey(person, lock));
+      Date timeoutTime = SubsystemUtils.setTimeout(new Date(now() + timeoutMs), context, createTimeoutKey(person, lock));
       context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(person, lock, LockAuthorizationOperation.OPERATION_AUTHORIZE));
       markInFlight(lock, PERSON_ADDRESS_PREFIX + person, false, rewrite, now() + timeoutMs + IN_FLIGHT_SLACK);
    }
@@ -656,7 +656,7 @@ class DoorsNLocksContextAdapter {
    	void authorizeWithDelay(String person, Model lock, long delayMs) {
   		//String correlationId = context.request(lock.getAddress(), DoorLockCapability.AuthorizePersonRequest.builder().withPersonId(person).build());
    	    //context.setVariable(correlationId, person);
-   	    Date timeoutTime = SubsystemUtils.setTimeout(delayMs, context, createTimeoutKey(person, lock));
+   	    Date timeoutTime = SubsystemUtils.setTimeout(new Date(now() + delayMs), context, createTimeoutKey(person, lock));
    	    context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(person, lock, OPDATA_OPERATION_DELAY_AUTHORIZATION));
    	}
 

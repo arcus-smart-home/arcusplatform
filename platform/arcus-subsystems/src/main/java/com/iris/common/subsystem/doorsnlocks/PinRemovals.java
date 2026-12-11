@@ -28,7 +28,6 @@ import org.apache.commons.lang3.StringUtils;
 import com.codahale.metrics.Counter;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import com.iris.capability.util.Addresses;
 import com.iris.common.subsystem.SubsystemContext;
 import com.iris.common.subsystem.SubsystemUtils;
@@ -54,8 +53,8 @@ import com.iris.util.TypeMarker;
  * every code on the lock and adds back the people who should be there, is the way out of ERROR.
  * <p>
  * Only one PIN operation is sent to a lock at a time (see {@link DoorsNLocksContextAdapter.InFlight}):
- * a removal waits while another operation is in flight or the app's operations are queued, and the
- * app's queued operations wait while a removal is in flight.
+ * a removal waits while any operation is in flight or the app's operations are queued, and the app's
+ * operations queue behind any operation in flight, a removal included.
  * <p>
  * The records live in subsystem variables, so they and the retry survive a restart.  They are not aged
  * out: an ERROR record is the only trace that a removed person's code may still be on a lock.  There
@@ -96,8 +95,6 @@ class PinRemovals {
    // a scheduled event may be delivered a little early
    private static final long DUE_SLACK_MS = 1000;
 
-   // failures only a write of a code reports
-   private static final Set<String> AUTHORIZE_ONLY_FAILURES = ImmutableSet.of("duplicate PIN code", "slot reserved");
    // an authorization replacing the person's existing code, as after a pin change
    static final String REWRITE = "REWRITE";
 
@@ -136,7 +133,8 @@ class PinRemovals {
       private long lastSent;
       private boolean stuck;
       private boolean slotLost;
-      // the person's own operation that was in flight on the lock when they were removed
+      // the person's own operation that was in flight on the lock when they were removed, until it
+      // is answered or the removal is sent: an answer for them before then is that operation's
       private String replacedOp;
       private boolean slotStateUnknown;
 
@@ -241,13 +239,13 @@ class PinRemovals {
     * <li>Slot 0 or none: the driver has no slot for them, so nothing of theirs is on the lock as far
     * as it knows, unless a ClearAllPins it was asked for is unconfirmed (it empties its slot map
     * before the lock answers).</li>
-    * <li>A real slot, from the authorization of a new code that was in flight when they were removed:
-    * that code was never written.</li>
+    * <li>A real slot before any removal was sent, while their own authorization of a new code is
+    * the latest thing sent for them: that code was never written.</li>
     * <li>Any other real slot: a clear failed, and every lock driver drops its record of the slot when
     * that happens, so asking it to deauthorize the person again can't reach the code.</li>
     * </ul>
     */
-   static Outcome failed(DoorsNLocksContextAdapter adapter, Model lock, String person, String slot, String message, boolean removalAnswered) {
+   static Outcome failed(DoorsNLocksContextAdapter adapter, Model lock, String person, String slot, boolean removalAnswered) {
       Map<String, Removal> removals = load(adapter);
       Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
       if(removal == null) {
@@ -268,39 +266,45 @@ class PinRemovals {
             return outcome;
          }
          if(removal.slotStateUnknown) {
-            adapter.logger().warn(
-                  "the door code of {} on lock {} counts as removed only because the driver dropped its slot after the lock reported the slot state as not available",
-                  person, lock.getAddress().getRepresentation()
-            );
+            slotLost(adapter, removals, removal, lock,
+                  "the lock answered the request with \"slot state not available\" and the driver dropped the slot, so the code can't be confirmed gone");
+            return outcome;
          }
          confirm(adapter, lock, person, "the driver holds no slot for them");
          return outcome;
       }
 
-      if(LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(replaced) && (removal.attempts == 0 || AUTHORIZE_ONLY_FAILURES.contains(message))) {
+      // before the removal is sent, a failure for them is their own operation's
+      if(LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(replaced)) {
          confirm(adapter, lock, person, "the authorization under way when they were removed failed, so its code was never written");
          return outcome;
       }
 
+      slotLost(adapter, removals, removal, lock, "the lock reported a failure on slot " + slot + " and the driver no longer tracks that slot");
+      return outcome;
+   }
+
+   private static void slotLost(DoorsNLocksContextAdapter adapter, Map<String, Removal> removals, Removal removal, Model lock, String why) {
       removal.slotLost = true;
       removal.nextAttempt = 0;
       save(adapter, removals);
       schedule(adapter, removals, false, DoorsNLocksContextAdapter.now());
-      setEntryState(adapter, lock, person, removal.entryState());
+      setEntryState(adapter, lock, removal.person, removal.entryState());
       STUCK.inc();
       adapter.logger().warn(
-            "could not remove the door code of {} from lock {}: the lock reported a failure on slot {} and the driver no longer tracks that slot, so it can't be retried. "
+            "could not remove the door code of {} from lock {}: {}, so it can't be retried. "
             + "SynchAuthorization on the lock clears its codes and adds back the people who should be there",
-            person, lock.getAddress().getRepresentation(), slot
+            removal.person, lock.getAddress().getRepresentation(), why
       );
-      return outcome;
    }
 
    /**
     * The lock answered "slot state not available" (a Z-Wave 0xFE status), which the subsystem has
-    * always ignored.  The driver drops the slot when it reports it, and what the status means
-    * differs by lock, so the removal stays pending and the next attempt finds out what the driver
-    * still holds.
+    * always ignored, and the driver dropped the slot.  The removal stays pending.  If the status
+    * answered the person's own authorization of a new code (a Schlage duplicate PIN), that code was
+    * never written, and the driver's "no slot" answer to the next request confirms the removal.
+    * Otherwise it answered the removal, or a rewrite of an existing code, and what it means differs by
+    * lock, so that "no slot" answer sends the entry to ERROR instead.
     */
    static Outcome slotStateUnknown(DoorsNLocksContextAdapter adapter, Model lock, String person, boolean removalAnswered) {
       Map<String, Removal> removals = load(adapter);
@@ -310,8 +314,10 @@ class PinRemovals {
       }
 
       Outcome outcome = outcome(removal, removalAnswered);
+      if(!LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(removal.replacedOp)) {
+         removal.slotStateUnknown = true;
+      }
       removal.replacedOp = null;
-      removal.slotStateUnknown = true;
       save(adapter, removals);
       adapter.logger().info("lock {} reported the slot state of {} as not available; the removal stays pending", lock.getAddress().getRepresentation(), person);
       return outcome;
@@ -553,6 +559,8 @@ class PinRemovals {
          return false;
       }
       adapter.sendDeauthorize(Addresses.getId(removal.person), lock, now + ANSWER_WAIT_MS);
+      // from now on an answer for them can be the removal's
+      removal.replacedOp = null;
       removal.lastSent = now;
       removal.attempts++;
       if(!removal.isStuck()) {

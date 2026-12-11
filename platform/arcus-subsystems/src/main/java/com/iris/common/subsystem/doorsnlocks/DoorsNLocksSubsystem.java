@@ -242,7 +242,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       for(Model lock : locksToAuthorize) {
-         adapter.authorize(parseId(address), lock, true);
+         applyOperations(operations(new Rewrite(address)), lock, adapter);
       }
    }
 
@@ -550,7 +550,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          return;
       }
 
-      PinRemovals.Outcome removal = PinRemovals.failed(adapter, m, addr, DoorLockCapability.PinOperationFailedEvent.getSlot(body), msg, removalAnswered);
+      PinRemovals.Outcome removal = PinRemovals.failed(adapter, m, addr, DoorLockCapability.PinOperationFailedEvent.getSlot(body), removalAnswered);
       if(removal != PinRemovals.Outcome.NOT_PENDING) {
          advanceIf(removal, adapter, m);
          return;
@@ -645,7 +645,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
       if(DoorsNLocksContextAdapter.OPDATA_OPERATION_DELAY_AUTHORIZATION.equals(op)) {
          adapter.logger().info("Authorizing account owner on new doorlock after a delay of "+getDelayAuthPersonInMSec() +" msec.");
-         adapter.authorize(personId, m);
+         applyOperations(operations(authorization(person)), m, adapter);
          return;
       }
 
@@ -778,9 +778,8 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          }
       });
 
-      DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, DoorsNLocksContextAdapter.now());
-      if(inFlight != null && inFlight.isRemoval()) {
-         // after the removal request in flight; PinRemovals lets them go when it is answered or its time is up
+      if(adapter.getInFlight(lock, DoorsNLocksContextAdapter.now()) != null) {
+         // after the operation in flight: its answer or timeout, or for a removal PinRemovals, lets them go
          deviceQueue.computeIfAbsent(lock.getAddress(), (address) -> new LinkedList<>()).addAll(operations);
          return;
       }
@@ -806,7 +805,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
    private void applyOperation(DoorsNLocksContextAdapter adapter, Model lock, LockAuthorizationOperation op) {
       switch(op.getOperation()) {
       case LockAuthorizationOperation.OPERATION_AUTHORIZE:
-         adapter.authorize(parseId(op.getPerson()), lock);
+         adapter.authorize(parseId(op.getPerson()), lock, op instanceof Rewrite);
          break;
       case LockAuthorizationOperation.OPERATION_DEAUTHORIZE:
          adapter.deauthorize(parseId(op.getPerson()), lock, true);
@@ -1128,7 +1127,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
             }
             else {
             	adapter.logger().info("Authorizing account owner on new doorlock.");
-            	adapter.authorize(accountOwner.getId(), lock);
+            	applyOperations(operations(authorization(accountOwnerAddress)), lock, adapter);
             }
          }
          else {
@@ -1205,10 +1204,35 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
    }
 
+   /** Sends the lock's next queued operation, unless one is still waiting for an answer. */
    private void applyNext(DoorsNLocksContextAdapter adapter, Model lock) {
+      if(adapter.getInFlight(lock, DoorsNLocksContextAdapter.now()) != null) {
+         return;
+      }
       LockAuthorizationOperation op = nextOp(lock);
       if(op != null) {
          applyOperation(adapter, lock, op);
+      }
+   }
+
+   private static LockAuthorizationOperation authorization(String person) {
+      LockAuthorizationOperation op = new LockAuthorizationOperation();
+      op.setOperation(LockAuthorizationOperation.OPERATION_AUTHORIZE);
+      op.setPerson(person);
+      return op;
+   }
+
+   private static List<LockAuthorizationOperation> operations(LockAuthorizationOperation op) {
+      List<LockAuthorizationOperation> operations = new ArrayList<>();
+      operations.add(op);
+      return operations;
+   }
+
+   /** An authorization replacing a code the person already has on the lock, as after a pin change. */
+   private static class Rewrite extends LockAuthorizationOperation {
+      Rewrite(String person) {
+         setOperation(LockAuthorizationOperation.OPERATION_AUTHORIZE);
+         setPerson(person);
       }
    }
 
