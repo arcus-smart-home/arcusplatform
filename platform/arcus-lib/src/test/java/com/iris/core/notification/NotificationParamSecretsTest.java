@@ -17,6 +17,7 @@ package com.iris.core.notification;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -30,25 +31,46 @@ import com.iris.messages.Redaction;
 
 /**
  * The notification audit keeps the parameters whose names aren't secret, so every parameter
- * {@link Notifications} declares is checked here: a new one that carries a token or code must
- * have a name that {@link Redaction#isSecretName(String)} recognises.
+ * {@link Notifications} declares is listed here as secret or not. A new parameter fails this test
+ * until it is added to one list, and one that carries a token or code must have a name that
+ * {@link Redaction#isSecretName(String)} recognises.
  */
 public class NotificationParamSecretsTest {
    // reset token, email verification token, invitation codes
    private static final Set<String> SECRET_PARAMS = ImmutableSet.of("token", "emailVerificationToken", "code", "inviteCode");
 
-   @Test
-   public void testSecretParamsAreRecognisedByName() throws Exception {
-      Set<String> params = declaredParams();
-      assertFalse(params.isEmpty());
+   // names, device and place details, free text the sender typed, and the old address after a change
+   private static final Set<String> NOT_SECRET_PARAMS = ImmutableSet.of(
+         "actorFirstName", "actorLastName",
+         "batteryType", "deviceName", "deviceType",
+         "invitationText", "personalizedGreeting",
+         "inviteeFirstName", "inviteeLastName",
+         "inviterFirstName", "inviterLastName",
+         "invitorFirstName", "invitorLastName",
+         "oldemail", "oldmobilenumber",
+         "passkeyName",
+         "personCancelledFirstName", "personCancelledLastName",
+         "personFirstName", "personLastName",
+         "placeName", "platform",
+         "removedFirstName", "removedLastName",
+         "secondaryContactFirstName", "secondaryContactLastName"
+   );
 
-      Set<String> secret = new TreeSet<>();
-      for(String param : params) {
-         if(Redaction.isSecretName(param)) {
-            secret.add(param);
-         }
+   @Test
+   public void testEveryParamIsListed() throws Exception {
+      Set<String> listed = new TreeSet<>(SECRET_PARAMS);
+      listed.addAll(NOT_SECRET_PARAMS);
+      assertEquals("add each new parameter to SECRET_PARAMS or NOT_SECRET_PARAMS", listed, declaredParams());
+   }
+
+   @Test
+   public void testSecretParamsAreRecognisedByName() {
+      for(String param : SECRET_PARAMS) {
+         assertTrue(param, Redaction.isSecretName(param));
       }
-      assertEquals(new TreeSet<>(SECRET_PARAMS), secret);
+      for(String param : NOT_SECRET_PARAMS) {
+         assertFalse(param, Redaction.isSecretName(param));
+      }
    }
 
    private static Set<String> declaredParams() throws IllegalAccessException {
