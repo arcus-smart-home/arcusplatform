@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -789,6 +790,8 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
       removeModel(removed);
       subsystem.onEvent(event(MessageBody.buildMessage(PersonCapability.PinChangedEventEvent.NAME, ImmutableMap.<String,Object>of()), Address.fromString(changed)), context);
       assertAuthorizeRequests();
+      // so only the queued operation can say it is a rewrite
+      updateModel(lockAddr, ImmutableMap.<String,Object>of(DoorLockCapability.ATTR_SLOTS, slots(removed)));
 
       restart();
 
@@ -909,6 +912,109 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
+   public void testAnOperationInFlightAtARestartStillTimesOut() {
+      String y = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      updateModel(lockAddr, ImmutableMap.<String,Object>of(DoorLockCapability.ATTR_SLOTS, slots(y)));
+
+      clock.set(t0 + MINUTE);
+      restart();
+
+      // rebuilt from the slots as authorized, but the operation is still out
+      assertState(y, LockAuthorizationState.STATE_PENDING);
+      runUntil(t0 + 3 * MINUTE);
+      assertState(y, LockAuthorizationState.STATE_UNAUTHORIZED);
+      assertTrue(context.getVariable(opVariable(y)).isNull());
+      assertEquals(ImmutableSet.of(), timeoutVariables());
+   }
+
+   @Test
+   public void testAnOperationWhoseTimeoutPassedDuringARestartTimesOutOnStart() {
+      String y = addPerson();
+      String z = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE), op(z, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+
+      clock.set(t0 + 5 * MINUTE);
+      restart();
+
+      assertState(y, LockAuthorizationState.STATE_UNAUTHORIZED);
+      assertTrue(context.getVariable(opVariable(y)).isNull());
+      assertAuthorizeRequests(y, z);
+   }
+
+   @Test
+   public void testAQueuedDeauthorizationOutlivesThePersonsPinAcrossARestart() {
+      String y = addPerson();
+      String d = addPerson();
+      String w = addPerson();
+      addLock(d);
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      subsystem.onEvent(authorizePeople(op(d, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+      subsystem.onEvent(authorizePeople(op(w, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+
+      // their pin here is gone, but the driver still has them in a slot
+      subsystem = new NotLoaded();
+      updateModel(d, ImmutableMap.<String,Object>of(PersonCapability.ATTR_PLACESWITHPIN, ImmutableSet.<String>of()));
+      restart();
+      runUntil(t0 + 3 * MINUTE);
+      assertDeauthorizeRequests(d);
+
+      // they have no entry; the next operation still goes
+      lockSends(pinOperationFailed(d, "1", "received failure code 1"));
+      assertAuthorizeRequests(y, w);
+   }
+
+   @Test
+   public void testATimedOutOperationForSomeoneWithoutAnEntryLetsTheQueueGo() {
+      String y = addPerson();
+      String d = addPerson();
+      String w = addPerson();
+      addLock(d);
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      subsystem.onEvent(authorizePeople(op(d, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+      subsystem.onEvent(authorizePeople(op(w, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      subsystem = new NotLoaded();
+      updateModel(d, ImmutableMap.<String,Object>of(PersonCapability.ATTR_PLACESWITHPIN, ImmutableSet.<String>of()));
+      restart();
+      runUntil(t0 + 3 * MINUTE);
+      assertDeauthorizeRequests(d);
+
+      // the deauthorization is never answered
+      runUntil(t0 + 6 * MINUTE);
+
+      assertAuthorizeRequests(y, w);
+      assertTrue(context.getVariable(opVariable(d)).isNull());
+   }
+
+   @Test
+   public void testAnAppRequestForARemovedPersonStaysWithTheRemoval() {
+      String person = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      runUntil(t0 + 2480 * MINUTE);
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      assertErrorResponse(DoorsNLocksSubsystem.ERROR_PERSON_REMOVED);
+      assertAuthorizeRequests();
+
+      // a manual retry of the removal, which keeps its ERROR until the lock confirms
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+      assertEquals(PinRemovals.MAX_ATTEMPTS + 1, deauthorizeCount(person));
+      runUntil(t0 + 2500 * MINUTE);
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+      lockSends(personDeauthorized(person));
+      assertNull(getAuthorization(person));
+   }
+
+   @Test
    public void testStartingWithNothingPendingLeavesTheVariablesAlone() {
       String person = addPerson();
       addLock(person);
@@ -974,6 +1080,17 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
 
    private String opVariable(String person) {
       return "pending." + lockAddr + "." + person;
+   }
+
+   // an operation's timeout data is kept under the time it is due
+   private Set<String> timeoutVariables() {
+      Set<String> names = new HashSet<>();
+      for(String key : context.model().keys()) {
+         if(key.matches("_subvars:\\d+") && !context.getVariable(key.substring("_subvars:".length())).isNull()) {
+            names.add(key);
+         }
+      }
+      return names;
    }
 
    private boolean isPending(String person) {

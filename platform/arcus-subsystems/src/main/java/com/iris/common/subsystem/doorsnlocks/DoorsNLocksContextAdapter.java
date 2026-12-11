@@ -110,13 +110,15 @@ class DoorsNLocksContextAdapter {
       context.request(lock.getAddress(), DoorLockCapability.DeauthorizePersonRequest.builder().withPersonId(personId).build());
       context.setVariable(createOpKey(personId, lock), LockAuthorizationOperation.OPERATION_DEAUTHORIZE);
       long timeoutMs = TIMEOUT;
+      long timeoutAt = 0;
       if(timeout) {
          timeoutMs += rand.nextInt(TIMEOUT_JITTER);
          Date timeoutTime = SubsystemUtils.setTimeout(new Date(now() + timeoutMs), context, createTimeoutKey(personId, lock));
          context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(personId, lock, LockAuthorizationOperation.OPERATION_DEAUTHORIZE));
+         timeoutAt = timeoutTime.getTime();
       }
       long answerBy = now() + timeoutMs;
-      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, false, false, answerBy + IN_FLIGHT_SLACK);
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, false, false, answerBy + IN_FLIGHT_SLACK, timeoutAt);
    }
 
    /**
@@ -125,7 +127,7 @@ class DoorsNLocksContextAdapter {
     */
    void sendDeauthorize(String personId, Model lock, long answerBy) {
       context.request(lock.getAddress(), DoorLockCapability.DeauthorizePersonRequest.builder().withPersonId(personId).build());
-      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, true, false, answerBy);
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, true, false, answerBy, 0);
    }
 
    void authorize(String person, Model lock) {
@@ -142,7 +144,7 @@ class DoorsNLocksContextAdapter {
       long timeoutMs = TIMEOUT + rand.nextInt(TIMEOUT_JITTER);
       Date timeoutTime = SubsystemUtils.setTimeout(new Date(now() + timeoutMs), context, createTimeoutKey(person, lock));
       context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(person, lock, LockAuthorizationOperation.OPERATION_AUTHORIZE));
-      markInFlight(lock, PERSON_ADDRESS_PREFIX + person, false, rewrite, now() + timeoutMs + IN_FLIGHT_SLACK);
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + person, false, rewrite, now() + timeoutMs + IN_FLIGHT_SLACK, timeoutTime.getTime());
    }
 
    /**
@@ -156,15 +158,18 @@ class DoorsNLocksContextAdapter {
       private boolean removal;
       private boolean rewrite;
       private long until;
+      // when the app operation's timeout is due, so a restart can put it back; 0 for a removal request
+      private long timeout;
 
       InFlight() {
       }
 
-      InFlight(String person, boolean removal, boolean rewrite, long until) {
+      InFlight(String person, boolean removal, boolean rewrite, long until, long timeout) {
          this.person = person;
          this.removal = removal;
          this.rewrite = rewrite;
          this.until = until;
+         this.timeout = timeout;
       }
 
       String getPerson() {
@@ -181,6 +186,10 @@ class DoorsNLocksContextAdapter {
 
       long getUntil() {
          return until;
+      }
+
+      long getTimeout() {
+         return timeout;
       }
    }
 
@@ -288,9 +297,9 @@ class DoorsNLocksContextAdapter {
       return all == null ? new HashMap<>() : new HashMap<>(all);
    }
 
-   private void markInFlight(Model lock, String person, boolean removal, boolean rewrite, long until) {
+   private void markInFlight(Model lock, String person, boolean removal, boolean rewrite, long until, long timeout) {
       Map<String, InFlight> all = loadInFlight();
-      all.put(lock.getAddress().getRepresentation(), new InFlight(person, removal, rewrite, until));
+      all.put(lock.getAddress().getRepresentation(), new InFlight(person, removal, rewrite, until, timeout));
       saveInFlight(all);
    }
 
