@@ -128,6 +128,20 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
    private final ConcurrentMap<Address,Queue<LockAuthorizationOperation>> deviceQueue = new ConcurrentHashMap<>();
 
+   // lets PinRemovals keep its requests and the app's operations to one at a time per lock
+   private final PinRemovals.OperationQueue operationQueue = new PinRemovals.OperationQueue() {
+      @Override
+      public boolean hasWaiting(Model lock) {
+         Queue<LockAuthorizationOperation> queue = deviceQueue.get(lock.getAddress());
+         return queue != null && !queue.isEmpty();
+      }
+
+      @Override
+      public void advance(DoorsNLocksContextAdapter adapter, Model lock) {
+         applyNext(adapter, lock);
+      }
+   };
+
    @Override
    protected void onAdded(SubsystemContext<DoorsNLocksSubsystemModel> context) {
       super.onAdded(context);
@@ -228,7 +242,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       for(Model lock : locksToAuthorize) {
-         adapter.authorize(parseId(address), lock);
+         adapter.authorize(parseId(address), lock, true);
       }
    }
 
@@ -405,19 +419,19 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          if(event.getAttributeName().equals(DeviceConnectionCapability.ATTR_STATE)) {
             adapter.updateOffline(m);
             if(DoorsNLocksPredicates.IS_DOORLOCK.apply(m) && DoorsNLocksPredicates.IS_ONLINE.apply(m)) {
-               PinRemovals.reconcile(adapter, m);
+               PinRemovals.reconcile(adapter, operationQueue, m);
             }
          }
       }
    }
 
-   /** The driver updates the slots when the lock reports its codes. */
+   /** The driver's slot map changed, which it does on what the lock reports. */
    @OnValueChanged(attributes={ DoorLockCapability.ATTR_SLOTS })
    public void onSlotsChanged(ModelChangedEvent event, SubsystemContext<DoorsNLocksSubsystemModel> context) {
       DoorsNLocksContextAdapter adapter = new DoorsNLocksContextAdapter(context);
       Model m = getDeviceFromEvent(event, adapter);
       if(m != null && DoorsNLocksPredicates.IS_DOORLOCK.apply(m)) {
-         PinRemovals.reconcile(adapter, m);
+         PinRemovals.reconcile(adapter, operationQueue, m);
       }
    }
 
@@ -438,10 +452,12 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       String addr = DoorsNLocksContextAdapter.PERSON_ADDRESS_PREFIX + personId;
+      DoorsNLocksContextAdapter.InFlight answered = adapter.clearInFlight(m, addr);
 
       // an authorization that was under way when the person was removed
-      if(PinRemovals.codeWritten(adapter, m, addr)) {
-         applyNext(adapter, m);
+      PinRemovals.Outcome removal = PinRemovals.codeWritten(adapter, operationQueue, m, addr, answered != null && answered.isRemoval());
+      if(removal != PinRemovals.Outcome.NOT_PENDING) {
+         advanceIf(removal, adapter, m);
          return;
       }
 
@@ -481,10 +497,11 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       String addr = DoorsNLocksContextAdapter.PERSON_ADDRESS_PREFIX + personId;
+      DoorsNLocksContextAdapter.InFlight answered = adapter.clearInFlight(m, addr);
 
-      if(PinRemovals.confirm(adapter, m, addr, "the lock reported the slot empty")) {
-         adapter.emitDeauthorized(addr, m);
-         applyNext(adapter, m);
+      PinRemovals.Outcome removal = PinRemovals.lockConfirmed(adapter, m, addr, answered != null && answered.isRemoval());
+      if(removal != PinRemovals.Outcome.NOT_PENDING) {
+         advanceIf(removal, adapter, m);
          return;
       }
 
@@ -517,12 +534,13 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
       String personId = DoorLockCapability.PinOperationFailedEvent.getPersonId(body);
       String msg = DoorLockCapability.PinOperationFailedEvent.getMessage(body);
-      if(personId != null && PinRemovals.failed(adapter, m, DoorsNLocksContextAdapter.PERSON_ADDRESS_PREFIX + personId, DoorLockCapability.PinOperationFailedEvent.getSlot(body))) {
-         applyNext(adapter, m);
-         return;
-      }
-
+      String addr = personId == null ? null : DoorsNLocksContextAdapter.PERSON_ADDRESS_PREFIX + personId;
+      DoorsNLocksContextAdapter.InFlight answered = addr == null ? null : adapter.clearInFlight(m, addr);
+      boolean removalAnswered = answered != null && answered.isRemoval();
       if(SLOT_STATE_UNKNOWN.equalsIgnoreCase(msg)) {
+         if(addr != null) {
+            advanceIf(PinRemovals.slotStateUnknown(adapter, m, addr, removalAnswered), adapter, m);
+         }
          adapter.logger().debug("ignoring PinOperationFailed of type {}", msg);
          return;
       }
@@ -532,7 +550,11 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          return;
       }
 
-      String addr = DoorsNLocksContextAdapter.PERSON_ADDRESS_PREFIX + personId;
+      PinRemovals.Outcome removal = PinRemovals.failed(adapter, m, addr, DoorLockCapability.PinOperationFailedEvent.getSlot(body), msg, removalAnswered);
+      if(removal != PinRemovals.Outcome.NOT_PENDING) {
+         advanceIf(removal, adapter, m);
+         return;
+      }
 
       String op = adapter.removeOp(personId, m);
 
@@ -587,7 +609,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
    @OnScheduledEvent
    public void onScheduledEvent(ScheduledEvent event, SubsystemContext<DoorsNLocksSubsystemModel> context) {
       DoorsNLocksContextAdapter adapter = new DoorsNLocksContextAdapter(context);
-      PinRemovals.onScheduledEvent(adapter, event);
+      PinRemovals.onScheduledEvent(adapter, operationQueue, event);
 
       Map<String,String> opData = adapter.removeOpData(event.getScheduledTimestamp());
       if(opData == null) {
@@ -643,6 +665,9 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          break;
       }
       adapter.updateLockAuthorizations(m, state);
+      // the operation is over; a stale variable would hold up removals and mislead a late answer
+      adapter.removeOp(personId, m);
+      adapter.clearInFlight(m, person);
       applyNext(adapter, m);
    }
 
@@ -712,6 +737,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       Model lock = adapter.getModel(device);
+      PinRemovals.clearAllRequested(adapter, lock);
       adapter.clearPins(lock);
       return DoorsNLocksSubsystemCapability.SynchAuthorizationResponse.instance();
    }
@@ -751,6 +777,13 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
             return op2.compareTo(op1);
          }
       });
+
+      DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, DoorsNLocksContextAdapter.now());
+      if(inFlight != null && inFlight.isRemoval()) {
+         // after the removal request in flight; PinRemovals lets them go when it is answered or its time is up
+         deviceQueue.computeIfAbsent(lock.getAddress(), (address) -> new LinkedList<>()).addAll(operations);
+         return;
+      }
 
       Queue<LockAuthorizationOperation> queue = new LinkedList<>();
       Queue<LockAuthorizationOperation> existing = deviceQueue.putIfAbsent(lock.getAddress(), queue);
@@ -1039,10 +1072,19 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
             continue;
          }
 
+         // their own operation in flight on the lock, which the removal waits for
+         String replacedOp = adapter.removeOp(personId, lock);
+         DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, DoorsNLocksContextAdapter.now());
+         if(inFlight == null || inFlight.isRemoval() || !address.equals(inFlight.getPerson())) {
+            // nothing of theirs is in flight any more, whatever the variable said
+            replacedOp = null;
+         }
+         else if(LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(replacedOp) && inFlight.isRewrite()) {
+            replacedOp = PinRemovals.REWRITE;
+         }
          dropQueuedOperations(lock, address);
-         adapter.removeOp(personId, lock);
          if(inSlot || !LockAuthorizationState.STATE_UNAUTHORIZED.equals(auth.getState())) {
-            PinRemovals.start(adapter, lock, address);
+            PinRemovals.start(adapter, operationQueue, lock, address, replacedOp);
          }
          else {
             auths.remove(auth);
@@ -1155,6 +1197,12 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       return model;
+   }
+
+   private void advanceIf(PinRemovals.Outcome outcome, DoorsNLocksContextAdapter adapter, Model lock) {
+      if(outcome == PinRemovals.Outcome.ADVANCE_QUEUE) {
+         applyNext(adapter, lock);
+      }
    }
 
    private void applyNext(DoorsNLocksContextAdapter adapter, Model lock) {

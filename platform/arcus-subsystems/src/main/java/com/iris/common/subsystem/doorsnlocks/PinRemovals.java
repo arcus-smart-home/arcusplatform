@@ -15,12 +15,10 @@
  */
 package com.iris.common.subsystem.doorsnlocks;
 
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +28,7 @@ import org.apache.commons.lang3.StringUtils;
 import com.codahale.metrics.Counter;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.iris.capability.util.Addresses;
 import com.iris.common.subsystem.SubsystemContext;
 import com.iris.common.subsystem.SubsystemUtils;
@@ -37,6 +36,7 @@ import com.iris.messages.event.ScheduledEvent;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.dev.DoorLockModel;
 import com.iris.messages.model.subs.DoorsNLocksSubsystemModel;
+import com.iris.messages.type.LockAuthorizationOperation;
 import com.iris.messages.type.LockAuthorizationState;
 import com.iris.metrics.IrisMetricSet;
 import com.iris.metrics.IrisMetrics;
@@ -49,22 +49,30 @@ import com.iris.util.TypeMarker;
  * gone: a {@code doorlock:PersonDeauthorized} or {@code doorlock:AllPinsCleared} from the driver, or a
  * {@code doorlock:PinOperationFailed} saying the driver holds no slot for that person.  The request
  * is sent again on a backoff while there is no confirmation.  The entry goes to ERROR, with a WARN and
- * the {@code pinremoval.stuck} metric, after {@link #MAX_ATTEMPTS} unconfirmed attempts or when the
- * driver drops the slot after a failed clear (it can't be asked to clear that slot again).
- * SynchAuthorization, which clears every code on the lock and adds back the people who should be
- * there, is the way out of ERROR.
+ * the {@code pinremoval.stuck} metric, when the last wait runs out or when the driver drops the slot
+ * after a failed clear (it can't be asked to clear that slot again).  SynchAuthorization, which clears
+ * every code on the lock and adds back the people who should be there, is the way out of ERROR.
  * <p>
- * The records live in a subsystem variable, so they and the retry survive a restart.
+ * Only one PIN operation is sent to a lock at a time (see {@link DoorsNLocksContextAdapter.InFlight}):
+ * a removal waits while another operation is in flight or the app's operations are queued, and the
+ * app's queued operations wait while a removal is in flight.
+ * <p>
+ * The records live in subsystem variables, so they and the retry survive a restart.  They are not aged
+ * out: an ERROR record is the only trace that a removed person's code may still be on a lock.  There
+ * is at most one per removed person and lock, and each goes when the lock confirms, when the lock is
+ * removed, after SynchAuthorization, or when the person is authorized on the lock again.
  */
 class PinRemovals {
 
    static final String VAR_REMOVALS = "pinRemovals";
    static final String VAR_RETRY = "pinRemovalRetry";
+   static final String VAR_CLEAR_ALL = "pinClearAllPending";
 
    /**
-    * How long to wait for a confirmation after attempt n (1-based) before trying again.  Locks are
-    * battery powered: a FLiRS lock answers within seconds, a sleepy one only when it next wakes up and
-    * the hub hands it what was queued, so the waits run from minutes to a day.
+    * How long to wait for a confirmation after attempt n (1-based) before trying again, so attempts go
+    * out at 0, 5 min, 20 min, 1 h 20, 5 h 20 and 17 h 20, and the entry goes to ERROR at 41 h 20.
+    * Locks are battery powered: a FLiRS lock answers within seconds, a sleepy one only when it next
+    * wakes up and the hub hands it what was queued, so the waits run from minutes to a day.
     */
    static final long[] RETRY_DELAYS_MS = {
       TimeUnit.MINUTES.toMillis(5),
@@ -76,11 +84,22 @@ class PinRemovals {
    };
    static final int MAX_ATTEMPTS = RETRY_DELAYS_MS.length;
 
-   /** The least time between two requests for the same code when a lock reconnects or reports its codes. */
+   /** The least time between two requests for the same code outside the schedule above. */
    static final long MIN_RESEND_GAP_MS = TimeUnit.MINUTES.toMillis(5);
+   /** The same, once a removal is in ERROR. */
+   static final long STUCK_RESEND_GAP_MS = TimeUnit.HOURS.toMillis(24);
+   /** How long a removal request counts as in flight if the lock doesn't answer it. */
+   static final long ANSWER_WAIT_MS = TimeUnit.MINUTES.toMillis(2);
 
+   // a request held back for another operation goes this long after that one is done
+   private static final long DEFER_SLACK_MS = 5000;
    // a scheduled event may be delivered a little early
    private static final long DUE_SLACK_MS = 1000;
+
+   // failures only a write of a code reports
+   private static final Set<String> AUTHORIZE_ONLY_FAILURES = ImmutableSet.of("duplicate PIN code", "slot reserved");
+   // an authorization replacing the person's existing code, as after a pin change
+   static final String REWRITE = "REWRITE";
 
    private static final TypeMarker<Map<String, Removal>> TYPE_REMOVALS = TypeMarker.mapOf(Removal.class);
 
@@ -90,14 +109,36 @@ class PinRemovals {
    private static final Counter CONFIRMED = METRICS.counter("pinremoval.confirmed");
    private static final Counter STUCK = METRICS.counter("pinremoval.stuck");
 
+   /** What a lock's answer about a removed person means for the app's operation queue. */
+   enum Outcome {
+      /** No removal of theirs is pending on the lock. */
+      NOT_PENDING,
+      HANDLED,
+      /** The answer ended the operation the queue was waiting on, so the next can go. */
+      ADVANCE_QUEUE
+   }
+
+   /** The app's per-lock queue of operations. */
+   interface OperationQueue {
+      /** Operations are waiting to be sent to the lock. */
+      boolean hasWaiting(Model lock);
+
+      /** Sends the lock's next waiting operation, if there is one. */
+      void advance(DoorsNLocksContextAdapter adapter, Model lock);
+   }
+
    static class Removal {
       private String lock;
       private String person;
       private int attempts;
-      // 0 once automatic retries have stopped
+      // 0 when no retry is scheduled
       private long nextAttempt;
       private long lastSent;
+      private boolean stuck;
       private boolean slotLost;
+      // the person's own operation that was in flight on the lock when they were removed
+      private String replacedOp;
+      private boolean slotStateUnknown;
 
       Removal() {
       }
@@ -128,7 +169,7 @@ class PinRemovals {
       }
 
       boolean isStuck() {
-         return slotLost || nextAttempt == 0;
+         return stuck || slotLost;
       }
 
       String entryState() {
@@ -156,8 +197,10 @@ class PinRemovals {
    /**
     * Starts taking a person's code off a lock, unless that is already under way.  The caller
     * decides that the code may be there.
+    *
+    * @param replacedOp the person's own operation that was in flight on the lock, if any
     */
-   static void start(DoorsNLocksContextAdapter adapter, Model lock, String person) {
+   static void start(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, String person, String replacedOp) {
       Map<String, Removal> removals = load(adapter);
       String lockAddress = lock.getAddress().getRepresentation();
       String key = key(lockAddress, person);
@@ -165,56 +208,84 @@ class PinRemovals {
          return;
       }
 
-      long now = System.currentTimeMillis();
+      long now = DoorsNLocksContextAdapter.now();
       Removal removal = new Removal(lockAddress, person);
+      removal.replacedOp = replacedOp;
       removals.put(key, removal);
-      send(adapter, lock, removal, now);
-      removal.attempts = 1;
-      removal.nextAttempt = now + RETRY_DELAYS_MS[0];
+      boolean sent = trySend(adapter, queue, lock, removal, now);
+      if(!sent) {
+         defer(adapter, queue, lock, removal, now);
+      }
       save(adapter, removals);
-      schedule(adapter, removals, false);
+      schedule(adapter, removals, false, now);
       setEntryState(adapter, lock, person, removal.entryState());
       STARTED.inc();
-      adapter.logger().info("removing the door code of {} from lock {}", person, lockAddress);
+      adapter.logger().info("removing the door code of {} from lock {}{}", person, lockAddress, sent ? "" : " once the operation in flight on it is done");
    }
 
-   /** The lock confirmed the code is gone. */
-   static boolean confirm(DoorsNLocksContextAdapter adapter, Model lock, String person, String how) {
-      Map<String, Removal> removals = load(adapter);
-      Removal removal = removals.remove(key(lock.getAddress().getRepresentation(), person));
+   /** The lock reported the person's slot empty. */
+   static Outcome lockConfirmed(DoorsNLocksContextAdapter adapter, Model lock, String person, boolean removalAnswered) {
+      Removal removal = load(adapter).get(key(lock.getAddress().getRepresentation(), person));
       if(removal == null) {
-         return false;
+         return Outcome.NOT_PENDING;
       }
 
-      save(adapter, removals);
-      schedule(adapter, removals, false);
-      finishEntry(adapter, lock, person);
-      CONFIRMED.inc();
-      adapter.logger().info("the door code of {} is off lock {} ({}) after {} attempt(s)", person, lock.getAddress().getRepresentation(), how, removal.attempts);
-      return true;
+      Outcome outcome = outcome(removal, removalAnswered);
+      confirm(adapter, lock, person, "the lock reported the slot empty");
+      return outcome;
    }
 
    /**
-    * The driver reported a failed PIN operation for a person whose code is being removed.  Slot 0 or
-    * none means the driver has no slot for them, so nothing of theirs is on the lock as far as it
-    * knows.  A real slot means a write or clear failed, and every lock driver drops its record of the
-    * slot when that happens, so asking it to deauthorize the person again can't reach the code.
+    * The driver reported a failed PIN operation for a person whose code is being removed.
+    * <ul>
+    * <li>Slot 0 or none: the driver has no slot for them, so nothing of theirs is on the lock as far
+    * as it knows, unless a ClearAllPins it was asked for is unconfirmed (it empties its slot map
+    * before the lock answers).</li>
+    * <li>A real slot, from the authorization of a new code that was in flight when they were removed:
+    * that code was never written.</li>
+    * <li>Any other real slot: a clear failed, and every lock driver drops its record of the slot when
+    * that happens, so asking it to deauthorize the person again can't reach the code.</li>
+    * </ul>
     */
-   static boolean failed(DoorsNLocksContextAdapter adapter, Model lock, String person, String slot) {
+   static Outcome failed(DoorsNLocksContextAdapter adapter, Model lock, String person, String slot, String message, boolean removalAnswered) {
       Map<String, Removal> removals = load(adapter);
       Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
       if(removal == null) {
-         return false;
+         return Outcome.NOT_PENDING;
       }
 
+      Outcome outcome = outcome(removal, removalAnswered);
+      String replaced = removal.replacedOp;
+      removal.replacedOp = null;
+
       if(StringUtils.isBlank(slot) || "0".equals(slot.trim())) {
-         return confirm(adapter, lock, person, "the driver holds no slot for them");
+         if(isClearAllPending(adapter, lock)) {
+            save(adapter, removals);
+            adapter.logger().info(
+                  "the driver of lock {} holds no slot for {}, but a ClearAllPins it was asked for is unconfirmed and emptied its slots first, so the removal stays pending",
+                  lock.getAddress().getRepresentation(), person
+            );
+            return outcome;
+         }
+         if(removal.slotStateUnknown) {
+            adapter.logger().warn(
+                  "the door code of {} on lock {} counts as removed only because the driver dropped its slot after the lock reported the slot state as not available",
+                  person, lock.getAddress().getRepresentation()
+            );
+         }
+         confirm(adapter, lock, person, "the driver holds no slot for them");
+         return outcome;
+      }
+
+      if(LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(replaced) && (removal.attempts == 0 || AUTHORIZE_ONLY_FAILURES.contains(message))) {
+         confirm(adapter, lock, person, "the authorization under way when they were removed failed, so its code was never written");
+         return outcome;
       }
 
       removal.slotLost = true;
       removal.nextAttempt = 0;
       save(adapter, removals);
-      schedule(adapter, removals, false);
+      schedule(adapter, removals, false, DoorsNLocksContextAdapter.now());
       setEntryState(adapter, lock, person, removal.entryState());
       STUCK.inc();
       adapter.logger().warn(
@@ -222,21 +293,57 @@ class PinRemovals {
             + "SynchAuthorization on the lock clears its codes and adds back the people who should be there",
             person, lock.getAddress().getRepresentation(), slot
       );
-      return true;
+      return outcome;
    }
 
-   /** The lock reported that it holds a code for someone whose code is being removed. */
-   static boolean codeWritten(DoorsNLocksContextAdapter adapter, Model lock, String person) {
+   /**
+    * The lock answered "slot state not available" (a Z-Wave 0xFE status), which the subsystem has
+    * always ignored.  The driver drops the slot when it reports it, and what the status means
+    * differs by lock, so the removal stays pending and the next attempt finds out what the driver
+    * still holds.
+    */
+   static Outcome slotStateUnknown(DoorsNLocksContextAdapter adapter, Model lock, String person, boolean removalAnswered) {
       Map<String, Removal> removals = load(adapter);
       Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
       if(removal == null) {
-         return false;
+         return Outcome.NOT_PENDING;
       }
 
-      adapter.logger().info("lock {} reported a door code for {}, who no longer has access; removing it", lock.getAddress().getRepresentation(), person);
-      send(adapter, lock, removal, System.currentTimeMillis());
+      Outcome outcome = outcome(removal, removalAnswered);
+      removal.replacedOp = null;
+      removal.slotStateUnknown = true;
       save(adapter, removals);
-      return true;
+      adapter.logger().info("lock {} reported the slot state of {} as not available; the removal stays pending", lock.getAddress().getRepresentation(), person);
+      return outcome;
+   }
+
+   /**
+    * The lock reported that it holds a code for someone whose code is being removed.  It is asked
+    * again, but not within {@link #MIN_RESEND_GAP_MS} of the last request: a report that soon was
+    * most likely sent before the lock got that request.
+    */
+   static Outcome codeWritten(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, String person, boolean removalAnswered) {
+      Map<String, Removal> removals = load(adapter);
+      Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
+      if(removal == null) {
+         return Outcome.NOT_PENDING;
+      }
+
+      Outcome outcome = outcome(removal, removalAnswered);
+      removal.replacedOp = null;
+      long now = DoorsNLocksContextAdapter.now();
+      if(now - removal.lastSent < resendGap(removal)) {
+         adapter.logger().debug("lock {} reported a door code for {}; the last request to remove it is recent", lock.getAddress().getRepresentation(), person);
+      }
+      else if(trySend(adapter, queue, lock, removal, now)) {
+         adapter.logger().info("lock {} reported a door code for {}, who no longer has access; removing it", lock.getAddress().getRepresentation(), person);
+      }
+      else if(!removal.isStuck()) {
+         defer(adapter, queue, lock, removal, now);
+      }
+      save(adapter, removals);
+      schedule(adapter, removals, false, now);
+      return outcome;
    }
 
    /** Someone asked for the person to be authorized on the lock again, so the code should stay. */
@@ -244,34 +351,71 @@ class PinRemovals {
       Map<String, Removal> removals = load(adapter);
       if(removals.remove(key(lock, person)) != null) {
          save(adapter, removals);
-         schedule(adapter, removals, false);
+         schedule(adapter, removals, false, DoorsNLocksContextAdapter.now());
          adapter.logger().info("no longer removing the door code of {} from lock {}: they are being authorized on it again", person, lock);
       }
    }
 
+   /** SynchAuthorization asked the lock to clear all its codes. */
+   static void clearAllRequested(DoorsNLocksContextAdapter adapter, Model lock) {
+      Set<String> locks = loadClearAll(adapter);
+      if(locks.add(lock.getAddress().getRepresentation())) {
+         saveClearAll(adapter, locks);
+      }
+   }
+
    static void allCleared(DoorsNLocksContextAdapter adapter, Model lock) {
-      for(String person : forLock(adapter, lock.getAddress().getRepresentation()).keySet()) {
+      String lockAddress = lock.getAddress().getRepresentation();
+      for(String person : forLock(adapter, lockAddress).keySet()) {
          confirm(adapter, lock, person, "all codes cleared");
+      }
+      Set<String> locks = loadClearAll(adapter);
+      if(locks.remove(lockAddress)) {
+         saveClearAll(adapter, locks);
+      }
+      DoorsNLocksContextAdapter.InFlight inFlight = adapter.getAllInFlight().get(lockAddress);
+      if(inFlight != null && inFlight.isRemoval()) {
+         adapter.clearInFlight(lockAddress);
       }
    }
 
    static void lockRemoved(DoorsNLocksContextAdapter adapter, String lock) {
+      adapter.clearInFlight(lock);
+      Set<String> locks = loadClearAll(adapter);
+      if(locks.remove(lock)) {
+         saveClearAll(adapter, locks);
+      }
       Map<String, Removal> removals = load(adapter);
       if(removals.values().removeIf((removal) -> lock.equals(removal.lock))) {
          save(adapter, removals);
-         schedule(adapter, removals, false);
       }
+      schedule(adapter, removals, false, DoorsNLocksContextAdapter.now());
    }
 
-   /** Retries what is due, and gives up on what has had all its attempts. */
-   static void onScheduledEvent(DoorsNLocksContextAdapter adapter, ScheduledEvent event) {
+   /**
+    * Sends what is due on locks with nothing else in flight, holds back what isn't, and gives up on
+    * removals whose last wait has run out.  First lets go of an app queue left waiting behind an
+    * operation that was never answered.
+    */
+   static void onScheduledEvent(DoorsNLocksContextAdapter adapter, OperationQueue queue, ScheduledEvent event) {
+      long now = Math.max(DoorsNLocksContextAdapter.now(), event.getScheduledTimestamp());
       Map<String, Removal> removals = load(adapter);
-      if(removals.isEmpty()) {
-         return;
-      }
-
-      long now = Math.max(System.currentTimeMillis(), event.getScheduledTimestamp());
       boolean changed = false;
+
+      for(Model lock : adapter.getLocks()) {
+         if(queue.hasWaiting(lock) && adapter.getInFlight(lock, now) == null) {
+            // the operation the queue waited on is over, including one a removal replaced
+            for(Removal removal : removals.values()) {
+               if(lock.getAddress().getRepresentation().equals(removal.lock) && removal.replacedOp != null) {
+                  removal.replacedOp = null;
+                  changed = true;
+               }
+            }
+            queue.advance(adapter, lock);
+         }
+      }
+      adapter.pruneInFlight(now);
+
       Iterator<Removal> it = removals.values().iterator();
       while(it.hasNext()) {
          Removal removal = it.next();
@@ -286,40 +430,46 @@ class PinRemovals {
             continue;
          }
 
-         if(removal.attempts < MAX_ATTEMPTS) {
-            send(adapter, lock, removal, now);
-            removal.attempts++;
-            long wait = RETRY_DELAYS_MS[removal.attempts - 1];
-            removal.nextAttempt = now + wait;
-            RETRIED.inc();
-            adapter.logger().info(
-                  "lock {} has not confirmed the door code of {} is off; sent attempt {} of {}, next check in {} minutes",
-                  removal.lock, removal.person, removal.attempts, MAX_ATTEMPTS, TimeUnit.MILLISECONDS.toMinutes(wait)
-            );
-         }
-         else {
+         if(removal.attempts >= MAX_ATTEMPTS) {
+            removal.stuck = true;
             removal.nextAttempt = 0;
             setEntryState(adapter, lock, removal.person, removal.entryState());
             STUCK.inc();
             adapter.logger().warn(
-                  "lock {} still has not confirmed the door code of {} is off after {} attempts; retrying only when the lock reconnects or reports its codes. "
+                  "lock {} still has not confirmed the door code of {} is off after {} attempts; retrying only when the lock reconnects or its driver's slots change. "
                   + "SynchAuthorization on the lock clears its codes and adds back the people who should be there",
                   removal.lock, removal.person, removal.attempts
             );
+            continue;
+         }
+
+         boolean retry = removal.attempts > 0;
+         if(trySend(adapter, queue, lock, removal, now)) {
+            if(retry) {
+               RETRIED.inc();
+               adapter.logger().info(
+                     "lock {} has not confirmed the door code of {} is off; sent attempt {} of {}, next check in {} minutes",
+                     removal.lock, removal.person, removal.attempts, MAX_ATTEMPTS, TimeUnit.MILLISECONDS.toMinutes(removal.nextAttempt - now)
+               );
+            }
+         }
+         else {
+            defer(adapter, queue, lock, removal, now);
          }
       }
 
       if(changed) {
          save(adapter, removals);
       }
-      schedule(adapter, removals, false);
+      schedule(adapter, removals, false, now);
    }
 
    /**
-    * A lock reconnected or reported its codes, so it is listening now.  Ask again for any removal
-    * whose person the driver still has in a slot, unless that was asked within the last few minutes.
+    * The lock reconnected or its driver's slots changed, so it is listening now.  Asks again for a
+    * removal whose person the driver still has in a slot, one at a time, and not within
+    * {@link #MIN_RESEND_GAP_MS} of the last request (a day once the removal is in ERROR).
     */
-   static void reconcile(DoorsNLocksContextAdapter adapter, Model lock) {
+   static void reconcile(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock) {
       Map<String, Removal> removals = load(adapter);
       if(removals.isEmpty()) {
          return;
@@ -327,20 +477,20 @@ class PinRemovals {
 
       String lockAddress = lock.getAddress().getRepresentation();
       Set<String> inSlots = new HashSet<>(DoorLockModel.getSlots(lock, ImmutableMap.<String, String>of()).values());
-      long now = System.currentTimeMillis();
-      boolean changed = false;
+      long now = DoorsNLocksContextAdapter.now();
       for(Removal removal : removals.values()) {
-         if(!lockAddress.equals(removal.lock) || removal.slotLost || !inSlots.contains(Addresses.getId(removal.person))) {
+         if(!lockAddress.equals(removal.lock) || !inSlots.contains(Addresses.getId(removal.person))) {
             continue;
          }
-         if(now - removal.lastSent < MIN_RESEND_GAP_MS) {
+         if(now - removal.lastSent < resendGap(removal)) {
             continue;
          }
-         send(adapter, lock, removal, now);
-         changed = true;
-      }
-      if(changed) {
-         save(adapter, removals);
+         if(trySend(adapter, queue, lock, removal, now)) {
+            save(adapter, removals);
+            schedule(adapter, removals, false, now);
+         }
+         // either way nothing more can go to this lock now
+         return;
       }
    }
 
@@ -349,43 +499,102 @@ class PinRemovals {
     * wake-ups are not kept across a restart.
     */
    static void onStarted(DoorsNLocksContextAdapter adapter) {
+      Set<String> clearAll = loadClearAll(adapter);
+      if(clearAll.removeIf((lock) -> !isLock(adapter, lock))) {
+         saveClearAll(adapter, clearAll);
+      }
+      for(String lock : adapter.getAllInFlight().keySet()) {
+         if(!isLock(adapter, lock)) {
+            adapter.clearInFlight(lock);
+         }
+      }
+
       Map<String, Removal> removals = load(adapter);
+      if(removals.values().removeIf((removal) -> !isLock(adapter, removal.lock))) {
+         save(adapter, removals);
+      }
       if(removals.isEmpty()) {
          clearRetry(adapter.context());
          return;
       }
 
-      boolean changed = removals.values().removeIf((removal) -> {
-         Model lock = adapter.getModel(removal.lock);
-         return lock == null || !DoorsNLocksPredicates.IS_DOORLOCK.apply(lock);
-      });
-      if(changed) {
-         save(adapter, removals);
-      }
-
-      List<String> stuck = new ArrayList<>();
-      for(Removal removal : removals.values()) {
-         if(removal.isStuck()) {
-            stuck.add(removal.person + " on " + removal.lock);
-         }
-      }
-      if(!stuck.isEmpty()) {
-         adapter.logger().warn("door codes still not confirmed removed, retried only when their lock reconnects or reports its codes: {}", stuck);
-      }
-      schedule(adapter, removals, true);
+      long stuck = removals.values().stream().filter(Removal::isStuck).count();
+      // each was logged at WARN when it got stuck
+      adapter.logger().debug("{} door code removal(s) pending, {} of them in ERROR", removals.size(), stuck);
+      schedule(adapter, removals, true, DoorsNLocksContextAdapter.now());
    }
 
-   private static void send(DoorsNLocksContextAdapter adapter, Model lock, Removal removal, long now) {
-      adapter.sendDeauthorize(Addresses.getId(removal.person), lock);
+   private static boolean isLock(DoorsNLocksContextAdapter adapter, String address) {
+      Model lock = adapter.getModel(address);
+      return lock != null && DoorsNLocksPredicates.IS_DOORLOCK.apply(lock);
+   }
+
+   private static Outcome outcome(Removal removal, boolean removalAnswered) {
+      return removalAnswered || removal.replacedOp != null ? Outcome.ADVANCE_QUEUE : Outcome.HANDLED;
+   }
+
+   private static long resendGap(Removal removal) {
+      return removal.isStuck() ? STUCK_RESEND_GAP_MS : MIN_RESEND_GAP_MS;
+   }
+
+   /** When the lock will be free for a removal request: 0 if it is now. */
+   private static long busyUntil(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, long now) {
+      DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, now);
+      if(inFlight != null) {
+         return inFlight.getUntil();
+      }
+      // the app's queued operations go first
+      return queue.hasWaiting(lock) ? now : 0;
+   }
+
+   /** Sends the request if nothing else is in flight on the lock or queued for it, and counts it. */
+   private static boolean trySend(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, Removal removal, long now) {
+      if(busyUntil(adapter, queue, lock, now) != 0) {
+         return false;
+      }
+      adapter.sendDeauthorize(Addresses.getId(removal.person), lock, now + ANSWER_WAIT_MS);
       removal.lastSent = now;
+      removal.attempts++;
+      if(!removal.isStuck()) {
+         removal.nextAttempt = now + RETRY_DELAYS_MS[Math.min(removal.attempts, MAX_ATTEMPTS) - 1];
+      }
+      return true;
    }
 
-   private static void schedule(DoorsNLocksContextAdapter adapter, Map<String, Removal> removals, boolean force) {
+   private static void defer(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, Removal removal, long now) {
+      removal.nextAttempt = Math.max(busyUntil(adapter, queue, lock, now), now) + DEFER_SLACK_MS;
+   }
+
+   private static boolean confirm(DoorsNLocksContextAdapter adapter, Model lock, String person, String how) {
+      Map<String, Removal> removals = load(adapter);
+      Removal removal = removals.remove(key(lock.getAddress().getRepresentation(), person));
+      if(removal == null) {
+         return false;
+      }
+
+      save(adapter, removals);
+      schedule(adapter, removals, false, DoorsNLocksContextAdapter.now());
+      finishEntry(adapter, lock, person);
+      adapter.emitDeauthorized(person, lock);
+      CONFIRMED.inc();
+      adapter.logger().info("the door code of {} is off lock {} ({}) after {} attempt(s)", person, lock.getAddress().getRepresentation(), how, removal.attempts);
+      return true;
+   }
+
+   private static boolean isClearAllPending(DoorsNLocksContextAdapter adapter, Model lock) {
+      return loadClearAll(adapter).contains(lock.getAddress().getRepresentation());
+   }
+
+   private static void schedule(DoorsNLocksContextAdapter adapter, Map<String, Removal> removals, boolean force, long now) {
       SubsystemContext<DoorsNLocksSubsystemModel> context = adapter.context();
       long earliest = 0;
       for(Removal removal : removals.values()) {
-         if(removal.nextAttempt > 0 && (earliest == 0 || removal.nextAttempt < earliest)) {
-            earliest = removal.nextAttempt;
+         earliest = earliest(earliest, removal.nextAttempt);
+      }
+      // when a removal request stops counting as in flight, anything queued behind it can go
+      for(DoorsNLocksContextAdapter.InFlight inFlight : adapter.getAllInFlight().values()) {
+         if(inFlight.isRemoval() && inFlight.getUntil() > now) {
+            earliest = earliest(earliest, inFlight.getUntil());
          }
       }
 
@@ -399,6 +608,10 @@ class PinRemovals {
          return;
       }
       SubsystemUtils.setTimeout(new Date(earliest), context, VAR_RETRY);
+   }
+
+   private static long earliest(long earliest, long time) {
+      return time > 0 && (earliest == 0 || time < earliest) ? time : earliest;
    }
 
    // only when set, so a place with nothing pending isn't written on every start
@@ -450,5 +663,14 @@ class PinRemovals {
 
    private static void save(DoorsNLocksContextAdapter adapter, Map<String, Removal> removals) {
       adapter.context().setVariable(VAR_REMOVALS, removals.isEmpty() ? null : removals);
+   }
+
+   private static Set<String> loadClearAll(DoorsNLocksContextAdapter adapter) {
+      Set<String> locks = adapter.context().getVariable(VAR_CLEAR_ALL).as(SubsystemUtils.TYPE_STRING_SET);
+      return locks == null ? new HashSet<>() : new HashSet<>(locks);
+   }
+
+   private static void saveClearAll(DoorsNLocksContextAdapter adapter, Set<String> locks) {
+      adapter.context().setVariable(VAR_CLEAR_ALL, locks.isEmpty() ? null : locks);
    }
 }
