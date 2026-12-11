@@ -29,7 +29,9 @@ public interface InvitationDAO {
     * Accepts an invitation if it is still pending, in one conditional write (a lightweight
     * transaction at SERIAL consistency). Of any accepts that race on one code, in any datacenter,
     * only one claims it, and an invitation cancelled, rejected or expired in the meantime stays
-    * that way. Grant access only after a successful claim.
+    * that way. Grant access only after a successful claim. If the write fails, for example by
+    * timing out, which can leave its outcome unknown, the claim is undone before the exception is
+    * thrown.
     *
     * @param invitation the invitation as read, for its code, place, invitee and creation time
     * @param inviteeId the person accepting it, or null to leave the invitee it was sent to

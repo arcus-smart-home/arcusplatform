@@ -20,6 +20,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -33,7 +34,11 @@ import org.easymock.EasyMock;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
+import com.datastax.oss.driver.api.core.DriverTimeoutException;
 import com.datastax.oss.driver.api.core.cql.Row;
+import com.datastax.oss.driver.api.core.servererrors.DefaultWriteType;
+import com.datastax.oss.driver.api.core.servererrors.WriteTimeoutException;
 import com.iris.core.dao.cassandra.RecordingCqlSession.Bound;
 import com.iris.messages.type.Invitation;
 
@@ -115,6 +120,56 @@ public class InvitationDAOImplTest {
    }
 
    @Test
+   public void testClaimThatTimesOutIsUndone() {
+      // a conditional write that times out may still commit, which would use the invitation up
+      WriteTimeoutException timeout = new WriteTimeoutException(null, DefaultConsistencyLevel.SERIAL, 0, 1, DefaultWriteType.CAS);
+      cassandra.results = bound -> {
+         if(bound.query.contains(" IF placeId = ?")) {
+            throw timeout;
+         }
+         return RecordingCqlSession.result(true, Collections.emptyList());
+      };
+
+      try {
+         dao.claim(invite, UUID.randomUUID());
+         fail("expected the timeout");
+      }
+      catch(WriteTimeoutException e) {
+         assertEquals(timeout, e);
+         assertEquals(0, e.getSuppressed().length);
+      }
+
+      Bound claim = write(" IF placeId = ?");
+      Bound unclaim = write(" IF accepted = ?");
+      // the unclaim matches only this attempt
+      assertEquals(claim.values.get(1), unclaim.values.get(3));
+   }
+
+   @Test
+   public void testFailureToUndoAClaimIsKeptWithTheClaimFailure() {
+      DriverTimeoutException timeout = new DriverTimeoutException("Query timed out after PT12S");
+      DriverTimeoutException unclaimTimeout = new DriverTimeoutException("Query timed out after PT12S");
+      cassandra.results = bound -> {
+         if(bound.query.contains(" IF placeId = ?")) {
+            throw timeout;
+         }
+         if(bound.query.contains(" IF accepted = ?")) {
+            throw unclaimTimeout;
+         }
+         return RecordingCqlSession.result(true, Collections.emptyList());
+      };
+
+      try {
+         dao.claim(invite, null);
+         fail("expected the timeout");
+      }
+      catch(DriverTimeoutException e) {
+         assertEquals(timeout, e);
+         assertEquals(Arrays.asList(unclaimTimeout), Arrays.asList(e.getSuppressed()));
+      }
+   }
+
+   @Test
    public void testUnclaimOnlyUndoesThatClaim() {
       Date claimed = new Date(System.currentTimeMillis() - 1000);
 
@@ -152,6 +207,14 @@ public class InvitationDAOImplTest {
       cassandra.results = bound -> RecordingCqlSession.result(true, Collections.singletonList(fragment));
 
       assertNull(dao.find("abc123"));
+   }
+
+   private Bound write(String condition) {
+      return cassandra.executed.stream()
+            .flatMap(List::stream)
+            .filter(b -> b.query.contains(condition))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no statement with" + condition + ": " + cassandra.executed));
    }
 
    private boolean isClaim(Bound bound) {

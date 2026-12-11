@@ -25,11 +25,14 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.codahale.metrics.Counter;
 import com.codahale.metrics.Timer;
 import com.codahale.metrics.Timer.Context;
 import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.DriverException;
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchStatementBuilder;
@@ -55,6 +58,7 @@ import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.*;
 
 @Singleton
 public class InvitationDAOImpl implements InvitationDAO {
+   private static final Logger logger = LoggerFactory.getLogger(InvitationDAOImpl.class);
 
    private static final String TABLE = "invitation";
    private static final String TABLE_PLACE_IDX = "invitation_place_idx";
@@ -298,8 +302,24 @@ public class InvitationDAOImpl implements InvitationDAO {
             // pendingForInvitee leaves out
             session.execute(bindInsertPersonIdx(inviteeId, code));
          }
-         ResultSet rs = session.execute(claim.bind(
-               claimTtl(invitation, accepted), accepted.toInstant(), invitee, code, UUID.fromString(invitation.getPlaceId())));
+         ResultSet rs;
+         try {
+            rs = session.execute(claim.bind(
+                  claimTtl(invitation, accepted), accepted.toInstant(), invitee, code, UUID.fromString(invitation.getPlaceId())));
+         }
+         catch(DriverException e) {
+            // a conditional write that times out can still commit afterwards, which would use the
+            // invitation up with nothing granted. so undo this attempt: the unclaim matches only this
+            // attempt's time, and Paxos finishes a round still in progress before it runs another
+            try {
+               unclaim(invitation, accepted);
+            }
+            catch(RuntimeException unclaimFailure) {
+               logger.warn("Unable to undo an accept of invitation [{}] to place [{}] that failed, it may stay accepted with nothing granted", code, invitation.getPlaceId(), unclaimFailure);
+               e.addSuppressed(unclaimFailure);
+            }
+            throw e;
+         }
          return rs.wasApplied() ? accepted : null;
       }
    }
