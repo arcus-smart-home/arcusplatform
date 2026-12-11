@@ -15,6 +15,9 @@
  */
 package com.iris.messages;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -42,6 +45,9 @@ import com.google.common.collect.ImmutableSet;
  * </ul>
  * A hidden value prints as {@value #REDACTED}. Nulls and booleans print as they are, since they can't
  * hold a secret and show whether one was sent.
+ *
+ * <p>A log line that has to say which session it is about prints {@link #fingerprint(String)} of the
+ * session id instead of the id.
  */
 public final class Redaction {
 
@@ -93,6 +99,9 @@ public final class Redaction {
    // Messages nest a few levels at most; anything deeper is hidden rather than walked.
    private static final int MAX_DEPTH = 8;
 
+   // 4 bytes of SHA-256: enough to tell the sessions in a log apart, far too few to recover the id
+   private static final int FINGERPRINT_BYTES = 4;
+
    private Redaction() {
    }
 
@@ -129,6 +138,31 @@ public final class Redaction {
          }
       }
       return SECRET_LAST_WORDS.contains(words.get(words.size() - 1));
+   }
+
+   /**
+    * A short label for a session id, so that log lines about one session can be matched without
+    * printing the id: the first 8 hex digits of its SHA-256, or null for null. It can't be turned back
+    * into the id, but only because a session id is random: don't use it for a value that can be guessed,
+    * such as a password or a PIN.
+    */
+   public static String fingerprint(String sessionId) {
+      if(sessionId == null) {
+         return null;
+      }
+      byte[] digest;
+      try {
+         digest = MessageDigest.getInstance("SHA-256").digest(sessionId.getBytes(StandardCharsets.UTF_8));
+      }
+      catch(NoSuchAlgorithmException e) {
+         // every JVM provides SHA-256
+         return REDACTED;
+      }
+      StringBuilder sb = new StringBuilder(FINGERPRINT_BYTES * 2);
+      for(int i = 0; i < FINGERPRINT_BYTES; i++) {
+         sb.append(Character.forDigit((digest[i] >> 4) & 0xF, 16)).append(Character.forDigit(digest[i] & 0xF, 16));
+      }
+      return sb.toString();
    }
 
    /**

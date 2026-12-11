@@ -17,6 +17,8 @@ package com.iris.messages;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -91,6 +93,17 @@ public class RedactionTest {
       attributes.put("hasPin", true);
       attributes.put("pin", false);
       assertSame(attributes, Redaction.attributesForLog("dev:Example", attributes));
+   }
+
+   @Test
+   public void testFingerprint() {
+      String id = "3f2a6c1e-8b7d-4e5f-9a0b-1c2d3e4f5a6b";
+      String fingerprint = Redaction.fingerprint(id);
+      assertTrue(fingerprint, fingerprint.matches("[0-9a-f]{8}"));
+      assertEquals(fingerprint, Redaction.fingerprint(id));
+      assertNotEquals(fingerprint, Redaction.fingerprint(id.replace('3', '4')));
+      assertFalse(id.contains(fingerprint));
+      assertNull(Redaction.fingerprint(null));
    }
 
    @Test
