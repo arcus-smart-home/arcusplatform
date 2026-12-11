@@ -164,11 +164,26 @@ public class HubSessionRevokeTest {
       List<PlatformMessage> heard = heard();
       assertEquals("only the disconnect: " + heard, 1, heard.size());
       assertEquals(HubCapability.HubDisconnectedEvent.NAME, heard.get(0).getMessageType());
-      // it lost its place when it was revoked, since it stayed registered
-      assertNull(heard.get(0).getPlaceId());
+      // so it reaches the platform member tracking the hub at that place
+      assertEquals("for the place it had", placeId, heard.get(0).getPlaceId());
       assertEquals(1, offline.get());
       assertNull(registry.getSession(session.getClientToken()));
       assertNull(session.getActivePlace());
+   }
+
+   @Test
+   public void revokingASessionThatWasAlreadyDestroyedDoesNothingMore() {
+      // the socket closed between the session being looked up and revoked
+      EmbeddedChannel channel = new EmbeddedChannel();
+      HubSession session = authorized(connect(channel));
+      session.destroy();
+      broadcasts.reset();
+
+      session.revoke(RevokeCause.DEREGISTERED, 1000, 3, TimeUnit.MINUTES);
+
+      assertTrue(session.isRevoked());
+      assertFalse("told of the disconnect once, when it was destroyed", broadcasts.hasCaptured());
+      assertEquals(1, offline.get());
    }
 
    @Test
