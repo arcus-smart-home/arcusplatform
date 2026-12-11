@@ -190,7 +190,10 @@ public class TestPremiumNotificationStrategy extends NotificationStrategyTestCas
          case PANIC:
             callTreeExecutor.startSequential(EasyMock.capture(contextCapture));
             if(ack) {
-               callTreeExecutor.stopSequential(incidentAddress, msgKey);
+               String alarm = type.name().toLowerCase();
+               callTreeExecutor.stopSequential(incidentAddress, String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER, alarm));
+               EasyMock.expectLastCall();
+               callTreeExecutor.stopSequential(incidentAddress, String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER_RULE, alarm));
                EasyMock.expectLastCall();
             }
             break;

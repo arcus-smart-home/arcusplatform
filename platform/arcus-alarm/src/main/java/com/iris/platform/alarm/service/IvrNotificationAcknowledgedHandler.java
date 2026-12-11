@@ -15,9 +15,12 @@
  */
 package com.iris.platform.alarm.service;
 
+import java.util.Map;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
@@ -34,6 +37,16 @@ import com.iris.platform.alarm.notification.strategy.NotificationStrategyRegistr
 public class IvrNotificationAcknowledgedHandler {
 
    private static final Logger logger = LoggerFactory.getLogger(IvrNotificationAcknowledgedHandler.class);
+
+   // The alarms whose people are called one at a time (see PremiumNotificationStrategy), by the
+   // message key of the call. A person confirming the call stops the calls to the rest of the
+   // call tree. A panic set off by a rule is called with the rule key.
+   private static final Map<String, AlertType> ACKNOWLEDGED_KEYS = ImmutableMap.of(
+         NotificationConstants.SECURITY_KEY, AlertType.SECURITY,
+         String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER_RULE, "security"), AlertType.SECURITY,
+         NotificationConstants.PANIC_KEY, AlertType.PANIC,
+         String.format(NotificationConstants.KEY_TEMPLATE_FOR_TRIGGER_RULE, "panic"), AlertType.PANIC
+   );
 
    private final NotificationStrategyRegistry notificationStrategyRegistry;
    private final AlarmIncidentDAO incidentDAO;
@@ -53,11 +66,9 @@ public class IvrNotificationAcknowledgedHandler {
       if(msgKey == null) {
          return;
       }
-      switch(msgKey) {
-         case NotificationConstants.SECURITY_KEY:
-            doAcknowledge(place, AlertType.SECURITY);
-            break;
-         default: /* no op */
+      AlertType type = ACKNOWLEDGED_KEYS.get(msgKey);
+      if(type != null) {
+         doAcknowledge(place, type);
       }
    }
 
