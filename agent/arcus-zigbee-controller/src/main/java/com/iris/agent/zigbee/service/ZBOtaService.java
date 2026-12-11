@@ -24,14 +24,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -68,6 +72,8 @@ public class ZBOtaService {
    static final long DEFAULT_DOWNLOAD_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
    // ZigBee images are a few hundred KB to a few MB
    static final int DEFAULT_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+   // How long the download and watchdog threads stay once there's nothing to do
+   private static final long IDLE_THREAD_SECS = 60;
 
    private final Supplier<ZigBeeNetworkManager> networkManager;
    // Downloads get their own thread, so a slow one can't hold up the pairing
@@ -79,6 +85,15 @@ public class ZBOtaService {
 
    // Active OTA servers keyed by IEEE address
    private final Map<Long, ZclOtaUpgradeServer> activeServers = new ConcurrentHashMap<>();
+
+   // The update each device is waiting on, from its request until its server
+   // is attached. Cancelling or resetting takes it away, and a download whose
+   // update is no longer the one waiting, because it was cancelled or asked
+   // for again, is dropped.
+   private final Map<Long, Object> pending = new ConcurrentHashMap<>();
+   // Held to attach a server and to cancel, so a cancel finds the update
+   // either still pending or attached
+   private final Object attachLock = new Object();
 
    // Callback for reporting progress to the platform
    private OtaProgressCallback progressCallback;
@@ -124,23 +139,30 @@ public class ZBOtaService {
       this.limits = limits;
    }
 
+   // Updates are rare, so neither thread is kept once it has nothing to do
    static ExecutorService newDownloadExecutor() {
-      return Executors.newSingleThreadExecutor(r -> {
-         Thread thread = new Thread(r, "zigbee-ota-download");
-         thread.setDaemon(true);
-         return thread;
-      });
+      ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, IDLE_THREAD_SECS, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(), daemon("zigbee-ota-download"));
+      executor.allowCoreThreadTimeOut(true);
+      return executor;
    }
 
    static ScheduledExecutorService newWatchdogExecutor() {
-      ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, r -> {
-         Thread thread = new Thread(r, "zigbee-ota-watchdog");
+      ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, daemon("zigbee-ota-watchdog"));
+      // A download that ends in time takes its watchdog task with it, so the
+      // thread isn't kept waiting for it
+      executor.setRemoveOnCancelPolicy(true);
+      executor.setKeepAliveTime(IDLE_THREAD_SECS, TimeUnit.SECONDS);
+      executor.allowCoreThreadTimeOut(true);
+      return executor;
+   }
+
+   private static ThreadFactory daemon(String name) {
+      return r -> {
+         Thread thread = new Thread(r, name);
          thread.setDaemon(true);
          return thread;
-      });
-      // A download that ends in time takes its watchdog task with it
-      executor.setRemoveOnCancelPolicy(true);
-      return executor;
+      };
    }
 
    public void setProgressCallback(OtaProgressCallback callback) {
@@ -158,32 +180,65 @@ public class ZBOtaService {
       }
 
       // Download firmware file in background
-      downloads.execute(() -> {
-         try {
-            byte[] firmwareData = downloadFirmware(url, ieeeAddr);
-            if (firmwareData == null) {
-               reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
+      Object update = new Object();
+      pending.put(ieeeAddr, update);
+      downloads.execute(() -> update(ieeeAddr, url, update, nwkMgr));
+   }
+
+   private void update(long ieeeAddr, String url, Object update, ZigBeeNetworkManager nwkMgr) {
+      try {
+         if (pending.get(ieeeAddr) != update) {
+            logger.info("Dropping OTA firmware update for IEEE={}: cancelled before its download",
+                  String.format("%016X", ieeeAddr));
+            return;
+         }
+
+         byte[] firmwareData = downloadFirmware(url, ieeeAddr);
+         if (firmwareData == null) {
+            failed(ieeeAddr, update);
+            return;
+         }
+
+         ZigBeeOtaFile otaFile = new ZigBeeOtaFile(firmwareData);
+         logger.info("OTA file loaded: mfr=0x{} type=0x{} version=0x{} size={}",
+               String.format("%04X", otaFile.getManufacturerCode()),
+               String.format("%04X", otaFile.getImageType()),
+               String.format("%08X", otaFile.getFileVersion()),
+               otaFile.getImageSize());
+
+         synchronized (attachLock) {
+            if (pending.get(ieeeAddr) != update) {
+               logger.info("Dropping OTA firmware update for IEEE={}: cancelled during its download",
+                     String.format("%016X", ieeeAddr));
                return;
             }
-
-            ZigBeeOtaFile otaFile = new ZigBeeOtaFile(firmwareData);
-            logger.info("OTA file loaded: mfr=0x{} type=0x{} version=0x{} size={}",
-                  String.format("%04X", otaFile.getManufacturerCode()),
-                  String.format("%04X", otaFile.getImageType()),
-                  String.format("%08X", otaFile.getFileVersion()),
-                  otaFile.getImageSize());
-
             attachOtaServer(ieeeAddr, otaFile, nwkMgr);
-         } catch (Exception ex) {
-            logger.error("OTA firmware update failed for IEEE={}: {}",
-                  String.format("%016X", ieeeAddr), ex.getMessage(), ex);
-            reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
+            pending.remove(ieeeAddr, update);
          }
-      });
+      } catch (Exception ex) {
+         logger.error("OTA firmware update failed for IEEE={}: {}",
+               String.format("%016X", ieeeAddr), ex.getMessage(), ex);
+         failed(ieeeAddr, update);
+      }
+   }
+
+   // Reports the failure, unless the update was cancelled or replaced meanwhile
+   private void failed(long ieeeAddr, Object update) {
+      if (pending.remove(ieeeAddr, update)) {
+         reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
+      }
    }
 
    public void cancelFirmwareUpdate(long ieeeAddr) {
-      ZclOtaUpgradeServer server = activeServers.remove(ieeeAddr);
+      boolean wasPending;
+      ZclOtaUpgradeServer server;
+      synchronized (attachLock) {
+         wasPending = pending.remove(ieeeAddr) != null;
+         server = activeServers.remove(ieeeAddr);
+      }
+      if (wasPending) {
+         logger.info("Cancelling OTA firmware download for IEEE={}", String.format("%016X", ieeeAddr));
+      }
       if (server != null) {
          logger.info("Cancelling OTA firmware update for IEEE={}", String.format("%016X", ieeeAddr));
          server.cancelUpgrade();
@@ -191,11 +246,14 @@ public class ZBOtaService {
    }
 
    public void reset() {
-      for (Map.Entry<Long, ZclOtaUpgradeServer> entry : activeServers.entrySet()) {
-         entry.getValue().cancelUpgrade();
+      List<ZclOtaUpgradeServer> servers;
+      synchronized (attachLock) {
+         pending.clear();
+         servers = new ArrayList<>(activeServers.values());
+         activeServers.clear();
       }
-      activeServers.clear();
-      logger.info("Cleared all active OTA servers");
+      servers.forEach(ZclOtaUpgradeServer::cancelUpgrade);
+      logger.info("Cleared all active OTA servers and pending downloads");
    }
 
    private void attachOtaServer(long ieeeAddr, ZigBeeOtaFile otaFile, ZigBeeNetworkManager nwkMgr) {
