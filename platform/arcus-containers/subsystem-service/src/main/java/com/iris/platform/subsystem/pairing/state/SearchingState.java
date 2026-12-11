@@ -156,8 +156,11 @@ public class SearchingState extends PairingState {
 
 	@Override
 	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
+		// The hub isn't asked again for this search: it refused or didn't answer, and the client was told it
+		// failed. Marked, so that neither the hub leaving its window later nor the end of an S2 PIN wait
+		// that holds off the NORMAL below asks it again.
+		PairingUtils.setHubPairingResent(context);
 		// A NORMAL that came while the request was pending was left to its answer, and there won't be one.
-		// The hub isn't asked again: it refused or didn't answer, and the client was told it failed.
 		return isHubNormal(context) ? hubNotPairing(context, false) : name();
 	}
 
@@ -167,8 +170,8 @@ public class SearchingState extends PairingState {
 	 * pair for the rest, otherwise the search ends, and Idle stops a hub whose mode isn't known.
 	 */
 	private String hubNotPairing(SubsystemContext<PairingSubsystemModel> context, boolean mayResume) {
-		if(!context.model().isPairingModeHUB()) {
-			// a cloud or OAuth search doesn't use the hub
+		if(!context.model().isPairingModeHUB() || PairingUtils.isMockPairing(context)) {
+			// a cloud or OAuth search doesn't use the hub, and a mock search never asked it to pair
 			return name();
 		}
 		if(PairingUtils.getHubPairingInfo(context).isPresent()) {
