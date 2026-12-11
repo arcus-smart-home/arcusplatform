@@ -113,6 +113,22 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    @Test
+   public void testHubLeavingPairingOrComingBackLeavesAMockSearchAlone() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      PairingUtils.setMockPairing(context);
+      commit();
+
+      hubState(hub, HubCapability.STATE_NORMAL);
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      // a mock search never put the hub in pairing mode, so it isn't asked to now
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
    public void testHubBackToNormalLeavesThePairingStepsAlone() throws Exception {
       expectLoadProductAndReturn(productZigbee()).anyTimes();
       expectCurrentProductAndReturn(productZigbee()).anyTimes();
@@ -429,6 +445,24 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       hubFinishesPin(hub, S2PinFinishedEvent.RESULT_GRANTED);
 
       assertEquals(PairingStateName.Searching.name(), context.getVariable("pairingState").as(String.class));
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubThatRefusedASearchDuringAPinWaitIsNotAskedAgainWhenTheWaitEnds() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubAsksForPin(hub);
+      search();
+      SendAndExpect request = popRequest();
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      // the failure is held off by the wait, like the NORMAL before it
+      request.getAction().onResponse(context, errorFromHub(hub));
+      assertEquals(PairingStateName.Searching.name(), context.getVariable("pairingState").as(String.class));
+
+      hubFinishesPin(hub, S2PinFinishedEvent.RESULT_GRANTED);
+
+      assertIdle();
       assertNoHubRequestsSent();
    }
 

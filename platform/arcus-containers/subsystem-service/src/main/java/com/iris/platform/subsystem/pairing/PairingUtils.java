@@ -262,8 +262,9 @@ public enum PairingUtils {
 
 	/**
 	 * Whether the search has asked the hub to pair again for its remaining time, so that the hub's
-	 * window ends with it. A client's StartPairing or Search clears it: a hub that is already pairing
-	 * keeps its window's timer for them, so the window may again end before the search.
+	 * window ends with it, or a request to the hub failed during the search, so that it isn't asked
+	 * again. A client's StartPairing or Search clears it: a hub that is already pairing keeps its
+	 * window's timer for them, so the window may again end before the search.
 	 */
 	public static boolean isHubPairingResent(SubsystemContext<PairingSubsystemModel> context) {
 		return Variable.hubPairingResent.isSet(context);
