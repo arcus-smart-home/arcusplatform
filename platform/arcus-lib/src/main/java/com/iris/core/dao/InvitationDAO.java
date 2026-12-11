@@ -15,6 +15,7 @@
  */
 package com.iris.core.dao;
 
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,8 +24,28 @@ import com.iris.messages.type.Invitation;
 public interface InvitationDAO {
 
    Invitation insert(Invitation invitation);
-   void accept(String code);
-   void accept(String code, UUID inviteeId);
+
+   /**
+    * Accepts an invitation if it is still pending, in one conditional write (a lightweight
+    * transaction at SERIAL consistency). Of any accepts that race on one code, in any datacenter,
+    * only one claims it, and an invitation cancelled, rejected or expired in the meantime stays
+    * that way. Grant access only after a successful claim.
+    *
+    * @param invitation the invitation as read, for its code, place, invitee and creation time
+    * @param inviteeId the person accepting it, or null to leave the invitee it was sent to
+    * @return when it was accepted, which {@link #unclaim} needs, or null if it wasn't pending
+    */
+   Date claim(Invitation invitation, UUID inviteeId);
+
+   /**
+    * Puts back an invitation claimed at the given time, for when granting access failed after the
+    * claim. Does nothing if that claim no longer stands, for example if the invitation was
+    * cancelled since.
+    *
+    * @return whether the invitation was put back
+    */
+   boolean unclaim(Invitation invitation, Date claimed);
+
    void reject(String code, String reason);
    Invitation find(String code);
    List<Invitation> pendingForInvitee(UUID inviteeId);

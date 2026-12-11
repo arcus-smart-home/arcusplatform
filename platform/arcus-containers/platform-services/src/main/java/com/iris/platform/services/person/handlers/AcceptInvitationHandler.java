@@ -15,6 +15,7 @@
  */
 package com.iris.platform.services.person.handlers;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -99,7 +100,9 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       List<AuthorizationGrant> grants = authGrantDao.findForEntity(context.getId());
       // user is already associated with this place
       if(grants.stream().anyMatch((g) -> { return Objects.equals(g.getPlaceId(), place.getId()); })) {
-         invitationDao.accept(invite.getCode(), context.getId());
+         // nothing to grant, so it doesn't matter whether this claims it: it's only taken out of
+         // the pending lists
+         invitationDao.claim(invite, context.getId());
          return PersonCapability.AcceptInvitationResponse.instance();
       }
 
@@ -107,8 +110,25 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
       }
 
-      InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, context, place);
-      invitationDao.accept(invite.getCode(), context.getId());
+      // the checks above read the invitation, so another accept could have passed them too. only
+      // the one that claims it gets access
+      Date claimed = invitationDao.claim(invite, context.getId());
+      if(claimed == null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted, rejected or cancelled.");
+      }
+      try {
+         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, context, place);
+      }
+      catch(RuntimeException e) {
+         // put it back so the person can try again
+         try {
+            invitationDao.unclaim(invite, claimed);
+         }
+         catch(RuntimeException unclaimFailure) {
+            e.addSuppressed(unclaimFailure);
+         }
+         throw e;
+      }
 
       // TODO:  notifications/events
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, context, place);

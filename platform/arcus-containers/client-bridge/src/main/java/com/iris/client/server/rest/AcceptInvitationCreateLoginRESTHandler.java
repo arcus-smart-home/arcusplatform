@@ -15,6 +15,7 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.Date;
 import java.util.Map;
 import java.util.UUID;
 
@@ -112,17 +113,35 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
       // the code and invitee email are all this endpoint asks for, so the login it creates is tied to
-      // the address the invitation was sent to. logins are unique by email, so this also keeps two
-      // requests racing on one code from creating two logins
+      // the address the invitation was sent to
       if(!StringUtils.equalsIgnoreCase(person.getEmail(), invite.getInviteeEmail())) {
          throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "pers:email must be the email address invitation " + code + " was sent to");
       }
       person.setHasLogin(true);
       person.setOwner(false);
-      person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
 
-      InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, person, place);
-      invitationDao.accept(invite.getCode(), person.getId());
+      // the checks above read the invitation, so another accept could have passed them too. only
+      // the one that claims it creates a login. the login doesn't exist yet, so the invitation
+      // keeps no record of who accepted it, which nothing reads once it's accepted
+      Date claimed = invitationDao.claim(invite, null);
+      if(claimed == null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted, rejected or cancelled.");
+      }
+      try {
+         person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
+         InvitationHandlerHelper.createGrantsUponAcceptingInvitation(authGrantDao, person, place);
+      }
+      catch(RuntimeException e) {
+         // put it back, so the invitee can still accept it: in the app if the email already has a
+         // login (or this one was created before the grant failed), or by trying again here
+         try {
+            invitationDao.unclaim(invite, claimed);
+         }
+         catch(RuntimeException unclaimFailure) {
+            e.addSuppressed(unclaimFailure);
+         }
+         throw e;
+      }
 
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, person, place);
       InvitationHandlerHelper.sendInvitationAcceptedNotifications(bus, invite, place.getPopulation());

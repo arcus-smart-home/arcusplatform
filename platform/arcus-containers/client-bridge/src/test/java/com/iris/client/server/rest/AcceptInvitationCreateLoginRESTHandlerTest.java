@@ -15,11 +15,21 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.easymock.Capture;
 import org.easymock.EasyMock;
@@ -36,6 +46,7 @@ import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
+import com.iris.core.dao.exception.EmailInUseException;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.messages.ClientMessage;
@@ -52,11 +63,15 @@ import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
 import com.iris.test.Modules;
 
+import io.netty.handler.codec.http.HttpResponseStatus;
+
 /**
  * The unauthenticated accept endpoint only asks for an invitation code and its invitee email, so
  * it must let one person in per invitation, as the invitee, and only while the inviter still has
  * access. The DAO mocks fail on any call they don't expect, and the refusal tests expect no
  * writes, so a refused request that created a person, a grant or an acceptance fails the test.
+ * Only the request that claims the invitation may create a login, so the tests that expect a
+ * login expect exactly one claim.
  */
 @Mocks({InvitationDAO.class, PersonDAO.class, PlaceDAO.class, AuthorizationGrantDAO.class, BridgeMetrics.class})
 @Modules({InMemoryMessageModule.class, AttributeMapTransformModule.class})
@@ -115,7 +130,7 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       expectPlace();
       Capture<Person> created = expectCreate();
       Capture<AuthorizationGrant> grant = expectGrantSaved();
-      expectAccept();
+      expectClaim();
       replay();
 
       // the invitee email is stored lowercase, case doesn't matter
@@ -125,7 +140,6 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       assertEquals("INVITEE@example.com", created.getValue().getEmail());
       assertEquals(place.getId(), grant.getValue().getPlaceId());
       assertEquals(created.getValue().getId(), grant.getValue().getEntityId());
-      assertNotNull(invite.getAccepted());
       assertNotNull(bus.poll());
    }
 
@@ -149,12 +163,17 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
 
    @Test
    public void testSecondAcceptOfOneCodeIsRefused() throws Exception {
+      // the second request reads the invitation as pending too, as it would if it read it before
+      // the first claimed it, so only the claim can refuse it
       expectFind();
       expectInviterGrants(grantAt(inviterId, place.getId()));
       expectPlace();
       expectCreate();
       expectGrantSaved();
-      expectAccept();
+      AtomicBoolean claimed = new AtomicBoolean();
+      EasyMock.expect(invitationDao.claim(EasyMock.same(invite), EasyMock.isNull()))
+            .andAnswer(() -> claimed.compareAndSet(false, true) ? new Date() : null)
+            .times(2);
       replay();
 
       handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
@@ -162,6 +181,81 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       bus.getMessageQueue().clear();
 
       assertRefused(Errors.CODE_INVALID_REQUEST, request(INVITEE_EMAIL, INVITEE_EMAIL));
+   }
+
+   @Test
+   public void testConcurrentAcceptsOfOneCodeCreateOneLogin() throws Exception {
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      expectCreate();
+      expectGrantSaved();
+      replay();
+      // both requests read the invitation before either claims it
+      ClaimOnce invitations = new ClaimOnce(invite, 2);
+      AcceptInvitationCreateLoginRESTHandler handler = new AcceptInvitationCreateLoginRESTHandler(
+            new AlwaysAllow(), metrics, invitations, personDao, placeDao, grantDao, personTransformer, bus, new RESTHandlerConfig());
+
+      List<Throwable> refusals = runTogether(
+            () -> handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL)),
+            () -> handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL)));
+
+      assertEquals(refusals.toString(), 1, refusals.size());
+      assertEquals(Errors.CODE_INVALID_REQUEST, ((ErrorEventException) refusals.get(0)).getCode());
+   }
+
+   @Test
+   public void testRefusesWhenTheInvitationIsGoneBeforeTheClaim() throws Exception {
+      // cancelled after it was read: the claim's condition fails rather than writing it back
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      EasyMock.expect(invitationDao.claim(EasyMock.same(invite), EasyMock.isNull())).andReturn(null);
+      replay();
+
+      assertRefused(Errors.CODE_INVALID_REQUEST, request(INVITEE_EMAIL, INVITEE_EMAIL));
+   }
+
+   @Test
+   public void testPutsTheInvitationBackWhenTheEmailHasALogin() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Date claimed = expectClaim();
+      EasyMock.expect(personDao.create(EasyMock.anyObject(Person.class), EasyMock.eq(PASSWORD))).andThrow(new EmailInUseException(INVITEE_EMAIL));
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      // the invitee can log in and accept it in the app
+      try {
+         handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+         fail("expected the request to be refused");
+      }
+      catch(EmailInUseException e) {
+         assertEquals(HttpResponseStatus.CONFLICT, handler.overrideErrorResponseStatus(e));
+      }
+      assertNull(bus.poll());
+   }
+
+   @Test
+   public void testPutsTheInvitationBackWhenTheGrantFails() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Date claimed = expectClaim();
+      expectCreate();
+      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
+      EasyMock.expectLastCall().andThrow(new IllegalStateException("cassandra is down"));
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      // the login exists now, so the invitee logs in and accepts it in the app
+      try {
+         handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+         fail("expected the request to fail");
+      }
+      catch(IllegalStateException expected) {
+      }
+      assertNull(bus.poll());
    }
 
    @Test
@@ -255,12 +349,84 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       return grant;
    }
 
-   private void expectAccept() {
-      invitationDao.accept(EasyMock.eq(CODE), EasyMock.anyObject(UUID.class));
-      EasyMock.expectLastCall().andAnswer(() -> {
-         invite.setAccepted(new Date());
-         return null;
-      });
+   private Date expectClaim() {
+      Date claimed = new Date();
+      EasyMock.expect(invitationDao.claim(EasyMock.same(invite), EasyMock.isNull())).andReturn(claimed);
+      return claimed;
+   }
+
+   @SafeVarargs
+   private static List<Throwable> runTogether(Callable<?>... requests) throws Exception {
+      ExecutorService executor = Executors.newFixedThreadPool(requests.length);
+      try {
+         List<Future<?>> results = new ArrayList<>();
+         for(Callable<?> request : requests) {
+            results.add(executor.submit(request));
+         }
+         List<Throwable> refusals = new ArrayList<>();
+         for(Future<?> result : results) {
+            try {
+               result.get(30, TimeUnit.SECONDS);
+            }
+            catch(ExecutionException e) {
+               refusals.add(e.getCause());
+            }
+         }
+         return refusals;
+      }
+      finally {
+         executor.shutdownNow();
+      }
+   }
+
+   /**
+    * An invitation DAO that holds every find until the given number of callers have read the
+    * invitation, then lets one claim it, as the conditional write in Cassandra does.
+    */
+   private static class ClaimOnce implements InvitationDAO {
+      private final Invitation invite;
+      private final CyclicBarrier allRead;
+      private Date accepted;
+
+      ClaimOnce(Invitation invite, int readers) {
+         this.invite = invite;
+         this.allRead = new CyclicBarrier(readers);
+      }
+
+      @Override
+      public Invitation find(String code) {
+         try {
+            allRead.await(30, TimeUnit.SECONDS);
+         }
+         catch(Exception e) {
+            throw new IllegalStateException(e);
+         }
+         return new Invitation(invite.toMap());
+      }
+
+      @Override
+      public synchronized Date claim(Invitation invitation, UUID inviteeId) {
+         if(accepted != null) {
+            return null;
+         }
+         accepted = new Date();
+         return accepted;
+      }
+
+      @Override
+      public synchronized boolean unclaim(Invitation invitation, Date claimed) {
+         if(!claimed.equals(accepted)) {
+            return false;
+         }
+         accepted = null;
+         return true;
+      }
+
+      @Override public Invitation insert(Invitation invitation) { throw new UnsupportedOperationException(); }
+      @Override public void reject(String code, String reason) { throw new UnsupportedOperationException(); }
+      @Override public List<Invitation> pendingForInvitee(UUID inviteeId) { return Collections.emptyList(); }
+      @Override public List<Invitation> listForPlace(UUID placeId) { return Collections.emptyList(); }
+      @Override public void cancel(Invitation invitation) { throw new UnsupportedOperationException(); }
    }
 
    private static List<AuthorizationGrant> grantAt(UUID entity, UUID placeId) {
