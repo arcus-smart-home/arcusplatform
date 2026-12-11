@@ -104,8 +104,8 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
 
    // the newest connection that completed its handshake, and the one messages go out on; they
    // differ only while a new connection replaces an old one
-   private AtomicReference<GatewayConnection> establishedConnection = new AtomicReference<>();
-   private AtomicReference<GatewayConnection> currentConnection = new AtomicReference<>();
+   private final AtomicReference<GatewayConnection> establishedConnection = new AtomicReference<>();
+   private final AtomicReference<GatewayConnection> currentConnection = new AtomicReference<>();
 
    @Inject
    @SuppressWarnings("null")
