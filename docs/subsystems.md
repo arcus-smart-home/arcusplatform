@@ -130,6 +130,8 @@ interface ResponseAction<M extends Model> {
 }
 ```
 
+A request that gets no response within its timeout ends in `onTimeout`, on the place's event loop. The timeout is a `SubsystemResponseEvent` addressed to the subsystem that sent the request, not to the request's destination (often a hub), and `SubsystemServiceImpl` routes it to the place's executor by that address.
+
 ### SubsystemExecutor
 
 Manages all subsystems for a single place. Uses a `SingleThreadDispatcher<AddressableEvent>` to ensure all events for a place are processed sequentially.
