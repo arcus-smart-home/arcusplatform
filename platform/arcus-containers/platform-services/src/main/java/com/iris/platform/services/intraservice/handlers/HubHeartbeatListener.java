@@ -16,6 +16,9 @@
 package com.iris.platform.services.intraservice.handlers;
 
 import java.util.Collection;
+import java.util.Date;
+import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -75,16 +78,29 @@ public class HubHeartbeatListener extends AbstractPlatformMessageListener {
    protected void handleEvent(PlatformMessage message) throws Exception {
       int partitionId = partitioner.getPartitionForMessage(message).getId();
       if(HeartbeatMessage.NAME.equals(message.getMessageType())) {
-         onHeartbeat(partitionId, message.getSource(), message.getValue());
+         onHeartbeat(partitionId, message.getSource(), message.getTimestamp(), message.getValue());
       }
    }
 
-   public void onHeartbeat(int partitionId, Address source, MessageBody payload) {
-      Collection<String> hubIds = HeartbeatMessage.getConnectedHubIds(payload.getAttributes());
+   /**
+    * @param sentAt when the hub-bridge sent the heartbeat, by its clock
+    */
+   public void onHeartbeat(int partitionId, Address source, Date sentAt, MessageBody payload) {
+      Map<String, Object> attributes = payload.getAttributes();
+      Collection<String> hubIds = HeartbeatMessage.getConnectedHubIds(attributes);
       String bridgeId = (String) source.getId(); 
       logger.debug("Received hub bridge heartbeat on intraservice topic for partition [{}] from [{}] with [{}] hubs", partitionId, source, hubIds.size());
+      if(!HeartbeatMessage.reportsAuthorizedHubIds(attributes)) {
+         // an older hub-bridge: connected, but nothing says whether the hubs are authorized
+         for(String hubId: hubIds) {
+            hubs.online(hubId, partitionId, bridgeId);
+         }
+         return;
+      }
+
+      Set<String> authorized = HeartbeatMessage.getAuthorizedHubIds(attributes);
       for(String hubId: hubIds) {
-         hubs.online(hubId, partitionId, bridgeId);
+         hubs.online(hubId, partitionId, bridgeId, authorized.contains(hubId), sentAt.getTime());
       }
    }
    

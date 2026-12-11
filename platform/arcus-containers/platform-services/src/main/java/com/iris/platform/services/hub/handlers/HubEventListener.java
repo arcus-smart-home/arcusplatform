@@ -15,12 +15,10 @@
  */
 package com.iris.platform.services.hub.handlers;
 
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
@@ -40,7 +38,6 @@ import com.iris.core.dao.HubDAO;
 import com.iris.core.platform.AbstractPlatformMessageListener;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.core.platform.PlatformService;
-import com.iris.io.json.JSON;
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
@@ -57,6 +54,7 @@ import com.iris.messages.capability.HubConnectionCapability;
 import com.iris.messages.model.Device;
 import com.iris.messages.model.Hub;
 import com.iris.platform.partition.Partitioner;
+import com.iris.platform.services.hub.HubConnectionState;
 import com.iris.platform.services.hub.HubRegistry;
 import com.iris.population.PlacePopulationCacheManager;
 import com.iris.util.IrisUUID;
@@ -80,7 +78,6 @@ public class HubEventListener
    private final Partitioner partitioner;
    private final HubAttributesPersistenceFilter filter = new HubAttributesPersistenceFilter();
    private final PlacePopulationCacheManager populationCacheMgr;
-   private static final int MAX_CONNECTION_STATE_ATTEMPTS = 3;
 
    @Inject
    public HubEventListener(
@@ -355,9 +352,9 @@ public class HubEventListener
     * @return false if the stored connection state is newer, so this one wasn't written
     */
    private boolean writeConnectionState(String hubId, String state, Object lastChange) {
-      for(int attempt = 0; attempt < MAX_CONNECTION_STATE_ATTEMPTS; attempt++) {
-         StoredConnectionState stored = findConnectionState(hubId);
-         if(isStaleConnectionState(stored.state, stored.lastChange, state, lastChange)) {
+      for(int attempt = 0; attempt < HubConnectionState.MAX_ATTEMPTS; attempt++) {
+         HubConnectionState.Stored stored = HubConnectionState.find(hubDao, hubId);
+         if(HubConnectionState.isStale(stored.state, stored.lastChange, state, lastChange)) {
             logger.info("Ignoring stale connection state [{}] for hub [{}], stored state is [{}]", state, hubId, stored.state);
             return false;
          }
@@ -385,98 +382,38 @@ public class HubEventListener
     *   late HANDSHAKE from this connection (bridge clock) stale even if the clocks differ.</li>
     * </ul>
     * A state newer than this event, e.g. a HANDSHAKE from a later reconnect, is left alone.
+    * HubRegistry does the same repair for a hub that a hub-bridge keeps reporting as
+    * authorized, so the rules are in {@link HubConnectionState#ensureOnline}.
     */
    void ensureOnline(HubServiceAddress hubAddress, PlatformMessage authorized) {
       String hubId = hubAddress.getHubId();
-      Date authorizedAt = authorized.getTimestamp();
       try {
-         for(int attempt = 0; attempt < MAX_CONNECTION_STATE_ATTEMPTS; attempt++) {
-            StoredConnectionState stored = findConnectionState(hubId);
-            boolean online = HubConnectionCapability.STATE_ONLINE.equals(stored.state);
-            if(
-                  isStaleConnectionState(stored.state, stored.lastChange, HubConnectionCapability.STATE_ONLINE, authorizedAt) ||
-                  (online && authorizedAt.equals(stored.lastChange))
-            ) {
-               return;
-            }
-            if(hubDao.updateConnectionState(hubId, HubConnectionCapability.STATE_ONLINE, authorizedAt, stored.rawLastChange)) {
-               if(!online) {
-                  logger.warn("Hub [{}] was authorized but stored as [{}], setting ONLINE", hubId, stored.state);
-                  broadcastOnline(hubAddress, authorized, authorizedAt);
-               }
-               return;
-            }
-            // another writer changed it since the read; check again against the new value
+         HubConnectionState.Online result = HubConnectionState.ensureOnline(hubDao, hubId, authorized.getTimestamp(), true);
+         switch(result.outcome) {
+         case REPAIRED:
+            logger.warn("Hub [{}] was authorized but stored as [{}], setting ONLINE", hubId, result.stored.state);
+            broadcastOnline(hubAddress, authorized, result.changes);
+            break;
+         case CONTENDED:
+            logger.warn("Unable to confirm hub [{}] ONLINE after it was authorized, its state kept changing", hubId);
+            break;
+         default:
+            break;
          }
-         logger.warn("Unable to confirm hub [{}] ONLINE after it was authorized, its state kept changing", hubId);
       }
       catch(Exception e) {
          logger.warn("Unable to confirm hub [{}] ONLINE after it was authorized", hubId, e);
       }
    }
 
-   private void broadcastOnline(HubServiceAddress hubAddress, PlatformMessage authorized, Date authorizedAt) {
+   private void broadcastOnline(HubServiceAddress hubAddress, PlatformMessage authorized, Map<String, Object> changes) {
       PlatformMessage valueChange =
             PlatformMessage
-               .buildBroadcast(
-                     MessageBody.buildMessage(
-                           Capability.EVENT_VALUE_CHANGE,
-                           ImmutableMap.of(
-                                 HubConnectionCapability.ATTR_STATE, HubConnectionCapability.STATE_ONLINE,
-                                 HubConnectionCapability.ATTR_LASTCHANGE, authorizedAt
-                           )
-                     ),
-                     hubAddress
-               )
+               .buildBroadcast(MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, changes), hubAddress)
                .withPlaceId(authorized.getPlaceId())
                .withPopulation(populationCacheMgr.getPopulationByPlaceId(authorized.getPlaceId()))
                .create();
       sendPlatformMessage(valueChange);
-   }
-
-   private StoredConnectionState findConnectionState(String hubId) {
-      Map<String, String> stored = hubDao.findConnectionState(hubId);
-      return new StoredConnectionState(stored.get(HubConnectionCapability.ATTR_STATE), stored.get(HubConnectionCapability.ATTR_LASTCHANGE));
-   }
-
-   private static final class StoredConnectionState {
-      final String state;
-      final Date lastChange;
-      // compared against as-is by the conditional write
-      final String rawLastChange;
-
-      StoredConnectionState(String rawState, String rawLastChange) {
-         this.state = rawState != null ? JSON.fromJson(rawState, String.class) : null;
-         this.lastChange = rawLastChange != null ? (Date) HubConnectionCapability.TYPE_LASTCHANGE.coerce(JSON.fromJson(rawLastChange, Object.class)) : null;
-         this.rawLastChange = rawLastChange;
-      }
-
-      boolean matches(String incomingState, Object incomingLastChange) {
-         return
-               lastChange != null &&
-               Objects.equals(state, incomingState) &&
-               lastChange.equals(HubConnectionCapability.TYPE_LASTCHANGE.coerce(incomingLastChange));
-      }
-   }
-
-   /**
-    * A connection state is stale if it changed before the stored one. On a fast
-    * reconnect HANDSHAKE and ONLINE can share a millisecond, so on a tie the
-    * stored state wins over an incoming HANDSHAKE.
-    */
-   static boolean isStaleConnectionState(Object storedState, Object storedLastChange, Object incomingState, Object incomingLastChange) {
-      Date stored = (Date) HubConnectionCapability.TYPE_LASTCHANGE.coerce(storedLastChange);
-      Date incoming = (Date) HubConnectionCapability.TYPE_LASTCHANGE.coerce(incomingLastChange);
-      if(stored == null || incoming == null) {
-         return false;
-      }
-      if(incoming.before(stored)) {
-         return true;
-      }
-      return
-            incoming.equals(stored) &&
-            HubConnectionCapability.STATE_HANDSHAKE.equals(incomingState) &&
-            !HubConnectionCapability.STATE_HANDSHAKE.equals(storedState);
    }
 
    private void onReport(HubServiceAddress hubAddress, MessageBody value) {

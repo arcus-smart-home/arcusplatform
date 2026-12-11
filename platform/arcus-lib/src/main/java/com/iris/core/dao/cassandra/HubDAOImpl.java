@@ -183,6 +183,8 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private PreparedStatement findAttributes;
    private PreparedStatement updateConnectionState;
    private PreparedStatement updateConnectionStateIfExists;
+   private PreparedStatement connectedAsOf;
+   private PreparedStatement connectedAsOfIfExists;
 
    private final PreparedStatement listPaged;
 
@@ -249,7 +251,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       findAttributes =
             CassandraQueryBuilder
                .select(TABLE)
-               .addColumns(ATTRIBUTES_COLUMN)
+               .addColumns(ATTRIBUTES_COLUMN, HubEntityColumns.STATE)
                .addWhereColumnEquals(HubEntityColumns.ID)
                .prepare(session);
 
@@ -269,6 +271,32 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
             CassandraQueryBuilder
                .update(TABLE)
                .addColumns(
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
+                     BaseEntityColumns.MODIFIED
+               )
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .ifExists()
+               .prepare(session);
+
+      connectedAsOf =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumns(
+                     HubEntityColumns.STATE,
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
+                     String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
+                     BaseEntityColumns.MODIFIED
+               )
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .ifClause(String.format("%s['%s'] = ?", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE))
+               .prepare(session);
+
+      connectedAsOfIfExists =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumns(
+                     HubEntityColumns.STATE,
                      String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_STATE),
                      String.format("%s['%s']", ATTRIBUTES_COLUMN, HubConnectionCapability.ATTR_LASTCHANGE),
                      BaseEntityColumns.MODIFIED
@@ -447,7 +475,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public Map<String, Object> connected(String hubId) {
       Date ts = new Date();
-      BoundStatement bs = connected.bind(HubCapability.STATE_NORMAL, JSON.toJson(HubConnectionCapability.STATE_ONLINE), JSON.toJson(ts), ts.toInstant(), hubId);
+      BoundStatement bs = connectionStateWrite(connected.bind(HubCapability.STATE_NORMAL, JSON.toJson(HubConnectionCapability.STATE_ONLINE), JSON.toJson(ts), ts.toInstant(), hubId));
       Address hubAddress = Address.hubService(hubId, HubCapability.NAMESPACE);
       try(Context ctx = connectedTimer.time()) {
          ResultSet rs = session.execute(bs);
@@ -476,11 +504,19 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
          // serial, so a conditional write from another instance is visible and the
          // caller's condition on lastchange isn't checked against a stale value
          Row row = session.execute(findAttributes.bind(hubId).setConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL)).one();
-         Map<String, String> attributes = row != null ? row.getMap(ATTRIBUTES_COLUMN, String.class, String.class) : null;
-         if(attributes == null) {
+         if(row == null) {
             return ImmutableMap.of();
          }
          Map<String, String> state = new HashMap<>();
+         String hubState = row.getString(HubEntityColumns.STATE);
+         if(hubState != null) {
+            // a column, not an attribute; as JSON to match the attributes
+            state.put(HubCapability.ATTR_STATE, JSON.toJson(hubState));
+         }
+         Map<String, String> attributes = row.getMap(ATTRIBUTES_COLUMN, String.class, String.class);
+         if(attributes == null) {
+            return state;
+         }
          for(String name: new String[] { HubConnectionCapability.ATTR_STATE, HubConnectionCapability.ATTR_LASTCHANGE }) {
             if(attributes.get(name) != null) {
                state.put(name, attributes.get(name));
@@ -493,7 +529,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public Map<String, Object> disconnected(String hubId) {
       Date ts = new Date();
-      BoundStatement bs = disconnected.bind(HubCapability.STATE_DOWN, JSON.toJson(HubConnectionCapability.STATE_OFFLINE), JSON.toJson(ts), ts.toInstant(), hubId);
+      BoundStatement bs = connectionStateWrite(disconnected.bind(HubCapability.STATE_DOWN, JSON.toJson(HubConnectionCapability.STATE_OFFLINE), JSON.toJson(ts), ts.toInstant(), hubId));
       try(Context ctx = disconnectedTimer.time()) {
          ResultSet rs = session.execute(bs);
          if( !rs.wasApplied() ) {
@@ -555,12 +591,48 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public boolean updateConnectionState(String hubId, String state, Object lastChange, String expectedLastChange) {
       Date ts = new Date();
-      BoundStatement bs = expectedLastChange != null
+      BoundStatement bs = connectionStateWrite(expectedLastChange != null
             ? updateConnectionState.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId, expectedLastChange)
-            : updateConnectionStateIfExists.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId);
+            : updateConnectionStateIfExists.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId));
       try(Context ctx = updateConnectionStateTimer.time()) {
          return session.execute(bs).wasApplied();
       }
+   }
+
+   @Override
+   public boolean connectedAsOf(String hubId, Object lastChange, String expectedLastChange) {
+      Date ts = new Date();
+      String online = JSON.toJson(HubConnectionCapability.STATE_ONLINE);
+      BoundStatement bs = connectionStateWrite(expectedLastChange != null
+            ? connectedAsOf.bind(HubCapability.STATE_NORMAL, online, JSON.toJson(lastChange), ts.toInstant(), hubId, expectedLastChange)
+            : connectedAsOfIfExists.bind(HubCapability.STATE_NORMAL, online, JSON.toJson(lastChange), ts.toInstant(), hubId));
+      try(Context ctx = updateConnectionStateTimer.time()) {
+         return session.execute(bs).wasApplied();
+      }
+   }
+
+   /**
+    * Runs a conditional write of a hub's connection state at LOCAL_SERIAL, so the Paxos
+    * round needs a quorum of this datacenter only, not of every datacenter.
+    * <p>
+    * Every other conditional write on the platform runs at the driver's default, SERIAL,
+    * and should stay there: logins, passkeys, handoff tokens, id sequences and cluster
+    * member claims rely on a value being claimed once across all datacenters. SERIAL
+    * can't be served while too many replicas in the other datacenters are unreachable,
+    * though, and a hub that connected during that time stayed marked offline until it
+    * reconnected.
+    * <p>
+    * Hub connection state doesn't need the cross-datacenter guarantee. A hub has one
+    * connection, so in practice one writer, and the state corrects itself on the next
+    * heartbeat check or reconnect. Two datacenters racing on the same hub cost at worst
+    * a stale flag until then. {@link #findConnectionState(String)} reads at LOCAL_SERIAL
+    * for the same reason.
+    * <p>
+    * Driver statements are immutable: setSerialConsistencyLevel returns a new statement,
+    * so execute the one this returns, not the one passed in.
+    */
+   private static BoundStatement connectionStateWrite(BoundStatement statement) {
+      return statement.setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
    }
 
    @Override

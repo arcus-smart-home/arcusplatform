@@ -26,6 +26,7 @@ import java.util.function.Function;
 
 import org.easymock.EasyMock;
 
+import com.datastax.oss.driver.api.core.ConsistencyLevel;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchableStatement;
@@ -41,19 +42,26 @@ import com.datastax.oss.driver.api.core.cql.Statement;
  */
 final class RecordingCqlSession {
 
-   /** A prepared query and the values bound to it. */
+   /** A prepared query, the values bound to it and the serial consistency set on it. */
    static final class Bound {
       final String query;
       final List<Object> values;
+      /** null unless the statement executed had one set: the driver's default applies. */
+      final ConsistencyLevel serialConsistency;
 
       Bound(String query, List<Object> values) {
+         this(query, values, null);
+      }
+
+      Bound(String query, List<Object> values, ConsistencyLevel serialConsistency) {
          this.query = query;
          this.values = values;
+         this.serialConsistency = serialConsistency;
       }
 
       @Override
       public String toString() {
-         return query + " " + values;
+         return query + " " + values + (serialConsistency == null ? "" : " serial=" + serialConsistency);
       }
    }
 
@@ -106,8 +114,15 @@ final class RecordingCqlSession {
          if (method.getDeclaringClass() == Recorded.class) {
             return bound;
          }
+         if (method.getName().equals("setSerialConsistencyLevel")) {
+            // as in the driver, the statement it's called on is left unchanged
+            return bound(new Bound(bound.query, bound.values, (ConsistencyLevel) args[0]));
+         }
+         if (method.getName().equals("getSerialConsistencyLevel")) {
+            return bound.serialConsistency;
+         }
          if (method.getReturnType().isInstance(self)) {
-            // setters return a changed copy
+            // the other setters return a changed copy, which isn't recorded
             return self;
          }
          return zero(method);

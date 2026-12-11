@@ -100,53 +100,72 @@ public class HubSessionRegistry extends DefaultSessionRegistryImpl {
 
    public void heartbeat() {
       try(Timer.Context timer = heartbeatTimer.time()) {
-         Map<PlatformPartition, Set<String>> connectedHubs = new LinkedHashMap<>(2 * partitionsPerHeartbeat);
+         Map<PlatformPartition, Batch> connectedHubs = new LinkedHashMap<>(2 * partitionsPerHeartbeat);
          int offset = nextHeartbeatPartition.getAndAdd(partitionsPerHeartbeat);
          for(int i=0; i<partitionsPerHeartbeat; i++) {
             connectedHubs.put(
                   partitioner.getPartitionById(Math.floorMod(offset + i, partitioner.getPartitionCount())),
-                  new HashSet<>()
+                  new Batch()
             );
          }
          for(Session session: getSessions()) {
             HubSession hs = (HubSession) session;
-            accumulate(hs.getPartition(), hs.getHubId(), connectedHubs);
+            accumulate(hs.getPartition(), hs.getHubId(), hs.getState() == HubSession.State.AUTHORIZED, connectedHubs);
          }
          flush(connectedHubs);
       }
    }
 
-   private void accumulate(@Nullable PlatformPartition partition, String hubId, Map<PlatformPartition, Set<String>> connectedHubs) {
+   private void accumulate(@Nullable PlatformPartition partition, String hubId, boolean authorized, Map<PlatformPartition, Batch> connectedHubs) {
       if(partition == null) {
          return;
       }
 
-      Set<String> hubIds = connectedHubs.get(partition);
-      if(hubIds == null) {
+      Batch batch = connectedHubs.get(partition);
+      if(batch == null) {
          // this partition isn't being collected on this iteration
          return;
       }
 
-      hubIds.add(hubId);
-      if(hubIds.size() > batchSize) {
-         connectedHubs.put(partition, new HashSet<>());
-         sendUpdate(partition, hubIds);
+      batch.add(hubId, authorized);
+      if(batch.connected.size() > batchSize) {
+         connectedHubs.put(partition, new Batch());
+         sendUpdate(partition, batch);
       }
    }
 
-   private void flush(Map<PlatformPartition, Set<String>> connectedHubs) {
-      for(Map.Entry<PlatformPartition, Set<String>> partitionAndHubs: connectedHubs.entrySet()) {
-         if(!partitionAndHubs.getValue().isEmpty()) {
+   private void flush(Map<PlatformPartition, Batch> connectedHubs) {
+      for(Map.Entry<PlatformPartition, Batch> partitionAndHubs: connectedHubs.entrySet()) {
+         if(!partitionAndHubs.getValue().connected.isEmpty()) {
             sendUpdate(partitionAndHubs.getKey(), partitionAndHubs.getValue());
          }
       }
    }
 
-   private void sendUpdate(PlatformPartition partition, Set<String> hubIds) {
+   /**
+    * The hubs of one heartbeat message. A hub goes into both sets at once and the
+    * sets are sent and replaced together, so an authorized hub is always among the
+    * connected hubs of the same message.
+    */
+   private static final class Batch {
+      final Set<String> connected = new HashSet<>();
+      final Set<String> authorized = new HashSet<>();
+
+      void add(String hubId, boolean isAuthorized) {
+         connected.add(hubId);
+         if(isAuthorized) {
+            authorized.add(hubId);
+         }
+      }
+   }
+
+   private void sendUpdate(PlatformPartition partition, Batch batch) {
       MessageBody payload =
             HeartbeatMessage
                .builder()
-               .withConnectedHubIds(hubIds)
+               .withConnectedHubIds(batch.connected)
+               // lets platform-services repair an authorized hub that isn't stored as ONLINE
+               .withAuthorizedHubIds(batch.authorized)
                .build();
       PlatformMessage message =
             PlatformMessage
