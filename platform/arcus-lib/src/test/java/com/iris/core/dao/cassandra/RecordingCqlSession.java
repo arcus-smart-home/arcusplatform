@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.easymock.EasyMock;
@@ -33,6 +34,7 @@ import com.datastax.oss.driver.api.core.cql.BoundStatement;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
+import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
 
 /**
@@ -85,6 +87,14 @@ final class RecordingCqlSession {
       EasyMock.expect(result.all()).andReturn(rows).anyTimes();
       EasyMock.expect(result.iterator()).andAnswer(rows::iterator).anyTimes();
       EasyMock.expect(result.one()).andAnswer(() -> rows.isEmpty() ? null : rows.get(0)).anyTimes();
+      // a default method, which the mock would otherwise answer by doing nothing
+      result.forEach(EasyMock.anyObject());
+      EasyMock.expectLastCall().andAnswer(() -> {
+         @SuppressWarnings("unchecked")
+         Consumer<? super Row> action = (Consumer<? super Row>) EasyMock.getCurrentArguments()[0];
+         rows.forEach(action);
+         return null;
+      }).anyTimes();
       EasyMock.replay(result);
       return result;
    }
@@ -120,6 +130,11 @@ final class RecordingCqlSession {
          for (BatchableStatement<?> child : (BatchStatement) statement) {
             statements.add(((Recorded) child).recorded());
          }
+      }
+      else if (statement instanceof SimpleStatement) {
+         // built with the query builder rather than prepared
+         SimpleStatement simple = (SimpleStatement) statement;
+         statements.add(new Bound(simple.getQuery(), simple.getPositionalValues()));
       }
       else {
          statements.add(((Recorded) statement).recorded());

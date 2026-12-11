@@ -225,6 +225,52 @@ public class InvitationDAOImplTest {
       assertNull(dao.find("abc123"));
    }
 
+   @Test
+   public void testListsSkipWhatOutlivedAnInvitation() {
+      // an unclaim restores inviteeId with a TTL a day past the invitation's, so when the rest of
+      // the row expires, a row with only that, and no accepted or rejected, can still be read
+      Row pending = invitationRow("abc123");
+      Row fragment = EasyMock.createNiceMock(Row.class);
+      EasyMock.expect(fragment.isNull(EasyMock.anyString())).andReturn(true).anyTimes();
+      EasyMock.replay(fragment);
+      cassandra.results = bound -> {
+         if(bound.query.contains("invitation_place_idx") || bound.query.contains("invitation_person_idx")) {
+            return RecordingCqlSession.result(true, Arrays.asList(codeRow("abc123"), codeRow("gone11")));
+         }
+         if(bound.query.contains(" IN ")) {
+            return RecordingCqlSession.result(true, Arrays.asList(pending, fragment));
+         }
+         return RecordingCqlSession.result(true, Collections.emptyList());
+      };
+
+      List<Invitation> forPlace = dao.listForPlace(placeId);
+      List<Invitation> forInvitee = dao.pendingForInvitee(UUID.randomUUID());
+
+      assertEquals(Arrays.asList("abc123"), Arrays.asList(forPlace.stream().map(Invitation::getCode).toArray()));
+      assertEquals(Arrays.asList("abc123"), Arrays.asList(forInvitee.stream().map(Invitation::getCode).toArray()));
+   }
+
+   private static Row codeRow(String code) {
+      Row row = EasyMock.createNiceMock(Row.class);
+      EasyMock.expect(row.getString("code")).andReturn(code).anyTimes();
+      EasyMock.replay(row);
+      return row;
+   }
+
+   private Row invitationRow(String code) {
+      Row row = EasyMock.createNiceMock(Row.class);
+      // pending, with the columns build() needs
+      EasyMock.expect(row.isNull("accepted")).andReturn(true).anyTimes();
+      EasyMock.expect(row.isNull("rejected")).andReturn(true).anyTimes();
+      EasyMock.expect(row.isNull("created")).andReturn(true).anyTimes();
+      EasyMock.expect(row.getString("code")).andReturn(code).anyTimes();
+      EasyMock.expect(row.getUuid("placeId")).andReturn(placeId).anyTimes();
+      EasyMock.expect(row.getUuid("invitorId")).andReturn(UUID.fromString(invite.getInvitorId())).anyTimes();
+      EasyMock.expect(row.getUuid("placeOwnerId")).andReturn(UUID.fromString(invite.getPlaceOwnerId())).anyTimes();
+      EasyMock.replay(row);
+      return row;
+   }
+
    private Bound write(String condition) {
       return cassandra.executed.stream()
             .flatMap(List::stream)
