@@ -70,11 +70,7 @@ public class ZBOfflineService {
    public void start() {
       scheduler.schedule(new ZBOfflineTask(), ZBConfig.getBaseOfflineCheckPeriodInSecs() * 1000L);
       long currentTime = clock.getAsLong();
-      long wallTime = System.currentTimeMillis();
-      nodes.get().forEach(n -> {
-         n.setLastHeard(n.isOnline() ? currentTime : 0L);
-         n.setLastCall(n.isOnline() ? wallTime : 0L);
-      });
+      nodes.get().forEach(n -> n.setLastHeard(n.isOnline() ? currentTime : 0L));
    }
 
    private void addToOfflineCheckQueue(ZBNode n) {
