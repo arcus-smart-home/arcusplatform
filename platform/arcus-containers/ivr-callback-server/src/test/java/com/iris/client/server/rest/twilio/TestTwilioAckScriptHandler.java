@@ -150,8 +150,7 @@ public class TestTwilioAckScriptHandler extends IrisMockTestCase  {
 
       // the failure is logged with the path and parameter names, not the parameters or the signature
       String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
-      assertTrue(logged, logged.contains("https://somehost/ivr/script?script=<redacted>&"));
-      assertTrue(logged, logged.contains("&personId=<redacted>&"));
+      assertTrue(logged, logged.contains("https://somehost/ivr/script?script=test&step=submitAck&Digits=<redacted>&personId=<redacted>&"));
       assertFalse(logged, logged.contains(personID.toString()));
       assertFalse(logged, logged.contains(placeId.toString()));
       assertFalse(logged, logged.contains(sig));

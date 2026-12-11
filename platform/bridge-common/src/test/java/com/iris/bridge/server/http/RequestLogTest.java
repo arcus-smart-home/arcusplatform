@@ -44,6 +44,29 @@ public class RequestLogTest {
    }
 
    @Test
+   public void testSafeParameterValuesAreShown() {
+      assertEquals("/client?v=2.14.0", RequestLog.uri("/client?v=2.14.0"));
+      assertEquals("/bounce?os=ios&version=17.1&token=<redacted>", RequestLog.uri("/bounce?os=ios&version=17.1&token=0a1b2c3d4e"));
+      assertEquals("/ivr/script?script=alarm.smoke.triggered&step=submitAck&Digits=<redacted>&personId=<redacted>&_deviceName=<redacted>",
+            RequestLog.uri("/ivr/script?script=alarm.smoke.triggered&step=submitAck&Digits=1234&personId=p2&_deviceName=Porch"));
+      assertEquals("/oauth/authorize?client_id=app&response_type=code&scope=read+write&state=<redacted>&redirect_uri=<redacted>",
+            RequestLog.uri("/oauth/authorize?client_id=app&response_type=code&scope=read+write&state=s1&redirect_uri=https%3A%2F%2Fexample.com"));
+   }
+
+   @Test
+   public void testSafeParametersWithOddValuesAreHidden() {
+      // names match exactly, and only short, plain values print
+      assertEquals("/x?V=<redacted>", RequestLog.uri("/x?V=1"));
+      assertEquals("/x?action=<redacted>", RequestLog.uri("/x?action=<b>"));
+      StringBuilder longValue = new StringBuilder();
+      for(int i = 0; i < 65; i++) {
+         longValue.append('a');
+      }
+      assertEquals("/x?v=<redacted>", RequestLog.uri("/x?v=" + longValue));
+      assertEquals("/x?v=", RequestLog.uri("/x?v="));
+   }
+
+   @Test
    public void testParametersThatCouldBeValuesAreHidden() {
       // a bare parameter, or a name no client would choose, may itself be a secret
       assertEquals("/x?<redacted>", RequestLog.uri("/x?0a1b2c3d4e"));

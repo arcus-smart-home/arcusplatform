@@ -32,7 +32,7 @@ import com.iris.messages.type.EmailRecipient;
 
 public class Notification {
 
-    // how much of a push token the audit keeps
+    // how much of a push token the audit and the log keep
     private static final int PUSH_TOKEN_TAIL = 6;
 
     private final NotificationPriority priority;
@@ -120,9 +120,10 @@ public class Notification {
 
     /**
      * Prints the notification for a log. Parameter values are left out because they carry password reset
-     * tokens, email verification tokens and invitation codes; so are the custom message, the delivery
-     * endpoint (a push token, phone number or email address) and the email recipient. A field that is set
-     * prints as {@value Redaction#REDACTED}.
+     * tokens, email verification tokens and invitation codes; so are the custom message, a phone number or
+     * email address delivery endpoint, and the email recipient. A field that is set prints as
+     * {@value Redaction#REDACTED}. A push token endpoint prints its last few characters, as in the audit,
+     * which is enough to match it to a mobile device.
      */
     @Override
     public String toString() {
@@ -133,7 +134,7 @@ public class Notification {
               + ", messageKey=" + messageKey
               + ", messageParams=" + (messageParams == null ? null : messageParams.keySet())
               + ", customMessage=" + redacted(customMessage)
-              + ", deliveryEndpoint=" + redacted(deliveryEndpoint)
+              + ", deliveryEndpoint=" + (isPushToken(method) ? tail(deliveryEndpoint) : redacted(deliveryEndpoint))
               + ", emailRecipient=" + redacted(emailRecipient)
               + ", deliveryAttempts=" + deliveryAttempts
               + ", txTimestamp=" + txTimestamp
