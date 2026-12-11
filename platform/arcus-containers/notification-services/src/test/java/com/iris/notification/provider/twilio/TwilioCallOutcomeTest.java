@@ -158,4 +158,14 @@ public class TwilioCallOutcomeTest {
       assertEquals(NOT_PLACED, TwilioCallOutcome.of(new IllegalStateException("Connection pool shut down"), false, null));
       assertEquals(NOT_PLACED, TwilioCallOutcome.of(new NullPointerException(), false, null));
    }
+
+   // a proxy that refuses to open the tunnel answers the CONNECT itself; nothing reached Twilio, whatever the status
+   @Test
+   public void aProxysRefusalWasNotPlaced() {
+      ApiException unparsed = new ApiException("Unexpected character", new JsonParseException(null, "Unexpected character"));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(unparsed, false, 502));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(unparsed, false, 504));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(unparsed, false, 500));
+      assertEquals(NOT_PLACED, TwilioCallOutcome.of(unparsed, false, 403));
+   }
 }

@@ -25,15 +25,18 @@ public class TwilioCallException extends Exception {
 
    private final TwilioCallOutcome outcome;
    private final Instant sentAt;
+   private final Instant failedAt;
 
+   /** For a request that was never sent. */
    public TwilioCallException(TwilioCallOutcome outcome, String message, Throwable cause) {
-      this(outcome, message, cause, null);
+      this(outcome, message, cause, null, null);
    }
 
-   public TwilioCallException(TwilioCallOutcome outcome, String message, Throwable cause, Instant sentAt) {
+   public TwilioCallException(TwilioCallOutcome outcome, String message, Throwable cause, Instant sentAt, Instant failedAt) {
       super(message, cause);
       this.outcome = outcome;
       this.sentAt = sentAt;
+      this.failedAt = failedAt;
    }
 
    public TwilioCallOutcome getOutcome() {
@@ -46,5 +49,13 @@ public class TwilioCallException extends Exception {
     */
    public Instant getSentAt() {
       return sentAt;
+   }
+
+   /**
+    * When the request failed: Twilio's answer arrived, or the wait for it ended. Null if it was never sent.
+    * A call the request created was created by then, give or take a little (see {@link TwilioSender#findCall}).
+    */
+   public Instant getFailedAt() {
+      return failedAt;
    }
 }

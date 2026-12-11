@@ -74,8 +74,17 @@ public class TwilioSenderTest {
 
    private static final Header[] HEADERS = { new BasicHeader("Content-Type", "application/json") };
 
+   // an answer from Twilio, or from a load balancer in front of it, so the request was sent
    private static Supplier<Response> respond(int status, String body) {
-      return () -> new Response(body, status, HEADERS);
+      return () -> {
+         SingleAttemptHttpClient.markConnected();
+         return new Response(body, status, HEADERS);
+      };
+   }
+
+   // a proxy refusing to open the tunnel: Apache HttpClient returns its answer to the CONNECT, and nothing was sent
+   private static Supplier<Response> proxyRefuses(int status) {
+      return () -> new Response("<html><body>Refused</body></html>", status, HEADERS);
    }
 
    private static Supplier<Response> twilioError(int status, int code) {
@@ -104,10 +113,14 @@ public class TwilioSenderTest {
    }
 
    private TwilioSender sender(Supplier<Response> answer, String callbackUrl) {
+      return sender(answer, callbackUrl, "+15555550100");
+   }
+
+   private TwilioSender sender(Supplier<Response> answer, String callbackUrl, String from) {
       transport = new ScriptedTransport(answer);
       TwilioSender sender = new TwilioSender("ACtest", "authtest", transport);
       Guice.createInjector(binder -> {
-         binder.bindConstant().annotatedWith(Names.named("twilio.account.from")).to("+15555550100");
+         binder.bindConstant().annotatedWith(Names.named("twilio.account.from")).to(from);
          binder.bindConstant().annotatedWith(Names.named("twilio.callback.serverurl")).to(callbackUrl);
       }).injectMembers(sender);
       return sender;
@@ -175,6 +188,16 @@ public class TwilioSenderTest {
    }
 
    @Test
+   public void aProxysRefusalWasNotPlaced() {
+      for(int status : new int[] { 500, 502, 504, 403 }) {
+         TwilioCallException e = failure(proxyRefuses(status));
+         assertEquals("HTTP " + status, TwilioCallOutcome.NOT_PLACED, e.getOutcome());
+         assertEquals("the proxy refused the tunnel to Twilio with HTTP " + status, e.getMessage());
+         assertEquals(1, transport.requests);
+      }
+   }
+
+   @Test
    public void rateLimitedWasNotPlaced() {
       assertEquals(TwilioCallOutcome.NOT_PLACED, failure(twilioError(429, 20429)).getOutcome());
    }
@@ -201,7 +224,10 @@ public class TwilioSenderTest {
       // the call log is searched from here
       assertNotNull(e.getSentAt());
       assertFalse(e.getSentAt().isBefore(before));
-      assertFalse(e.getSentAt().isAfter(Instant.now()));
+      // to just after here
+      assertNotNull(e.getFailedAt());
+      assertFalse(e.getFailedAt().isBefore(e.getSentAt()));
+      assertFalse(e.getFailedAt().isAfter(Instant.now()));
    }
 
    @Test
@@ -217,6 +243,7 @@ public class TwilioSenderTest {
    }
 
    private static final Instant SENT_AT = Instant.parse("2026-12-11T10:00:00.400Z");
+   private static final Instant FAILED_AT = Instant.parse("2026-12-11T10:00:01.300Z");
 
    private static Supplier<Response> calls(String... dateCreated) {
       StringBuilder calls = new StringBuilder();
@@ -232,7 +259,7 @@ public class TwilioSenderTest {
    public void theCallLogIsSearchedByNumbersAndStartTime() {
       TwilioSender sender = sender(calls());
 
-      assertNull(sender.findCallSince(recipient(), SENT_AT));
+      assertNull(sender.findCall(recipient(), SENT_AT, FAILED_AT));
 
       assertEquals(1, transport.requests);
       Request request = transport.lastRequest;
@@ -246,23 +273,64 @@ public class TwilioSenderTest {
 
    @Test
    public void aCallCreatedSinceTheRequestIsFound() {
-      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:01 +0000")).findCallSince(recipient(), SENT_AT));
+      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:01 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
       // created in the same second, which Twilio truncates
-      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:00 +0000")).findCallSince(recipient(), SENT_AT));
+      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:00 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
    }
 
    @Test
    public void anOlderCallIsNotTakenForThisOne() {
-      assertNull(sender(calls("Fri, 11 Dec 2026 09:59:59 +0000")).findCallSince(recipient(), SENT_AT));
+      assertNull(sender(calls("Fri, 11 Dec 2026 09:59:59 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
       assertEquals("CA00000000000000000000000000000001",
-            sender(calls("Fri, 11 Dec 2026 09:59:30 +0000", "Fri, 11 Dec 2026 10:00:02 +0000")).findCallSince(recipient(), SENT_AT));
+            sender(calls("Fri, 11 Dec 2026 09:59:30 +0000", "Fri, 11 Dec 2026 10:00:02 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   // two seconds after the failure, to the second: 10:00:03.300
+   @Test
+   public void aCallCreatedJustAfterTheFailureIsFound() {
+      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:03 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   // such as another alarm at the same place calling the same person moments later
+   @Test
+   public void aLaterCallIsNotTakenForThisOne() {
+      assertNull(sender(calls("Fri, 11 Dec 2026 10:00:04 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
+      assertEquals("CA00000000000000000000000000000001",
+            sender(calls("Fri, 11 Dec 2026 10:00:09 +0000", "Fri, 11 Dec 2026 10:00:01 +0000")).findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   // Arcus keeps numbers as (555) 555-0100; Twilio lists the call under +15555550100
+   @Test
+   public void theCallLogIsSearchedByTheNumbersTwilioListsCallsUnder() {
+      TwilioSender sender = sender(calls(), "https://callback.invalid", "(555) 555-0100");
+      Person person = new Person();
+      person.setMobileNumber("(555) 555-0199");
+
+      assertNull(sender.findCall(person, SENT_AT, FAILED_AT));
+
+      assertEquals(List.of(NUMBER), transport.lastRequest.getQueryParams().get("To"));
+      assertEquals(List.of("+15555550100"), transport.lastRequest.getQueryParams().get("From"));
+   }
+
+   @Test
+   public void numbersAreListedInE164Form() {
+      assertEquals("+15555550199", TwilioSender.listedForm("(555) 555-0199"));
+      assertEquals("+15555550199", TwilioSender.listedForm("555-555-0199"));
+      assertEquals("+15555550199", TwilioSender.listedForm("15555550199"));
+      assertEquals("+15555550199", TwilioSender.listedForm("+15555550199"));
+      assertEquals("+15555550199", TwilioSender.listedForm("+1(555) 555-0199"));
+      // not a North American number, so left as it is
+      assertEquals("+442079460958", TwilioSender.listedForm("+442079460958"));
+      assertEquals("+3912345678", TwilioSender.listedForm("+3912345678"));
+      assertEquals("12345", TwilioSender.listedForm("12345"));
+      assertNull(TwilioSender.listedForm(null));
    }
 
    @Test
    public void aFailedSearchThrows() {
       TwilioSender sender = sender(twilioError(500, 20500));
       try {
-         sender.findCallSince(recipient(), SENT_AT);
+         sender.findCall(recipient(), SENT_AT, FAILED_AT);
          fail("expected the search to fail");
       }
       catch(ApiException expected) {
@@ -278,11 +346,14 @@ public class TwilioSenderTest {
    // the SDK can throw anything once Twilio has answered; the call still exists
    @Test
    public void anyFailureAfterAnAcceptedAnswerIsAmbiguous() {
-      Supplier<Response> accepted = () -> new Response("{}", 201, HEADERS) {
-         @Override
-         public InputStream getStream() {
-            throw new IllegalStateException("stream already consumed");
-         }
+      Supplier<Response> accepted = () -> {
+         SingleAttemptHttpClient.markConnected();
+         return new Response("{}", 201, HEADERS) {
+            @Override
+            public InputStream getStream() {
+               throw new IllegalStateException("stream already consumed");
+            }
+         };
       };
       assertEquals(TwilioCallOutcome.AMBIGUOUS, failure(accepted).getOutcome());
       assertEquals(1, transport.requests);

@@ -32,7 +32,8 @@ public enum TwilioCallOutcome {
 
    /**
     * No call was created and trying again may work: the request never reached Twilio because no connection
-    * was made, or Twilio refused it before acting on it (a 4xx, a 429 rate limit or a 503).
+    * was made (a proxy refusing the tunnel included, whatever its status), or Twilio refused it before acting
+    * on it (a 4xx, a 429 rate limit or a 503).
     */
    NOT_PLACED,
 
@@ -105,9 +106,17 @@ public enum TwilioCallOutcome {
     * @param error what was thrown
     * @param connected whether a connection to Twilio was made and the request was about to be written, as
     *        {@link SingleAttemptHttpClient#wasConnected()} reports it
-    * @param status the HTTP status Twilio answered with, or null if no answer arrived
+    * @param status the HTTP status of the answer, or null if no answer arrived; without a connection, the
+    *        status of a proxy's refusal to open the tunnel
     */
    public static TwilioCallOutcome of(Throwable error, boolean connected, Integer status) {
+      if(!connected) {
+         // Nothing was written to Twilio, whatever the exception: through the production proxy a TLS handshake
+         // that times out in the tunnel, or a CONNECT answered too slowly, is a plain SocketTimeoutException,
+         // just like a read timeout after sending. A status here is the proxy's own answer to a CONNECT it
+         // refused, such as a 502, which Apache HttpClient hands back as the response; it is not Twilio's.
+         return NOT_PLACED;
+      }
       if(status != null) {
          if(status >= 200 && status < 300) {
             // Twilio created the call; reading its answer is what failed
@@ -136,10 +145,8 @@ public enum TwilioCallOutcome {
          // 500, 502, 504: the request reached Twilio and may have created the call before it failed.
          return AMBIGUOUS;
       }
-      // No answer. Before the connection was made nothing was written, whatever the exception: through the
-      // production proxy a TLS handshake that times out in the tunnel, or a CONNECT answered too slowly, is a
-      // plain SocketTimeoutException, just like a read timeout after sending. After it, the request may have
-      // reached Twilio: a read timeout, a reset or a NoHttpResponseException.
-      return connected ? AMBIGUOUS : NOT_PLACED;
+      // No answer after the connection was made: the request may have reached Twilio. A read timeout, a reset
+      // or a NoHttpResponseException.
+      return AMBIGUOUS;
    }
 }

@@ -199,13 +199,13 @@ public class IVRProviderTest {
        Notification call = notification(NotificationPriority.HIGH);
        long before = counter(IVRProvider.AMBIGUOUS_COUNTER);
        long critical = counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER);
-       Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT));
+       Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT, FAILED_AT));
 
        ivr.notifyCustomer(call);
 
        Mockito.verify(responder).handleError(Mockito.eq(call), Mockito.eq(false), Mockito.anyString());
        Mockito.verify(responder, Mockito.never()).handleHandOff(call);
-       Mockito.verify(twilioSender, Mockito.never()).findCallSince(Mockito.any(), Mockito.any());
+       Mockito.verify(twilioSender, Mockito.never()).findCall(Mockito.any(), Mockito.any(), Mockito.any());
        assertEquals(before + 1, counter(IVRProvider.AMBIGUOUS_COUNTER));
        assertEquals(critical, counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER));
     }
@@ -224,7 +224,7 @@ public class IVRProviderTest {
        assertEquals(ambiguous + 1, counter(IVRProvider.AMBIGUOUS_COUNTER));
        assertEquals(ambiguousCritical + 1, counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER));
        // nothing is looked up or recorded until the retry processor asks
-       Mockito.verify(twilioSender, Mockito.never()).findCallSince(Mockito.any(), Mockito.any());
+       Mockito.verify(twilioSender, Mockito.never()).findCall(Mockito.any(), Mockito.any(), Mockito.any());
        Mockito.verify(responder, Mockito.never()).handleError(Mockito.any(), Mockito.anyBoolean(), Mockito.anyString());
     }
 
@@ -233,7 +233,7 @@ public class IVRProviderTest {
        Notification alarm = notification(NotificationPriority.CRITICAL);
        long placed = counter(IVRProvider.VERIFIED_PLACED_COUNTER);
        UnconfirmedDispatchException e = unconfirmed(alarm);
-       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenReturn("CA00000000000000000000000000000001");
+       Mockito.when(twilioSender.findCall(person, SENT_AT, FAILED_AT)).thenReturn("CA00000000000000000000000000000001");
 
        assertTrue(e.wasDelivered());
 
@@ -246,7 +246,7 @@ public class IVRProviderTest {
        Notification alarm = notification(NotificationPriority.CRITICAL);
        long notPlaced = counter(IVRProvider.VERIFIED_NOT_PLACED_COUNTER);
        UnconfirmedDispatchException e = unconfirmed(alarm);
-       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenReturn(null);
+       Mockito.when(twilioSender.findCall(person, SENT_AT, FAILED_AT)).thenReturn(null);
 
        assertFalse(e.wasDelivered());
 
@@ -259,7 +259,7 @@ public class IVRProviderTest {
        Notification alarm = notification(NotificationPriority.CRITICAL);
        long failed = counter(IVRProvider.VERIFY_FAILED_COUNTER);
        UnconfirmedDispatchException e = unconfirmed(alarm);
-       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenThrow(new ApiException("Service Unavailable", 20503, null, 503, 503, null, null, null));
+       Mockito.when(twilioSender.findCall(person, SENT_AT, FAILED_AT)).thenThrow(new ApiException("Service Unavailable", 20503, null, 503, 503, null, null, null));
 
        assertFalse(e.wasDelivered());
 
@@ -273,9 +273,10 @@ public class IVRProviderTest {
     }
 
     private static final Instant SENT_AT = Instant.parse("2026-12-11T10:00:00Z");
+    private static final Instant FAILED_AT = Instant.parse("2026-12-11T10:00:15Z");
 
     private UnconfirmedDispatchException unconfirmed(Notification alarm) throws Exception {
-       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT));
+       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT, FAILED_AT));
        try {
           ivr.notifyCustomer(alarm);
           fail("expected an UnconfirmedDispatchException");

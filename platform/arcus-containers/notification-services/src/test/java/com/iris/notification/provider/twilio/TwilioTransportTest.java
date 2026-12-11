@@ -294,6 +294,32 @@ public class TwilioTransportTest {
       }
    }
 
+   // A proxy that will not open the tunnel answers the CONNECT itself, and Apache HttpClient hands that answer
+   // back as the response. The status is the proxy's, and nothing reached Twilio.
+   @Test
+   public void aProxyThatRefusesTheTunnelWasNotPlaced() throws Exception {
+      for(int status : new int[] { 502, 504, 500, 403 }) {
+         List<String> tunnels = new CopyOnWriteArrayList<>();
+         try(RawServer proxy = new RawServer(socket -> {
+            tunnels.add(readRequestLine(socket.getInputStream()));
+            socket.getOutputStream().write(("HTTP/1.1 " + status + " Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            socket.close();
+         })) {
+            SingleAttemptHttpClient attempt = new SingleAttemptHttpClient(TwilioSender.newTransport(TwilioHttpConfig.DEFAULT_CONNECT_TIMEOUT_MS, TwilioHttpConfig.DEFAULT_READ_TIMEOUT_MS, 20, proxy.asProxy()));
+
+            Response response = attempt.reliableRequest(createCall("https://api.twilio.invalid/2010-04-01/Accounts/ACtest/Calls.json"));
+
+            assertEquals(List.of("CONNECT api.twilio.invalid:443 HTTP/1.1"), tunnels);
+            assertEquals(status, response.getStatusCode());
+            assertFalse(attempt.wasConnected());
+            // what CallCreator throws for an error page without a Twilio body
+            assertEquals("HTTP " + status, TwilioCallOutcome.NOT_PLACED,
+                  TwilioCallOutcome.of(new ApiException("Server Error, no content"), attempt.wasConnected(), attempt.getStatus()));
+         }
+      }
+   }
+
    // every connection is busy with another call, so this one never gets one
    @Test
    public void noFreeConnectionWasNotPlaced() throws Exception {

@@ -18,6 +18,7 @@ package com.iris.notification.provider.twilio;
 import static java.lang.String.format;
 
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -42,6 +43,7 @@ import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
+import com.iris.capability.util.PhoneNumbers;
 import com.iris.messages.model.Person;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.provider.ivr.TwilioHelper;
@@ -65,6 +67,13 @@ public class TwilioSender {
    private final static Set<String> MACHINE_DETECTION_VALUES = ImmutableSet.of("Enable", "DetectMessageEnd");
    // far more than the calls one person gets from this service in the time it takes to check
    private final static long CALL_LOOKUP_PAGE_SIZE = 20;
+
+   /**
+    * How long after a request failed a call can be created and still be taken for the one it created: Twilio
+    * dates a call by its own clock, and can finish creating it just after its answer was lost. Kept short,
+    * since any call created within it, another alarm's included, is taken for this one.
+    */
+   static final Duration CREATED_AFTER_FAILURE_LIMIT = Duration.ofSeconds(2);
 
    @Inject @Named("twilio.account.from") private String twilioAccountFrom;
    @Inject @Named("twilio.callback.serverurl") private String twilioCallbackServerUrl;
@@ -181,40 +190,65 @@ public class TwilioSender {
          return call.getSid();
       }
       catch(RuntimeException e) {
-         throw failure(e, attempt, sentAt);
+         throw failure(e, attempt, sentAt, Instant.now());
       }
    }
 
    /**
-    * Asks Twilio for a call it created to the recipient from this service's number at or after
-    * {@code sentAt}. An alarm call whose outcome was unclear is checked this way before it is placed again.
+    * Asks Twilio for a call it created to the recipient from this service's number between {@code sentAt}
+    * and just after {@code failedAt}. An alarm call whose outcome was unclear is checked this way before it
+    * is placed again.
     *
     * <p>The list is filtered by To, From and a start time no earlier than the send time, so one short page
-    * holds every candidate. Each call's creation time is then compared with the send time, to the second,
-    * since that is all Twilio gives: a call created before the request was sent cannot be the one it
-    * created. A call to the same person from another notification created in the same second would be
-    * taken for this one, which is unlikely enough to accept. A call still queued, with no start time yet,
-    * is not listed and so is placed again; after the wait that is rare, and for an alarm a second call is
-    * better than a missed one.
+    * holds every candidate. A call's creation time, which Twilio gives to the second, must then fall between
+    * the second the request was sent in and {@link #CREATED_AFTER_FAILURE_LIMIT} after it failed: a call
+    * created before the request was sent cannot be the one it created, and one created well after the
+    * failure belongs to another notification, such as a second alarm at the same place calling the same
+    * person moments later. A call to the same person from another notification created inside that window
+    * would still be taken for this one. A call Twilio dates after the window, or one still queued with no
+    * start time (which the start time filter leaves out), is not found, so the alarm call is placed again:
+    * a second call is better than a missed one.
+    *
+    * <p>Arcus keeps a person's number as (555) 555-0100. Twilio accepts that form when a call is placed but
+    * lists the call under +15555550100, so the numbers are searched for in that form ({@link #listedForm}).
     *
     * @return the SID of a matching call, or null if there is none
     * @throws RuntimeException if Twilio could not be asked or its answer could not be read
     */
-   public String findCallSince(Person recipient, Instant sentAt) {
+   public String findCall(Person recipient, Instant sentAt, Instant failedAt) {
       Instant since = sentAt.truncatedTo(ChronoUnit.SECONDS);
+      Instant until = failedAt.plus(CREATED_AFTER_FAILURE_LIMIT);
       Page<Call> page = Call.reader()
-            .setTo(new PhoneNumber(recipient.getMobileNumber()))
-            .setFrom(new PhoneNumber(twilioAccountFrom))
+            .setTo(new PhoneNumber(listedForm(recipient.getMobileNumber())))
+            .setFrom(new PhoneNumber(listedForm(twilioAccountFrom)))
             .setStartTimeAfter(ZonedDateTime.ofInstant(since, ZoneOffset.UTC))
             .setPageSize(CALL_LOOKUP_PAGE_SIZE)
             .firstPage(client(new SingleAttemptHttpClient(transport)));
       for(Call call : page.getRecords()) {
          ZonedDateTime created = call.getDateCreated();
-         if(created != null && !created.toInstant().isBefore(since)) {
+         if(created != null && !created.toInstant().isBefore(since) && !created.toInstant().isAfter(until)) {
             return call.getSid();
          }
       }
       return null;
+   }
+
+   /**
+    * The E.164 form Twilio lists a North American number under: +15555550100 for (555) 555-0100, which is
+    * how Arcus keeps a person's number, or for 555-555-0100 or 15555550100. Any other number is returned as
+    * it is.
+    */
+   static String listedForm(String number) {
+      if(number == null || (number.trim().startsWith("+") && !number.trim().startsWith("+1"))) {
+         return number;
+      }
+      try {
+         com.iris.capability.util.PhoneNumber phone = PhoneNumbers.fromString(number);
+         return phone == null ? number : "+" + phone.getCountryCode() + phone.getAreaCode() + phone.getNumber();
+      }
+      catch(IllegalArgumentException e) {
+         return number;
+      }
    }
 
    private TwilioRestClient client(HttpClient httpClient) {
@@ -277,14 +311,17 @@ public class TwilioSender {
       return creator;
    }
 
-   private static TwilioCallException failure(RuntimeException e, SingleAttemptHttpClient attempt, Instant sentAt) {
+   private static TwilioCallException failure(RuntimeException e, SingleAttemptHttpClient attempt, Instant sentAt, Instant failedAt) {
       TwilioCallOutcome outcome = TwilioCallOutcome.of(e, attempt.wasConnected(), attempt.getStatus());
       Integer status = attempt.getStatus();
       if(status == null) {
-         return new TwilioCallException(outcome, String.valueOf(e), e, sentAt);
+         return new TwilioCallException(outcome, String.valueOf(e), e, sentAt, failedAt);
+      }
+      if(!attempt.wasConnected()) {
+         return new TwilioCallException(outcome, format("the proxy refused the tunnel to Twilio with HTTP %d", status), null, sentAt, failedAt);
       }
       if(TwilioRestClient.SUCCESS.test(status)) {
-         return new TwilioCallException(outcome, format("Twilio answered HTTP %d, but the answer could not be read", status), e, sentAt);
+         return new TwilioCallException(outcome, format("Twilio answered HTTP %d, but the answer could not be read", status), e, sentAt, failedAt);
       }
       // Twilio's own message usually quotes the phone number, so it is left out of the logs and the audit.
       Integer code = e instanceof ApiException ? ((ApiException) e).getCode() : null;
@@ -296,6 +333,6 @@ public class TwilioSender {
       if(moreInfo != null) {
          message += " (" + moreInfo + ")";
       }
-      return new TwilioCallException(outcome, message, null, sentAt);
+      return new TwilioCallException(outcome, message, null, sentAt, failedAt);
    }
 }

@@ -59,6 +59,7 @@ import com.iris.platform.notification.audit.NotificationAuditor;
  */
 public class UnconfirmedAlarmCallTest {
    private static final Instant SENT_AT = Instant.parse("2026-12-11T10:00:00Z");
+   private static final Instant FAILED_AT = Instant.parse("2026-12-11T10:00:15Z");
    private static final String SID = "CA00000000000000000000000000000001";
 
    private final TwilioSender twilio = mock(TwilioSender.class);
@@ -107,20 +108,20 @@ public class UnconfirmedAlarmCallTest {
    }
 
    private static TwilioCallException readTimedOut() {
-      return new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT);
+      return new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT, FAILED_AT);
    }
 
    @Test
    public void anAlarmCallMissingFromTheCallLogIsPlacedAgain() throws Exception {
       Notification alarm = call(NotificationPriority.CRITICAL);
       when(twilio.sendIVR(alarm, person)).thenThrow(readTimedOut()).thenReturn(SID);
-      when(twilio.findCallSince(person, SENT_AT)).thenReturn(null);
+      when(twilio.findCall(person, SENT_AT, FAILED_AT)).thenReturn(null);
 
       dispatcher().dispatch(alarm);
 
       // the check, then the retry after the normal backoff of a second
       verify(twilio, timeout(5000).times(2)).sendIVR(alarm, person);
-      verify(twilio, times(1)).findCallSince(person, SENT_AT);
+      verify(twilio, times(1)).findCall(person, SENT_AT, FAILED_AT);
       verify(responder, timeout(5000)).handleHandOff(alarm);
    }
 
@@ -128,7 +129,7 @@ public class UnconfirmedAlarmCallTest {
    public void anAlarmCallInTheCallLogIsNotPlacedAgain() throws Exception {
       Notification alarm = call(NotificationPriority.CRITICAL);
       when(twilio.sendIVR(alarm, person)).thenThrow(readTimedOut());
-      when(twilio.findCallSince(person, SENT_AT)).thenReturn(SID);
+      when(twilio.findCall(person, SENT_AT, FAILED_AT)).thenReturn(SID);
 
       dispatcher().dispatch(alarm);
 
@@ -141,7 +142,7 @@ public class UnconfirmedAlarmCallTest {
    public void anAlarmCallIsPlacedAgainWhenTheCallLogCannotBeChecked() throws Exception {
       Notification alarm = call(NotificationPriority.CRITICAL);
       when(twilio.sendIVR(alarm, person)).thenThrow(readTimedOut()).thenReturn(SID);
-      when(twilio.findCallSince(person, SENT_AT)).thenThrow(new IllegalStateException("Twilio unavailable"));
+      when(twilio.findCall(person, SENT_AT, FAILED_AT)).thenThrow(new IllegalStateException("Twilio unavailable"));
 
       dispatcher().dispatch(alarm);
 
@@ -154,7 +155,7 @@ public class UnconfirmedAlarmCallTest {
    public void theRetriesStayBounded() throws Exception {
       Notification alarm = call(NotificationPriority.CRITICAL);
       when(twilio.sendIVR(alarm, person)).thenThrow(readTimedOut());
-      when(twilio.findCallSince(person, SENT_AT)).thenReturn(null);
+      when(twilio.findCall(person, SENT_AT, FAILED_AT)).thenReturn(null);
       RetryManager noBackoff = new BackoffRetryManager() {
          @Override
          public int secondsBeforeRetry(Notification notification) {
@@ -164,7 +165,7 @@ public class UnconfirmedAlarmCallTest {
 
       dispatcher(noBackoff, 10).dispatch(alarm);
 
-      verify(twilio, timeout(10000).times(11)).findCallSince(person, SENT_AT);
+      verify(twilio, timeout(10000).times(11)).findCall(person, SENT_AT, FAILED_AT);
       verify(twilio, after(1000).times(11)).sendIVR(alarm, person);
       verify(responder, never()).handleHandOff(alarm);
    }
@@ -178,7 +179,7 @@ public class UnconfirmedAlarmCallTest {
       dispatcher().dispatch(call);
 
       verify(twilio, after(2000).times(1)).sendIVR(call, person);
-      verify(twilio, never()).findCallSince(Mockito.any(), Mockito.any());
+      verify(twilio, never()).findCall(Mockito.any(), Mockito.any(), Mockito.any());
       verify(responder).handleError(Mockito.eq(call), Mockito.eq(false), Mockito.anyString());
    }
 }

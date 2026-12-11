@@ -214,7 +214,8 @@ public class IVRProvider implements NotificationProvider {
       logger.error("Twilio did not confirm the alarm call for [{}] message [{}] on attempt {}; Twilio's call log is checked in {} ms and the call is placed again unless it is there. Cause: {}",
             notification.getEventIdentifier(), notification.getMessageKey(), notification.getDeliveryAttempts(), verifyDelayMs, e.getMessage(), e.getCause());
       Instant sentAt = e.getSentAt();
-      return new UnconfirmedDispatchException(e, Duration.ofMillis(verifyDelayMs), () -> callWasPlaced(notification, recipient, sentAt));
+      Instant failedAt = e.getFailedAt();
+      return new UnconfirmedDispatchException(e, Duration.ofMillis(verifyDelayMs), () -> callWasPlaced(notification, recipient, sentAt, failedAt));
    }
 
    /**
@@ -223,11 +224,11 @@ public class IVRProvider implements NotificationProvider {
     * @return true if the call is there, and so must not be placed again; false if it is not there, or if
     *         Twilio could not be asked or gave an answer that could not be read
     */
-   private boolean callWasPlaced(Notification notification, Person recipient, Instant sentAt) {
+   private boolean callWasPlaced(Notification notification, Person recipient, Instant sentAt, Instant failedAt) {
       String callSid;
       try {
-         Preconditions.checkState(sentAt != null, "the attempt has no send time");
-         callSid = twilio.findCallSince(recipient, sentAt);
+         Preconditions.checkState(sentAt != null && failedAt != null, "the attempt has no send or failure time");
+         callSid = twilio.findCall(recipient, sentAt, failedAt);
       }
       catch (RuntimeException e) {
          verifyFailedCounter.inc();

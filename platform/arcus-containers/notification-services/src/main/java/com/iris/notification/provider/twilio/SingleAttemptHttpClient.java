@@ -33,7 +33,9 @@ import com.twilio.http.Response;
  * <p>The SDK reports every failure as an exception, whether it happened before the request was sent or
  * after Twilio answered. {@link #wasConnected()} and {@link #getStatus()} tell those apart. The status is
  * the one on the response itself: the SDK takes it from the JSON body, which an error page from something
- * in front of Twilio, such as a load balancer's 503, does not have.
+ * in front of Twilio, such as a load balancer's 503, does not have. A response can arrive without a
+ * connection to Twilio: when a proxy refuses to open the tunnel, Apache HttpClient returns the proxy's answer
+ * to the CONNECT as the response, and only the connection marker shows that nothing was sent.
  */
 final class SingleAttemptHttpClient extends HttpClient {
    // the attempt running on this thread; the SDK and Apache HttpClient run a request on the calling thread
@@ -92,13 +94,16 @@ final class SingleAttemptHttpClient extends HttpClient {
    /**
     * Whether a connection to Twilio was made and the request was about to be written. If not, the request
     * never reached Twilio: it could not be built, no pooled connection came free, or connecting, the proxy
-    * tunnel or the TLS handshake failed.
+    * tunnel or the TLS handshake failed. A status without a connection is a proxy refusing the tunnel.
     */
    boolean wasConnected() {
-      return connected || status != null;
+      return connected;
    }
 
-   /** The HTTP status Twilio answered with, or null if no answer arrived. */
+   /**
+    * The HTTP status of the answer, or null if no answer arrived. It is Twilio's (or a load balancer's in
+    * front of it) when {@link #wasConnected()}, and otherwise the proxy's refusal to open the tunnel.
+    */
    Integer getStatus() {
       return status;
    }
