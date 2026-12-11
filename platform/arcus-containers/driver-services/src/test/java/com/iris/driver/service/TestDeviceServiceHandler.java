@@ -35,7 +35,6 @@ import com.iris.core.dao.PopulationDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.core.platform.PlatformMessageBus;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.driver.service.executor.DriverExecutorRegistry;
 import com.iris.driver.service.registry.DriverRegistry;
 import com.iris.messages.MessageBody;
@@ -51,7 +50,6 @@ import com.iris.test.Modules;
 @Mocks({
    DeviceDAO.class,
    HubDAO.class,
-   IpcdDeviceDao.class,
    HubDAO.class,
    PersonDAO.class,
    PersonPlaceAssocDAO.class,
@@ -65,7 +63,6 @@ public class TestDeviceServiceHandler extends IrisMockTestCase {
 
    @Inject private DeviceDAO devDao;
    @Inject private HubDAO hubDao;
-   @Inject private IpcdDeviceDao ipcdDevDao;
    @Inject private PersonDAO personDao;
    @Inject private PersonPlaceAssocDAO personPlaceAssocDao;
    @Inject private DeviceService service;
@@ -80,7 +77,7 @@ public class TestDeviceServiceHandler extends IrisMockTestCase {
    public void setUp() throws Exception {
       super.setUp();
 
-      handler = new DeviceServiceHandler(platformBus, new DriverServiceConfig(), devDao, hubDao, ipcdDevDao, personDao, personPlaceAssocDao, service, null);
+      handler = new DeviceServiceHandler(platformBus, new DriverServiceConfig(), devDao, hubDao, personDao, personPlaceAssocDao, service, null);
 
       placeId = UUID.randomUUID();
       devices = new ArrayList<>();

@@ -96,7 +96,7 @@ Lookup: split email into domain + prefix to compute partition key, then filter b
 | `accountId` | uuid | Secondary index |
 | `placeId` | uuid | |
 | `hubId` | varchar | Hub serial number |
-| `protocolName` | varchar | `ZIGBEE`, `ZWAVE`, `IPCD` |
+| `protocolName` | varchar | `ZIGBEE`, `ZWAVE` |
 | `protocolAddress` | varchar | |
 | `driverName` | varchar | |
 | `driverVersion` | varchar | |
@@ -243,7 +243,7 @@ Indexes: `invitation_place_idx` (place → codes), `invitation_person_idx` (invi
 | `mobiledevices` | Push notification endpoints per person | `(personId, deviceIndex)` |
 | `notificationtoken_mobiledevice` | Reverse index: token → person | `notificationToken` |
 | `preferences` | Per-person per-place UI preferences | `(personId, placeId)` |
-| `ipcd_device` | WiFi/IP device registration | `protocolAddress` |
+| `ipcd_device` | IPCD (Wi-Fi) device registration (no longer written) | `protocolAddress` |
 | `pairing_device` | In-progress pairing state | `(placeId, protocolAddress)` |
 | `device_driver` | Groovy driver scripts stored in DB | `(name, version)` |
 | `service` | Cluster membership / leader election | `(service, clusterId)` |

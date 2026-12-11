@@ -13,7 +13,7 @@ See [driver-execution.md](driver-execution.md) for how the platform loads, execu
 driver           "ZB_CentraLite_ContactSensor"
 description      "CentraLite Zigbee Contact Sensor driver"
 version          "2.3"
-protocol         "ZIGB"          // ZIGB | ZWAV | IPCD | MOCK
+protocol         "ZIGB"          // ZIGB | ZWAV | MOCK
 deviceTypeHint   "Contact"
 productId        "4dd18a"
 vendor           "CentraLite"
@@ -260,41 +260,6 @@ onConnected {
 
 ---
 
-## Protocol Sections — IPCD
-
-```groovy
-def final ATTR_CONTACT = "generic.contact"
-
-onConnected {
-    Ipcd.Commands.getParameterValues("txnid", [ATTR_CONTACT])
-}
-
-onRemoved {
-    Ipcd.Commands.factoryReset()
-}
-
-// Asynchronous events from the device
-onIpcdMessage.event {
-    def changes = message.mapify()[VALUE_CHANGES]
-    for (c in changes) {
-        if (c["parameter"] == ATTR_CONTACT) {
-            Contact.contact c["value"] == 'opened' ? Contact.CONTACT_OPENED : Contact.CONTACT_CLOSED
-            Contact.contactchanged new Date()
-        }
-    }
-}
-
-// Response to a getParameterValues request
-onIpcdMessage.response.getParameterValues("success") {
-    def resp = message.mapify()["response"]
-    if (resp.containsKey(ATTR_CONTACT)) {
-        Contact.contact resp[ATTR_CONTACT] == 'opened' ? Contact.CONTACT_OPENED : Contact.CONTACT_CLOSED
-    }
-}
-```
-
----
-
 ## Protocol Sections — MOCK (Testing)
 
 ```groovy
@@ -356,7 +321,6 @@ GroovyDriverFactory.load("SomeDriver.driver")
   ├─ 2. Plugin.enhanceEnvironment() — each protocol plugin adds global properties:
   │       ZigbeeProtocolPlugin  → adds Zigbee, onZigbeeMessage
   │       ZWaveProtocolPlugin   → adds ZWave, onZWaveMessage, onZWaveNodeInfo
-  │       IpcdProtocolPlugin    → adds Ipcd, onIpcdMessage
   │       ReflexPlugin          → adds reflex DSL
   ├─ 3. GroovyScriptEngine compiles + runs the script
   │       (all handler blocks register themselves with GroovyDriverBuilder)
@@ -408,7 +372,6 @@ Examples: `generic/GenericContact.capability`, `zwave/GenericZWaveBattery.capabi
 | `GroovyDriverPlugin.java` | same `.../groovy/plugin/` |
 | `ZigbeeProtocolPlugin.java` | same `.../groovy/zigbee/` |
 | `ZWaveProtocolPlugin.java` | same `.../groovy/zwave/` |
-| `IpcdProtocolPlugin.java` | same `.../groovy/ipcd/` |
 | `ReflexPlugin.java` | same `.../groovy/reflex/` |
 | `DeviceDriver.java` | `common/arcus-drivers/drivers-common/.../driver/` |
 | `DeviceDriverContext.java` | same |

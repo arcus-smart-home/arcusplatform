@@ -327,7 +327,6 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="Z-Wave"/>
       <xs:enumeration value="ZigBee"/>
-      <xs:enumeration value="IPCD"/>
       <xs:enumeration value="Cloud-to-cloud"/>
       <xs:enumeration value="IP"/>
       <xs:enumeration value="USB"/>
@@ -341,7 +340,6 @@
       <xs:enumeration value="BRIDGED_DEVICE"/>
       <xs:enumeration value="OAUTH"/>
       <xs:enumeration value="EXTERNAL_APP"/>
-      <xs:enumeration value="IPCD"/>
       <xs:enumeration value="WIFI"/>
       <xs:enumeration value="ZBCLEAR"/>
     </xs:restriction>

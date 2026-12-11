@@ -28,7 +28,7 @@ import com.iris.bootstrap.guice.GuiceServiceLocator;
 import com.iris.io.json.gson.GsonModule;
 import com.iris.messages.address.Address;
 import com.iris.messages.address.HubAddress;
-import com.iris.protocol.ipcd.IpcdProtocol;
+import com.iris.protocol.zwave.ZWaveProtocol;
 
 public class TestProtocolMessageBuilder {
    private final Address fromAddress = Address.platformDriverAddress(UUID.randomUUID());
@@ -49,17 +49,17 @@ public class TestProtocolMessageBuilder {
    }
 
    @Test
-   public void testBasicIpcdMessage() {
+   public void testBasicZWaveMessage() {
       ProtocolMessage message = ProtocolMessage.builder()
                         .from(fromAddress)
                         .to(toAddress)
-                        .withPayload(IpcdProtocol.NAMESPACE, new byte[1])
+                        .withPayload(ZWaveProtocol.NAMESPACE, new byte[1])
                         .create();
       Assert.assertFalse(message.isPlatform());
       Assert.assertFalse(message.isRequest());
       Assert.assertFalse(message.isError());
       Assert.assertNull(message.getCorrelationId());
-      Assert.assertEquals(IpcdProtocol.NAMESPACE, message.getMessageType());
+      Assert.assertEquals(ZWaveProtocol.NAMESPACE, message.getMessageType());
       Assert.assertEquals(fromAddress, message.getSource());
       Assert.assertEquals(toAddress, message.getDestination());
       Assert.assertEquals(-1, message.getTimeToLive());

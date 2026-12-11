@@ -35,7 +35,7 @@ import com.iris.messages.address.Address;
 import com.iris.messages.address.ProtocolDeviceId;
 import com.iris.platform.partition.simple.SimplePartitionModule;
 import com.iris.protocol.ProtocolMessage;
-import com.iris.protocol.ipcd.IpcdProtocol;
+import com.iris.protocol.mock.MockProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.test.IrisTestCase;
 import com.iris.test.Modules;
@@ -79,8 +79,8 @@ public class DefaultHubMessageFilterProtocolSourceTest extends IrisTestCase {
 
    @Test
    public void testAPlatformDeviceIsRefused() {
-      // no hub in the address, as an IPCD device's
-      assertFalse(filter.acceptFromHub(session, from(Address.protocolAddress(IpcdProtocol.NAMESPACE, NODE))));
+      // no hub in the address, as a mock device's
+      assertFalse(filter.acceptFromHub(session, from(Address.protocolAddress(MockProtocol.NAMESPACE, NODE))));
    }
 
    @Test
