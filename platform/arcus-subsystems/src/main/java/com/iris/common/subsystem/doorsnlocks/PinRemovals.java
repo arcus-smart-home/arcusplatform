@@ -349,6 +349,36 @@ class PinRemovals {
       return outcome;
    }
 
+   /**
+    * The app asked to deauthorize a removed person whose code is still being removed: send the
+    * request again now, at most every {@link #MIN_RESEND_GAP_MS}.  Not when the driver has dropped the
+    * slot: it would answer "no slot", which proves nothing then.  Returns whether a request went out or
+    * is scheduled.
+    */
+   static boolean retryNow(DoorsNLocksContextAdapter adapter, Model lock, String person) {
+      Map<String, Removal> removals = load(adapter);
+      Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
+      if(removal == null) {
+         return false;
+      }
+      if(removal.slotLost) {
+         adapter.logger().info("the removal of the door code of {} from lock {} can't be retried: the driver dropped the slot; SynchAuthorization clears the lock's codes", person, lock.getAddress().getRepresentation());
+         return false;
+      }
+      long now = DoorsNLocksContextAdapter.now();
+      if(now - removal.lastSent < MIN_RESEND_GAP_MS) {
+         return false;
+      }
+      boolean sent = trySend(adapter, lock, removal, now);
+      if(!sent && !removal.isStuck()) {
+         defer(adapter, lock, removal, now);
+      }
+      save(adapter, removals);
+      schedule(adapter, removals, false, now);
+      adapter.logger().info("asked again to remove the door code of {} from lock {}", person, lock.getAddress().getRepresentation());
+      return sent || !removal.isStuck();
+   }
+
    /** Someone asked for the person to be authorized on the lock again, so the code should stay. */
    static void cancel(DoorsNLocksContextAdapter adapter, String lock, String person) {
       Map<String, Removal> removals = load(adapter);
