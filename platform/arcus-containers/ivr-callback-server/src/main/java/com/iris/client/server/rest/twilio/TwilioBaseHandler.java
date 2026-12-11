@@ -28,6 +28,7 @@ import com.google.common.net.MediaType;
 import com.google.inject.Inject;
 import com.google.inject.name.Named;
 import com.iris.bridge.server.http.HttpSender;
+import com.iris.bridge.server.http.RequestLog;
 import com.iris.bridge.server.http.handlers.TemplatedHttpHandler;
 import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
 import com.iris.core.notification.Notifications;
@@ -86,7 +87,8 @@ public abstract class TwilioBaseHandler extends TemplatedHttpHandler {
       boolean verified = verifySignature(twilioAccountAuth, fullURL, signature);
       
       if(!verified && twilioVerifyAuth){
-         LOGGER.warn("Twilio Failed Signature Verfication: Signature: {} URL: {} ", signature, fullURL);
+         // the query carries the callback's parameters, so only their names are logged
+         LOGGER.warn("Twilio Failed Signature Verfication: URL: {}://{}{}", callbackProtocol, host, RequestLog.uri(request.getUri()));
          FAILED_SIGNATURE_VERFICATIONS_COUNTER.inc();
          return false;
       }
