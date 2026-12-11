@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.After;
@@ -58,6 +59,7 @@ public class ZBOtaServiceTest {
    public TemporaryFolder tmp = new TemporaryFolder();
 
    private final ExecutorService downloads = ZBOtaService.newDownloadExecutor();
+   private final ScheduledExecutorService watchdog = ZBOtaService.newWatchdogExecutor();
    private TestServer server;
 
    @After
@@ -66,6 +68,7 @@ public class ZBOtaServiceTest {
          server.close();
       }
       downloads.shutdownNow();
+      watchdog.shutdownNow();
    }
 
    @Test(timeout = 30000)
@@ -87,6 +90,22 @@ public class ZBOtaServiceTest {
          trickle(out, 0);
       });
       ZBOtaService ota = service(5000, 500);
+
+      long start = System.nanoTime();
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertNull(image);
+      assertTrue(elapsedMs(start) < 10000);
+   }
+
+   @Test(timeout = 30000)
+   public void aServerThatKeepsTricklingInItsHeadersIsCutOffAtTheDeadline() throws Exception {
+      // Each byte restarts the read timeout, and the headers never end
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\nX-Stall: "));
+         trickle(out, 'x');
+      });
+      ZBOtaService ota = service((int) FIVE_MINUTES_MS, 500);
 
       long start = System.nanoTime();
       byte[] image = ota.downloadFirmware(server.url(), IEEE);
@@ -191,7 +210,7 @@ public class ZBOtaServiceTest {
 
    private ZBOtaService service(int readTimeoutMs, long downloadTimeoutMs) {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
-      return new ZBOtaService(() -> nwkMgr, downloads,
+      return new ZBOtaService(() -> nwkMgr, downloads, watchdog,
             () -> new ZBOtaService.Limits(5000, readTimeoutMs, downloadTimeoutMs, MAX_BYTES));
    }
 
