@@ -19,22 +19,17 @@
 
 package com.iris.agent.zigbee.service;
 
-import java.io.File;
-import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLConnection;
-import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.IntSupplier;
-import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -57,25 +52,25 @@ public class ZBOtaService {
    private static final Logger logger = LoggerFactory.getLogger(ZBOtaService.class);
 
    private static final int OTA_CLUSTER_ID = 0x0019;
-   private static final File OTA_DIR = new File("/data/iris/data/tmp/ota");
 
    // Limits on downloading an image; without them a server that stops
-   // answering holds the download's thread for good
+   // answering holds the download's thread for good, and one that keeps
+   // sending runs the hub out of memory
    static final String CONNECT_TIMEOUT_KEY = "iris.zigbee.ota.timeout.connect";
    static final String READ_TIMEOUT_KEY = "iris.zigbee.ota.timeout.read";
    static final String DOWNLOAD_TIMEOUT_KEY = "iris.zigbee.ota.timeout.download";
+   static final String MAX_IMAGE_BYTES_KEY = "iris.zigbee.ota.max.bytes";
    static final int DEFAULT_CONNECT_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(30);
    static final int DEFAULT_READ_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(60);
    static final long DEFAULT_DOWNLOAD_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
+   // ZigBee images are a few hundred KB to a few MB
+   static final int DEFAULT_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 
    private final Supplier<ZigBeeNetworkManager> networkManager;
    // Downloads get their own thread, so a slow one can't hold up the pairing
    // timeouts and offline checks on the ZigBee scheduler
    private final Executor downloads;
-   private final File otaDir;
-   private final IntSupplier connectTimeoutMs;
-   private final IntSupplier readTimeoutMs;
-   private final LongSupplier downloadTimeoutMs;
+   private final Supplier<Limits> limits;
 
    // Active OTA servers keyed by IEEE address
    private final Map<Long, ZclOtaUpgradeServer> activeServers = new ConcurrentHashMap<>();
@@ -87,21 +82,39 @@ public class ZBOtaService {
       void onProgress(long ieeeAddr, ZigBeeOtaServerStatus status, int percentComplete);
    }
 
-   public ZBOtaService() {
-      this(ZBOtaService::currentNetworkManager, newDownloadExecutor(), OTA_DIR,
-            () -> ConfigService.get(CONNECT_TIMEOUT_KEY, Integer.class, DEFAULT_CONNECT_TIMEOUT_MS),
-            () -> ConfigService.get(READ_TIMEOUT_KEY, Integer.class, DEFAULT_READ_TIMEOUT_MS),
-            () -> ConfigService.get(DOWNLOAD_TIMEOUT_KEY, Long.class, DEFAULT_DOWNLOAD_TIMEOUT_MS));
+   /**
+    * The limits on one download, read from the configuration when it starts.
+    */
+   static final class Limits {
+      final int connectTimeoutMs;
+      final int readTimeoutMs;
+      final long downloadTimeoutMs;
+      final int maxImageBytes;
+
+      Limits(int connectTimeoutMs, int readTimeoutMs, long downloadTimeoutMs, int maxImageBytes) {
+         this.connectTimeoutMs = connectTimeoutMs;
+         this.readTimeoutMs = readTimeoutMs;
+         this.downloadTimeoutMs = downloadTimeoutMs;
+         this.maxImageBytes = maxImageBytes;
+      }
+
+      static Limits fromConfig() {
+         return new Limits(
+               ConfigService.get(CONNECT_TIMEOUT_KEY, Integer.class, DEFAULT_CONNECT_TIMEOUT_MS),
+               ConfigService.get(READ_TIMEOUT_KEY, Integer.class, DEFAULT_READ_TIMEOUT_MS),
+               ConfigService.get(DOWNLOAD_TIMEOUT_KEY, Long.class, DEFAULT_DOWNLOAD_TIMEOUT_MS),
+               ConfigService.get(MAX_IMAGE_BYTES_KEY, Integer.class, DEFAULT_MAX_IMAGE_BYTES));
+      }
    }
 
-   ZBOtaService(Supplier<ZigBeeNetworkManager> networkManager, Executor downloads, File otaDir,
-         IntSupplier connectTimeoutMs, IntSupplier readTimeoutMs, LongSupplier downloadTimeoutMs) {
+   public ZBOtaService() {
+      this(ZBOtaService::currentNetworkManager, newDownloadExecutor(), Limits::fromConfig);
+   }
+
+   ZBOtaService(Supplier<ZigBeeNetworkManager> networkManager, Executor downloads, Supplier<Limits> limits) {
       this.networkManager = networkManager;
       this.downloads = downloads;
-      this.otaDir = otaDir;
-      this.connectTimeoutMs = connectTimeoutMs;
-      this.readTimeoutMs = readTimeoutMs;
-      this.downloadTimeoutMs = downloadTimeoutMs;
+      this.limits = limits;
    }
 
    static ExecutorService newDownloadExecutor() {
@@ -234,47 +247,69 @@ public class ZBOtaService {
    }
 
    /**
-    * Downloads the image, or returns null if that fails. Connecting and each
-    * read are limited by their timeouts, and the whole download by its own,
-    * which is checked after each read, so one that keeps trickling in still
-    * ends within a read timeout of it.
+    * Downloads the image into memory, or returns null if that fails. Only
+    * http and https are allowed: the timeouts mean nothing to a file: URL,
+    * and HttpURLConnection follows no redirect to another protocol. The image
+    * can't be larger than maxImageBytes, which is checked against the
+    * Content-Length before reading and against the bytes as they arrive.
+    * Connecting and each read are limited by their timeouts, and the whole
+    * download by its own, which is checked after each read, so one that keeps
+    * trickling in still ends within a read timeout of it.
     */
    byte[] downloadFirmware(String url, long ieeeAddr) {
       logger.info("Downloading OTA firmware from {} for IEEE={}", url, String.format("%016X", ieeeAddr));
-      File tempFile = new File(otaDir, String.format("ota_%016X.bin", ieeeAddr));
-      URLConnection conn = null;
+      HttpURLConnection conn = null;
       try {
-         otaDir.mkdirs();
-
-         long downloadTimeout = downloadTimeoutMs.getAsLong();
-         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(downloadTimeout);
-         conn = new URL(url).openConnection();
-         conn.setConnectTimeout(connectTimeoutMs.getAsInt());
-         conn.setReadTimeout(readTimeoutMs.getAsInt());
-         try (InputStream in = conn.getInputStream();
-              FileOutputStream out = new FileOutputStream(tempFile)) {
-            byte[] buffer = new byte[8192];
-            int bytesRead;
-            while ((bytesRead = in.read(buffer)) != -1) {
-               out.write(buffer, 0, bytesRead);
-               if (System.nanoTime() - deadline > 0) {
-                  throw new IOException("download took longer than " + downloadTimeout + " ms");
-               }
-            }
+         Limits limit = limits.get();
+         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limit.downloadTimeoutMs);
+         URL firmwareUrl = new URL(url);
+         String scheme = firmwareUrl.getProtocol();
+         if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw new IOException("only http and https images are allowed, not " + scheme);
          }
 
-         byte[] data = Files.readAllBytes(tempFile.toPath());
-         logger.info("Downloaded {} bytes of OTA firmware for IEEE={}",
-               data.length, String.format("%016X", ieeeAddr));
-         return data;
+         conn = (HttpURLConnection) firmwareUrl.openConnection();
+         conn.setConnectTimeout(limit.connectTimeoutMs);
+         conn.setReadTimeout(limit.readTimeoutMs);
+         try (InputStream in = conn.getInputStream()) {
+            long length = conn.getContentLengthLong();
+            if (length > limit.maxImageBytes) {
+               throw new IOException("image is " + length + " bytes, more than the " + limit.maxImageBytes + " allowed");
+            }
+
+            ByteArrayOutputStream image = new ByteArrayOutputStream(length > 0 ? (int) length : 8192);
+            byte[] buffer = new byte[8192];
+            while (true) {
+               int bytesRead = in.read(buffer);
+               if (System.nanoTime() - deadline > 0) {
+                  throw new IOException("download took longer than " + limit.downloadTimeoutMs + " ms");
+               }
+               if (bytesRead < 0) {
+                  break;
+               }
+               if (image.size() + bytesRead > limit.maxImageBytes) {
+                  throw new IOException("image is more than the " + limit.maxImageBytes + " bytes allowed");
+               }
+               image.write(buffer, 0, bytesRead);
+            }
+
+            // HttpURLConnection ends a body that stops short without an error
+            if (length >= 0 && image.size() != length) {
+               throw new IOException("image ended after " + image.size() + " of its " + length + " bytes");
+            }
+
+            byte[] data = image.toByteArray();
+            logger.info("Downloaded {} bytes of OTA firmware for IEEE={}",
+                  data.length, String.format("%016X", ieeeAddr));
+            return data;
+         }
       } catch (Exception ex) {
          logger.error("Failed to download OTA firmware from {}: {}", url, ex.getMessage(), ex);
          return null;
       } finally {
-         if (conn instanceof HttpURLConnection) {
-            ((HttpURLConnection) conn).disconnect();
+         if (conn != null) {
+            conn.disconnect();
          }
-         tempFile.delete();
       }
    }
 
