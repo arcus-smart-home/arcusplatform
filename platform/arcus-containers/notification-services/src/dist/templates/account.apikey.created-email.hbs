@@ -1,0 +1,35 @@
+{{#section "subject"}}
+An API Key Was Created For Your Arcus Account
+{{/section}}
+
+{{#section "plaintext-body"}}
+Hi {{{_person.firstName}}},
+
+An API key named "{{{apiKeyLabel}}}" was created for {{{_place.name}}}
+on {{{apiKeyCreated}}}. Programs can use it to reach that place
+without logging in, until it is revoked. If you created it, please
+disregard this email.
+
+If you did not create it, your account may have been compromised.
+Revoke the key in the place's API key settings, then
+change your password. Changing your password does not revoke the key.
+If you can't log in, use Forgot Password.
+{{/section}}
+
+{{#section "html-body"}}
+
+	{{#partial "greeting" }}
+	Hi {{ _person.firstName }},
+	{{/partial}}
+
+	{{#partial "message" }}
+	<p>An API key named "{{apiKeyLabel}}" was created for {{_place.name}} on {{apiKeyCreated}}. Programs can use it to reach that place without logging in, until it is revoked. If you created it, please disregard this email.</p>
+	<p/>
+	<p>If you did not create it, your account may have been compromised. Revoke the key in the place's API key settings, then change your password. Changing your password does not revoke the key. If you can't log in, use Forgot Password.</p>
+	{{/partial}}
+
+{{#partial "extra" }}
+	{{/partial}}
+
+{{> layout-html-email}}
+{{/section}}

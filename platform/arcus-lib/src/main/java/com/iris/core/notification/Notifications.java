@@ -57,6 +57,12 @@ public class Notifications {
       public static final String PARAM_NAME = "passkeyName";
    }
 
+   public static class ApiKeyCreated {
+      public static final String KEY = "account.apikey.created";
+      public static final String PARAM_LABEL = "apiKeyLabel";
+      public static final String PARAM_CREATED = "apiKeyCreated";
+   }
+
    public static class AccountCreated {
       public static final String KEY = "account.created";
    }
