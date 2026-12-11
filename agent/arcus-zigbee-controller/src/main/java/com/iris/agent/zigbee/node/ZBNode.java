@@ -215,13 +215,26 @@ public class ZBNode {
       return online;
    }
 
+   /**
+    * Sets whether the device is online and, when that changes, tells the
+    * listeners. If telling them fails, it's left as it was, so the next try
+    * tells them again.
+    */
    public void setOnline(boolean online) {
       if (this.online != online) {
          this.online = online;
-         if (online) {
-            ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOnlineEvent(ieeeAddr));
-         } else {
-            ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOfflineEvent(ieeeAddr));
+         boolean told = false;
+         try {
+            if (online) {
+               ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOnlineEvent(ieeeAddr));
+            } else {
+               ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOfflineEvent(ieeeAddr));
+            }
+            told = true;
+         } finally {
+            if (!told) {
+               this.online = !online;
+            }
          }
       }
    }

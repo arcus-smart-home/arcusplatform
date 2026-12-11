@@ -124,6 +124,7 @@ public class ZBOfflineServiceTest {
 
       assertEquals(Arrays.asList(5L, 6L, 7L), reportedOffline);
       assertFalse(first.isOnline());
+      assertTrue(failing.isOnline());
       assertFalse(last.isOnline());
       assertEquals(1, scheduled.size());
    }
@@ -146,8 +147,29 @@ public class ZBOfflineServiceTest {
 
       assertEquals(Arrays.asList(5L, 6L, 7L), reportedOffline);
       assertFalse(first.isOnline());
+      assertTrue(failing.isOnline());
       assertFalse(last.isOnline());
       assertEquals(1, scheduled.size());
+   }
+
+   @Test
+   public void aDeviceThatFailsToGoOfflineIsTriedAgainOnTheNextCheck() {
+      ZBNode sensor = sleepyNode(5);
+      ZBOfflineService offline = service(() -> Arrays.asList(sensor));
+      offline.start();
+      passes(2 * HOUR_MS);
+      reportFails.add(5L);
+
+      runScheduled();
+
+      assertEquals(Arrays.asList(5L), reportedOffline);
+      assertTrue(sensor.isOnline());
+
+      reportFails.clear();
+      runScheduled();
+
+      assertEquals(Arrays.asList(5L, 5L), reportedOffline);
+      assertFalse(sensor.isOnline());
    }
 
    @Test

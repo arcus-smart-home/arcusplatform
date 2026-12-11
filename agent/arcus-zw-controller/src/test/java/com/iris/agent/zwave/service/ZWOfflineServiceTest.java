@@ -125,6 +125,7 @@ public class ZWOfflineServiceTest extends SystemTestCase {
 
       assertEquals(Arrays.asList(5, 6, 7), reportedOffline);
       assertFalse(first.isOnline());
+      assertTrue(failing.isOnline());
       assertFalse(last.isOnline());
       assertEquals(1, scheduled.size());
    }
@@ -145,6 +146,7 @@ public class ZWOfflineServiceTest extends SystemTestCase {
       assertEquals(Arrays.asList(5, 6, 7), reportedOffline);
       assertEquals(Arrays.asList(5, 6, 7), basicGets);
       assertFalse(first.isOnline());
+      assertTrue(failing.isOnline());
       assertFalse(last.isOnline());
       assertEquals(1, scheduled.size());
    }
@@ -163,6 +165,26 @@ public class ZWOfflineServiceTest extends SystemTestCase {
 
       assertEquals(Arrays.asList(5, 6, 7), basicGets);
       assertEquals(1, scheduled.size());
+   }
+
+   @Test
+   public void aNodeThatFailsToGoOfflineIsTriedAgainOnTheNextCheck() {
+      ZWNode sensor = sleepingNode(5);
+      ZWOfflineService offline = service(() -> Arrays.asList(sensor));
+      offline.start();
+      passes(2 * HOUR_MS);
+      reportFails.add(5);
+
+      runScheduled();
+
+      assertEquals(Arrays.asList(5), reportedOffline);
+      assertTrue(sensor.isOnline());
+
+      reportFails.clear();
+      runScheduled();
+
+      assertEquals(Arrays.asList(5, 5), reportedOffline);
+      assertFalse(sensor.isOnline());
    }
 
    @Test
