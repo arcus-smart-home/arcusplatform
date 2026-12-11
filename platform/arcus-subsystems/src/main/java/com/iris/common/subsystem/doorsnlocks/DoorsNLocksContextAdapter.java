@@ -16,11 +16,13 @@
 package com.iris.common.subsystem.doorsnlocks;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -71,6 +73,8 @@ class DoorsNLocksContextAdapter {
    // an operation counts as in flight a little past its own timeout, so the timeout runs first
    private static final long IN_FLIGHT_SLACK = 5000;
    private static final TypeMarker<Map<String, InFlight>> TYPE_IN_FLIGHT = TypeMarker.mapOf(InFlight.class);
+   static final String VAR_QUEUE = "pinOpQueue";
+   private static final TypeMarker<Map<String, List<QueuedOperation>>> TYPE_QUEUE = new TypeMarker<Map<String, List<QueuedOperation>>>() {};
 
    // replaced in tests
    static Clock clock = Clock.systemUTC();
@@ -193,9 +197,18 @@ class DoorsNLocksContextAdapter {
 
    /** The lock answered the person's operation; returns what was in flight for them, if anything. */
    InFlight clearInFlight(Model lock, String person) {
+      return clearInFlight(lock, person, true);
+   }
+
+   /**
+    * As {@link #clearInFlight(Model, String)}, but a removal request in flight is left to wait out its
+    * time unless {@code endsRemoval}: answers are matched by person, and some answers can't be the
+    * removal's.
+    */
+   InFlight clearInFlight(Model lock, String person, boolean endsRemoval) {
       Map<String, InFlight> all = loadInFlight();
       InFlight inFlight = all.get(lock.getAddress().getRepresentation());
-      if(inFlight == null || !person.equals(inFlight.person)) {
+      if(inFlight == null || !person.equals(inFlight.person) || (inFlight.removal && !endsRemoval)) {
          return null;
       }
       all.remove(lock.getAddress().getRepresentation());
@@ -216,6 +229,63 @@ class DoorsNLocksContextAdapter {
       if(all.values().removeIf((inFlight) -> inFlight.until <= now)) {
          saveInFlight(all);
       }
+   }
+
+   /** An app operation waiting to be sent to a lock, kept so a restart doesn't lose it. */
+   static class QueuedOperation {
+      private String operation;
+      private String person;
+      private boolean rewrite;
+
+      QueuedOperation() {
+      }
+
+      QueuedOperation(String operation, String person, boolean rewrite) {
+         this.operation = operation;
+         this.person = person;
+         this.rewrite = rewrite;
+      }
+
+      String getOperation() {
+         return operation;
+      }
+
+      String getPerson() {
+         return person;
+      }
+
+      /** It replaces a code the person already has, as after a pin change. */
+      boolean isRewrite() {
+         return rewrite;
+      }
+   }
+
+   /** The lock's operations waiting to be sent, first first. */
+   List<QueuedOperation> getQueue(Model lock) {
+      List<QueuedOperation> queue = loadQueues().get(lock.getAddress().getRepresentation());
+      return queue == null ? new ArrayList<>() : new ArrayList<>(queue);
+   }
+
+   void setQueue(String lock, List<QueuedOperation> queue) {
+      Map<String, List<QueuedOperation>> all = loadQueues();
+      if(queue.isEmpty()) {
+         if(all.remove(lock) == null) {
+            return;
+         }
+      }
+      else {
+         all.put(lock, queue);
+      }
+      context.setVariable(VAR_QUEUE, all.isEmpty() ? null : all);
+   }
+
+   Map<String, List<QueuedOperation>> getAllQueues() {
+      return loadQueues();
+   }
+
+   private Map<String, List<QueuedOperation>> loadQueues() {
+      Map<String, List<QueuedOperation>> all = context.getVariable(VAR_QUEUE).as(TYPE_QUEUE);
+      return all == null ? new HashMap<>() : new HashMap<>(all);
    }
 
    private void markInFlight(Model lock, String person, boolean removal, boolean rewrite, long until) {
