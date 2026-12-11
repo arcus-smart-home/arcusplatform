@@ -22,15 +22,19 @@ public class HubPairingInfo {
 	private final PairingStateName pending;
 	private final String productAddress;
 	private final long version;
+	// epoch millis, 0 for one saved before this was added
+	private final long expires;
 	
 	public HubPairingInfo(
 			PairingStateName pending,
 			String productAddress,
-			long version
+			long version,
+			long expires
 	) {
 		this.pending = pending;
 		this.productAddress = productAddress;
 		this.version = version;
+		this.expires = expires;
 	}
 
 	public PairingStateName getPending() {
@@ -45,9 +49,18 @@ public class HubPairingInfo {
 		return version;
 	}
 
+	public long getExpires() {
+		return expires;
+	}
+
+	/** Whether the hub has had its chance to answer. One saved without an expiry has. */
+	public boolean isExpired(long now) {
+		return now >= expires;
+	}
+
 	@Override
 	public String toString() {
-		return "HubPairingInfo [pending=" + pending + ", productAddress=" + productAddress + ", version=" + version + "]";
+		return "HubPairingInfo [pending=" + pending + ", productAddress=" + productAddress + ", version=" + version + ", expires=" + expires + "]";
 	}
 	
 }

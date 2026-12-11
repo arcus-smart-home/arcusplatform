@@ -16,6 +16,8 @@
 package com.iris.platform.subsystem.pairing;
 
 import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import org.apache.commons.lang3.StringUtils;
@@ -25,7 +27,10 @@ import com.google.common.base.Predicate;
 import com.google.common.collect.Iterables;
 import com.iris.bootstrap.ServiceLocator;
 import com.iris.common.subsystem.SubsystemContext;
+import com.iris.common.subsystem.SubsystemUtils;
+import com.iris.messages.MessageBody;
 import com.iris.messages.capability.HubCapability;
+import com.iris.messages.capability.HubCapability.PairingRequestRequest;
 import com.iris.messages.capability.PairingDeviceCapability;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.subs.PairingSubsystemModel;
@@ -36,11 +41,14 @@ import com.iris.platform.subsystem.pairing.state.PairingStateName;
 import com.iris.prodcat.ProductCatalogEntry;
 import com.iris.type.LooselyTypedReference;
 import com.iris.util.LazyReference;
+import com.iris.util.TypeMarker;
 
 public enum PairingUtils {
 	INSTANCE;
 	
 	public static final Date DEFAULT_TIMEOUT = new Date(0);
+	/** The timeout for the pending change asked of the hub, set and cleared with it. */
+	public static final String VAR_PENDING_TIMEOUT = "pendingPairingStateExpires";
 	
 	private static final Predicate<Model> isPairingDevice = Predicates.isA(PairingDeviceCapability.NAMESPACE);
 	private static final LazyReference<PairingConfig> PairingConfigRef = LazyReference.fromCallable(() -> ServiceLocator.getInstance(PairingConfig.class));
@@ -50,6 +58,9 @@ public enum PairingUtils {
 		mock,
 		zwaveRebuild,
 		pendingPairingState,
+		hubModeUnknown,
+		hubPairingResent,
+		hubPairingRequest,
 		;
 		
 		public LooselyTypedReference get(SubsystemContext<?> context) {
@@ -95,8 +106,9 @@ public enum PairingUtils {
 		return config().getIdleTimeoutMs();
 	}
 	
-	// Every pairing timeout sent to a hub or a bridge comes from one of these, held to PairingDuration's
-	// bounds: while one is pairing, any device that joins is added without asking anyone.
+	// Every pairing timeout the subsystem sends to a hub or a bridge comes from one of these, held to
+	// PairingDuration's bounds: while one is pairing, any device that joins is added without asking
+	// anyone. The search timer starts from the same value.
 
 	public static long pairingTimeoutMs() {
 		return PairingDuration.clamp(config().getPairingTimeoutMs(), "pairing.search.timeoutMs");
@@ -161,9 +173,22 @@ public enum PairingUtils {
 		Variable.zwaveRebuild.clear(context);
 	}
 	
+	/**
+	 * The pairing or unpairing change asked of the hub and not answered yet. One the hub never
+	 * answered is dropped once it expires: its timeout lives only in memory, so a restart loses
+	 * it, and it would otherwise be taken for the answer to something the hub does later.
+	 */
 	public static Optional<HubPairingInfo> getHubPairingInfo(SubsystemContext<PairingSubsystemModel> context) {
 		LooselyTypedReference ref = Variable.pendingPairingState.get(context);
-		return ref.isNull() ? Optional.empty() : Optional.of(ref.as(HubPairingInfo.class));
+		if(ref.isNull()) {
+			return Optional.empty();
+		}
+		HubPairingInfo info = ref.as(HubPairingInfo.class);
+		if(info.isExpired(System.currentTimeMillis())) {
+			context.logger().debug("Ignoring expired pending hub pairing change [{}]", info);
+			return Optional.empty();
+		}
+		return Optional.of(info);
 	}
 
 	// use a version long to make sure failures don't cancel out a subsequent version of the pending state
@@ -199,6 +224,79 @@ public enum PairingUtils {
 
 	public static void clearPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
 		Variable.pendingPairingState.clear(context);
+		SubsystemUtils.clearTimeout(context, VAR_PENDING_TIMEOUT);
+	}
+
+	/**
+	 * Called when the pending change asked of the hub expires, and says whether there was one. The
+	 * timer is set and cleared with it, so one that is still here never had an answer. Its request's
+	 * own timeout may never arrive: a restart loses it, and at the moment a timeout for a request sent
+	 * to a hub doesn't reach the subsystem at all.
+	 */
+	public static boolean clearExpiredPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
+		if(!Variable.pendingPairingState.isSet(context)) {
+			return false;
+		}
+		context.logger().debug("The hub did not answer the pending change [{}] in time", Variable.pendingPairingState.get(context).as(HubPairingInfo.class));
+		clearPendingPairingState(context);
+		return true;
+	}
+
+	/**
+	 * Whether the hub's pairing mode isn't known. HubRegistry reports a hub that comes back online as
+	 * NORMAL without asking it, but the hub stays in the mode it was in when its connection dropped, and
+	 * it only reports a change. So this is set when the hub comes back, and cleared when it reports a
+	 * pairing or unpairing mode, which it does only on entering one, or when it is told to stop both.
+	 */
+	public static boolean isHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
+		return Variable.hubModeUnknown.isSet(context);
+	}
+
+	public static void setHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubModeUnknown.set(context);
+	}
+
+	public static void clearHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubModeUnknown.clear(context);
+	}
+
+	/**
+	 * Whether the search has asked the hub to pair again for its remaining time, so that the hub's
+	 * window ends with it. A client's StartPairing or Search clears it: a hub that is already pairing
+	 * keeps its window's timer for them, so the window may again end before the search.
+	 */
+	public static boolean isHubPairingResent(SubsystemContext<PairingSubsystemModel> context) {
+		return Variable.hubPairingResent.isSet(context);
+	}
+
+	public static void setHubPairingResent(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubPairingResent.set(context);
+	}
+
+	public static void clearHubPairingResent(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubPairingResent.clear(context);
+	}
+
+	/** Saves the START_PAIRING sent to the hub for a client, so that one sent again asks for the same. */
+	public static void setHubPairingRequest(SubsystemContext<PairingSubsystemModel> context, MessageBody request) {
+		Variable.hubPairingRequest.set(context, request.getAttributes());
+	}
+
+	/** The saved START_PAIRING with the given timeout, or a plain one if none was saved. */
+	public static MessageBody hubPairingRequest(SubsystemContext<PairingSubsystemModel> context, long timeoutMs) {
+		Map<String, Object> saved = Variable.hubPairingRequest.get(context).as(TypeMarker.mapOf(Object.class));
+		Map<String, Object> attributes = saved == null ? new HashMap<>() : new HashMap<>(saved);
+		attributes.put(PairingRequestRequest.ATTR_ACTIONTYPE, PairingRequestRequest.ACTIONTYPE_START_PAIRING);
+		attributes.put(PairingRequestRequest.ATTR_TIMEOUT, timeoutMs);
+		attributes.putIfAbsent(PairingRequestRequest.ATTR_PRODUCTPAIRINGMODE, "");
+		attributes.putIfAbsent(PairingRequestRequest.ATTR_S2PINENTRY, false);
+		return MessageBody.buildMessage(PairingRequestRequest.NAME, attributes);
+	}
+
+	/** Forgets what the hub was asked for, when pairing ends. */
+	public static void clearHubPairingRequest(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubPairingResent.clear(context);
+		Variable.hubPairingRequest.clear(context);
 	}
 	
 	/**
@@ -222,11 +320,16 @@ public enum PairingUtils {
 	
 	private static long setPendingState(SubsystemContext<PairingSubsystemModel> context, PairingStateName state, String productAddress) {
 		LooselyTypedReference current = Variable.pendingPairingState.get(context);
-		long version = System.currentTimeMillis();
+		long now = System.currentTimeMillis();
+		long version = now;
 		if(!current.isNull()) {
 			version = current.as(HubPairingInfo.class).getVersion() + 1;
 		}
-		Variable.pendingPairingState.set(context, new HubPairingInfo(state, productAddress, version));
+		// past the request's own timeout, so an answer that is queued behind other events still counts
+		long expires = now + 2 * requestTimeoutMs();
+		Variable.pendingPairingState.set(context, new HubPairingInfo(state, productAddress, version, expires));
+		// so that a change the hub never answers is let go of even when its request's timeout doesn't arrive
+		SubsystemUtils.setTimeout(new Date(expires), context, VAR_PENDING_TIMEOUT);
 		return version;
 	}
 

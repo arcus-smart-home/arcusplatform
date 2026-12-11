@@ -32,11 +32,15 @@ import com.iris.messages.capability.PairingSubsystemCapability.PairingFailedEven
 import com.iris.messages.capability.PairingSubsystemCapability.PairingIdleTimeoutEvent;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
+import com.iris.messages.model.Model;
+import com.iris.messages.model.hub.HubModel;
 import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.service.BridgeService;
+import com.iris.platform.pairing.PairingDuration;
 import com.iris.platform.subsystem.pairing.BridgePairingInfo;
 import com.iris.platform.subsystem.pairing.PairingUtils;
 import com.iris.platform.subsystem.pairing.ProductLoaderForPairing.ProductCacheInfo;
+import com.iris.platform.subsystem.pairing.S2PinPairing;
 import com.iris.prodcat.ProductCatalogEntry;
 
 // FIXME should really split HubSearching and CloudSearching they are fairly different
@@ -44,6 +48,8 @@ public class SearchingState extends PairingState {
 	private static final String VAR_IDLE_TIMEOUT = "idleTimeout";
 	private static final String VAR_CLOUD_RETRY = "cloudTimeout";
 	private static final String IPCD_ERROR_CODE = "IPCD_UNEXPECTED_ERROR";
+	/** With no more of the search left than this, a hub that isn't pairing ends it rather than being asked again. */
+	static final long MIN_RESUME_MS = TimeUnit.SECONDS.toMillis(15);
 
 	SearchingState() {
 		super(PairingStateName.Searching);
@@ -123,6 +129,117 @@ public class SearchingState extends PairingState {
 			context.setVariable(VAR_IDLE_TIMEOUT, true);
 		}
 		return moved;
+	}
+
+	@Override
+	public String onHubPairingIdle(SubsystemContext<PairingSubsystemModel> context) {
+		// The hub's window can close before the search's: a hub that is already pairing keeps its window's
+		// timer when it is asked again, as it is when the search starts from the steps screens. So it is
+		// asked once more for what is left. Leaving that window early means it was stopped or can't stay
+		// in pairing mode, and asking yet again would fight that, so the search ends.
+		return hubNotPairing(context, !PairingUtils.isHubPairingResent(context));
+	}
+
+	@Override
+	public String onHubReconnected(SubsystemContext<PairingSubsystemModel> context) {
+		return hubNotPairing(context, true);
+	}
+
+	@Override
+	public String onS2PinEnded(SubsystemContext<PairingSubsystemModel> context) {
+		if(!isHubNormal(context)) {
+			return name();
+		}
+		// a NORMAL left to the end of the wait, which had it come straight away would have been handled the same
+		return hubNotPairing(context, PairingUtils.isHubModeUnknown(context) || !PairingUtils.isHubPairingResent(context));
+	}
+
+	@Override
+	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
+		// A NORMAL that came while the request was pending was left to its answer, and there won't be one.
+		// The hub isn't asked again: it refused or didn't answer, and the client was told it failed.
+		return isHubNormal(context) ? hubNotPairing(context, false) : name();
+	}
+
+	/**
+	 * The hub is at NORMAL as far as the platform knows: it has left pairing mode, or it has come back
+	 * online in a mode it hasn't reported. With enough of the search left and mayResume, it is asked to
+	 * pair for the rest, otherwise the search ends, and Idle stops a hub whose mode isn't known.
+	 */
+	private String hubNotPairing(SubsystemContext<PairingSubsystemModel> context, boolean mayResume) {
+		if(!context.model().isPairingModeHUB()) {
+			// a cloud or OAuth search doesn't use the hub
+			return name();
+		}
+		if(PairingUtils.getHubPairingInfo(context).isPresent()) {
+			// The answer to the request on its way to the hub decides. The hub passes through NORMAL
+			// when it is moved between pairing and unpairing, and the window a new request replaces
+			// can close after the request was sent.
+			context.logger().debug("Hub is not pairing while a request to it is pending, waiting for its answer");
+			return name();
+		}
+		if(S2PinPairing.holdSearchUntil(context).getTime() > System.currentTimeMillis()) {
+			// The hub's window doesn't end a key exchange waiting for a PIN, see docs/zwave-s2-pin-pairing.md,
+			// and it isn't restarted under one. onS2PinEnded looks again.
+			context.logger().debug("Hub is not pairing while a device waits for an S2 PIN, searching until that ends");
+			return name();
+		}
+		Date searchTimeout = context.model().getSearchTimeout();
+		long remainingMs = searchTimeout == null ? 0 : searchTimeout.getTime() - System.currentTimeMillis();
+		if(mayResume && remainingMs > MIN_RESUME_MS) {
+			resumeHubPairing(context, remainingMs);
+			return name();
+		}
+		context.logger().debug("Hub is not pairing, ending the search with [{}] ms left", remainingMs);
+		return PairingStateName.Idle.name();
+	}
+
+	/**
+	 * Asks the hub to pair for the rest of the search, so that its window ends with the search. A hub
+	 * whose mode isn't known is told to stop first, since one still pairing would keep its window's timer.
+	 */
+	private void resumeHubPairing(SubsystemContext<PairingSubsystemModel> context, long remainingMs) {
+		Optional<Model> hub = PairingUtils.getHubModel(context);
+		if(!hub.isPresent()) {
+			return;
+		}
+		boolean stopFirst = PairingUtils.isHubModeUnknown(context);
+		if(stopFirst) {
+			stopHubPairing(context, hub.get().getAddress());
+		}
+		long timeoutMs = PairingDuration.clamp(remainingMs, "the rest of the search");
+		context.logger().info("Asking hub [{}] to pair for the [{}] ms left of the search, stopping it first [{}]", hub.get().getAddress(), timeoutMs, stopFirst);
+		MessageBody request = PairingUtils.hubPairingRequest(context, timeoutMs);
+		long version = PairingUtils.setSearchingPending(context);
+		PairingUtils.setHubPairingResent(context);
+		sendHubRequest(context, request, new ResponseAction<PairingSubsystemModel>() {
+			@Override
+			public void onResponse(SubsystemContext<PairingSubsystemModel> context, PlatformMessage response) {
+				if(response.isError()) {
+					onError(context, new ErrorEventException(response.getValue()));
+					return;
+				}
+				PairingStateMachine.get(context).onHubPairing();
+				PairingUtils.clearPendingPairingStateIf(context, version);
+			}
+
+			@Override
+			public void onTimeout(SubsystemContext<PairingSubsystemModel> context) {
+				PairingUtils.clearPendingPairingStateIf(context, version);
+				PairingStateMachine.get(context).onHubPairingFailed("Timeout contacting hub");
+			}
+
+			@Override
+			public void onError(SubsystemContext<PairingSubsystemModel> context, Throwable cause) {
+				context.logger().debug("Hub refused to pair for the rest of the search", cause);
+				PairingUtils.clearPendingPairingStateIf(context, version);
+				PairingStateMachine.get(context).onHubPairingFailed(Errors.fromException(cause).getMessage());
+			}
+		});
+	}
+
+	private static boolean isHubNormal(SubsystemContext<PairingSubsystemModel> context) {
+		return PairingUtils.getHubModel(context).map(HubModel::isStateNORMAL).orElse(false);
 	}
 
 	@Override
