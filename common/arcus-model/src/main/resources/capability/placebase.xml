@@ -417,7 +417,7 @@
          <c:return
             name="invitations"
             type="list&lt;Invitation&gt;"
-            description="The list of all pending invitations sent for this place. Everyone at the place sees who is invited, but an invitation's code is shown only to the person who sent it and the account owner, and is empty for everyone else."
+            description="The list of all pending invitations sent for this place. Everyone at the place sees who is invited, but an invitation's code is shown only to the person who sent it and the account owner, so other members can't use an invitation someone else sent. Everyone else gets a placeholder in place of each code, which starts with hidden-, differs for each invitation in the list, and is refused by CancelInvitation."
             optional="false"/>
       </c:method>
       
@@ -429,7 +429,7 @@
             <c:parameter
                name="code"
                type="string"
-               description="The code to cancel, as place:PendingInvitations shows it to the person who sent the invitation and the account owner"
+               description="The code to cancel, as place:PendingInvitations shows it to the person who sent the invitation and the account owner. A blank code or a placeholder is refused."
                optional="false"/>
          </c:parameters>
       </c:method>

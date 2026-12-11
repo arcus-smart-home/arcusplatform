@@ -42,7 +42,7 @@ import com.iris.test.Modules;
 
 /**
  * place:CancelInvitation takes the invitation's code, which place:PendingInvitations shows only to
- * the invitation's sender and the account owner. Everyone else gets an empty code, and the apps
+ * the invitation's sender and the account owner. Everyone else gets a placeholder, and the apps
  * send that back when they press cancel.
  */
 @Mocks({InvitationDAO.class, PersonDAO.class, AuthorizationGrantDAO.class, PlacePopulationCacheManager.class})
@@ -106,13 +106,14 @@ public class CancelInvitationHandlerTest extends IrisMockTestCase {
    }
 
    @Test
-   public void testRefusesTheEmptyCodeOthersAreShown() throws Exception {
+   public void testRefusesThePlaceholderCodesOthersAreShown() throws Exception {
       replay();
 
-      for(String blank : new String[] { "", " " }) {
+      // an unknown code is taken as already cancelled, so these have to be refused explicitly
+      for(String placeholder : new String[] { "hidden-1", "HIDDEN-2", " hidden-3", "", " " }) {
          try {
-            handler.handleRequest(place, request(blank));
-            fail("expected a blank code to be refused");
+            handler.handleRequest(place, request(placeholder));
+            fail("expected " + placeholder + " to be refused");
          }
          catch(ErrorEventException e) {
             assertEquals(Errors.CODE_INVALID_PARAM, e.getCode());

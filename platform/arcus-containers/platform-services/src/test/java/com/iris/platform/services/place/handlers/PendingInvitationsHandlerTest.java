@@ -110,7 +110,7 @@ public class PendingInvitationsHandlerTest extends IrisMockTestCase {
 
       List<Map<String, Object>> invitations = invitations(handler.handleRequest(place, request(memberId)));
 
-      assertEquals(Arrays.asList("mine11", "", ""), codes(invitations));
+      assertEquals(Arrays.asList("mine11", "hidden-2", "hidden-3"), codes(invitations));
       // who is invited is still shown
       assertEquals(Arrays.asList("Mine", "Others", "Owners"), invitations.stream().map((i) -> i.get(Invitation.ATTR_INVITEEFIRSTNAME)).collect(Collectors.toList()));
       assertEquals("others@example.com", invitations.get(1).get(Invitation.ATTR_INVITEEEMAIL));
@@ -138,7 +138,23 @@ public class PendingInvitationsHandlerTest extends IrisMockTestCase {
             .isRequestMessage(true)
             .create();
 
-      assertEquals(Arrays.asList(""), codes(invitations(handler.handleRequest(place, request))));
+      assertEquals(Arrays.asList("hidden-1"), codes(invitations(handler.handleRequest(place, request))));
+   }
+
+   @Test
+   public void testEachHiddenCodeHasItsOwnPlaceholder() throws Exception {
+      // the iOS app tells the entries in its people list apart by code
+      UUID otherMemberId = UUID.randomUUID();
+      grants.add(grant(otherMemberId, false));
+      expectInvitations(
+            invitation("aaa111", "First", otherMemberId),
+            invitation("bbb222", "Second", otherMemberId),
+            invitation("ccc333", "Third", ownerId));
+      replay();
+
+      List<Object> codes = codes(invitations(handler.handleRequest(place, request(memberId))));
+
+      assertEquals(Arrays.asList("hidden-1", "hidden-2", "hidden-3"), codes);
    }
 
    private void expectInvitations(Invitation... invitations) {

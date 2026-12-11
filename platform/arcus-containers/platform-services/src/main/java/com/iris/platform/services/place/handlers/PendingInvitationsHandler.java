@@ -15,6 +15,7 @@
  */
 package com.iris.platform.services.place.handlers;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,11 @@ import com.iris.security.authz.AuthorizationGrant;
 
 @Singleton
 public class PendingInvitationsHandler implements ContextualRequestMessageHandler<Place> {
+   /**
+    * Starts the code shown in place of an invitation's real one. Real codes are letters and digits
+    * only, so they never start with it.
+    */
+   static final String HIDDEN_CODE_PREFIX = "hidden-";
 
    private final InvitationDAO invitationDao;
    private final AuthorizationGrantDAO authGrantDao;
@@ -62,16 +68,20 @@ public class PendingInvitationsHandler implements ContextualRequestMessageHandle
             .map((g) -> g.getEntityId().toString())
             .collect(Collectors.toSet());
       // a code is all it takes to accept an invitation, so everyone at the place sees who is
-      // invited but only the sender and the account owner see the code
+      // invited but only the sender and the account owner see the code. that keeps members from
+      // using invitations someone else sent
       String caller = callerId(msg);
       boolean callerOwns = caller != null && grants.stream().anyMatch((g) -> g.isAccountOwner() && caller.equals(g.getEntityId().toString()));
+      List<Map<String, Object>> listed = new ArrayList<>();
+      for(Invitation invitation : invitations) {
+         if(invitation.getAccepted() != null || invitation.getRejected() != null || !withAccess.contains(invitation.getInvitorId())) {
+            continue;
+         }
+         boolean showCode = callerOwns || (caller != null && caller.equals(invitation.getInvitorId()));
+         listed.add(showCode ? invitation.toMap() : withoutCode(invitation, listed.size() + 1));
+      }
       return PlaceCapability.PendingInvitationsResponse.builder()
-            .withInvitations(
-                  invitations.stream()
-                  .filter((i) -> { return i.getAccepted() == null && i.getRejected() == null; })
-                  .filter((i) -> withAccess.contains(i.getInvitorId()))
-                  .map((i) -> callerOwns || (caller != null && caller.equals(i.getInvitorId())) ? i.toMap() : withoutCode(i))
-                  .collect(Collectors.toList()))
+            .withInvitations(listed)
             .build();
    }
 
@@ -84,12 +94,13 @@ public class PendingInvitationsHandler implements ContextualRequestMessageHandle
    }
 
    /**
-    * The invitation with an empty code. Empty rather than left out, since the iOS app identifies
-    * each entry in its people list by the code and force-unwraps it.
+    * The invitation with a placeholder for its code, made from its position in the response and
+    * nothing about the invitation. A placeholder rather than nothing, since the iOS app identifies
+    * each entry in its people list by the code, force-unwraps it, and needs each to differ.
     */
-   private static Map<String, Object> withoutCode(Invitation invitation) {
+   private static Map<String, Object> withoutCode(Invitation invitation, int position) {
       Map<String, Object> attributes = new HashMap<>(invitation.toMap());
-      attributes.put(Invitation.ATTR_CODE, "");
+      attributes.put(Invitation.ATTR_CODE, HIDDEN_CODE_PREFIX + position);
       return attributes;
    }
 
