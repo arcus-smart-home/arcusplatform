@@ -32,6 +32,7 @@ import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.Redaction;
 import com.iris.messages.address.Address;
 import com.iris.messages.service.SessionService;
 
@@ -55,7 +56,7 @@ public class ShiroSessionRegistryExpirer extends SessionListenerAdapter {
    
     @Override
 	public void onStop(org.apache.shiro.session.Session session) {
-    	logger.debug("onStop called for session [{}]", session.getId());
+    	logger.debug("onStop called for session [{}]", Redaction.fingerprint(String.valueOf(session.getId())));
     	List<Session> existingSessions = findSessionFromRegistry(session);    	
     	for(Session curSession : existingSessions) {    	
     		curSession.disconnect(Constants.SESSION_EXPIRED_STATUS); 		
@@ -65,7 +66,7 @@ public class ShiroSessionRegistryExpirer extends SessionListenerAdapter {
 
 	@Override
 	public void onExpiration(org.apache.shiro.session.Session session) {
-    	logger.debug("onExpiration called for session [{}]", session.getId());
+    	logger.debug("onExpiration called for session [{}]", Redaction.fingerprint(String.valueOf(session.getId())));
     	List<Session> existingSessions = findSessionFromRegistry(session);    	  	
     	for(Session curSession : existingSessions) { 
     		curSession.disconnect(Constants.SESSION_EXPIRED_STATUS);    		
@@ -90,7 +91,7 @@ public class ShiroSessionRegistryExpirer extends SessionListenerAdapter {
 		MessageBody body = SessionService.SessionExpiredEvent.builder().withSessionId(session.getId().toString()).build();
 		PlatformMessage event = PlatformMessage.buildBroadcast(body, Address.platformService(SessionService.NAMESPACE)).create();
 	    bus.send(event);
-	    logger.debug("SessionExpiredEvent emitted for session [{}]", session.getId());
+	    logger.debug("SessionExpiredEvent emitted for session [{}]", Redaction.fingerprint(String.valueOf(session.getId())));
 	}
 }
 
