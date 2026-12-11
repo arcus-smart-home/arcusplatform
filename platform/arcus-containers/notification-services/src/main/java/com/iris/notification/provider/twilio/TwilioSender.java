@@ -18,6 +18,10 @@ package com.iris.notification.provider.twilio;
 import static java.lang.String.format;
 
 import java.net.URI;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -26,8 +30,10 @@ import java.util.stream.Collectors;
 
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.ChainElement;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.util.Timeout;
 
@@ -40,6 +46,7 @@ import com.iris.messages.model.Person;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.provider.ivr.TwilioHelper;
 import com.iris.util.Net;
+import com.twilio.base.Page;
 import com.twilio.exception.ApiException;
 import com.twilio.http.HttpClient;
 import com.twilio.http.HttpMethod;
@@ -56,6 +63,8 @@ public class TwilioSender {
    private final static String CUSTOM_MESSAGE_PARAM_NAME = "customMessage";
    private final static String SCRIPT_PARAM_NAME = "script";
    private final static Set<String> MACHINE_DETECTION_VALUES = ImmutableSet.of("Enable", "DetectMessageEnd");
+   // far more than the calls one person gets from this service in the time it takes to check
+   private final static long CALL_LOOKUP_PAGE_SIZE = 20;
 
    @Inject @Named("twilio.account.from") private String twilioAccountFrom;
    @Inject @Named("twilio.callback.serverurl") private String twilioCallbackServerUrl;
@@ -81,14 +90,29 @@ public class TwilioSender {
    }
 
    /**
-    * The SDK's default client with explicit timeouts (see {@link TwilioHttpConfig}), and with Apache
-    * HttpClient's own retries turned off: its default strategy re-sends any request, a POST included,
-    * that is answered 429 or 503.
+    * The SDK's default client with explicit timeouts (see {@link TwilioHttpConfig}), changed in three ways:
+    * <ul>
+    * <li>Apache HttpClient's own retries are off: its default strategy re-sends any request, a POST
+    *     included, that is answered 429 or 503.</li>
+    * <li>Connections are not reused. A pooled connection that Twilio or a proxy has closed while it sat idle
+    *     fails only once the request is written to it, as a reset or a NoHttpResponseException, and by then
+    *     nothing says whether the call was created. A new connection for each request costs a TLS handshake
+    *     on a call that is rare and must not be lost.</li>
+    * <li>{@link SingleAttemptHttpClient#MARK_CONNECTED} runs once the connection, including any proxy tunnel
+    *     and the TLS handshake, is made, so a failure before then is known to be one that sent nothing.</li>
+    * </ul>
     */
    static HttpClient newTransport(int connectTimeoutMs, int readTimeoutMs) {
+      return newTransport(connectTimeoutMs, readTimeoutMs, 20, null);
+   }
+
+   /**
+    * @param proxy a proxy to use in place of the https.proxyHost system property, for tests
+    */
+   static HttpClient newTransport(int connectTimeoutMs, int readTimeoutMs, int maxConnPerRoute, HttpHost proxy) {
       Timeout connect = Timeout.ofMilliseconds(connectTimeoutMs);
       Timeout read = Timeout.ofMilliseconds(readTimeoutMs);
-      return new NetworkHttpClient(HttpClientBuilder.create()
+      HttpClientBuilder builder = HttpClientBuilder.create()
             .useSystemProperties()
             .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
                   .setDefaultConnectionConfig(ConnectionConfig.custom()
@@ -99,15 +123,20 @@ public class TwilioSender {
                         .setSoTimeout(read)
                         .setSoKeepAlive(true)
                         .build())
-                  .setMaxConnPerRoute(20)
+                  .setMaxConnPerRoute(maxConnPerRoute)
                   .setMaxConnTotal(100)
                   .build())
             .setDefaultRequestConfig(RequestConfig.custom()
                   .setConnectionRequestTimeout(connect)
                   .setResponseTimeout(read)
-                  .setConnectionKeepAlive(HttpClient.CONNECTION_KEEP_ALIVE)
                   .build())
-            .disableAutomaticRetries());
+            .setConnectionReuseStrategy((request, response, context) -> false)
+            .addExecInterceptorAfter(ChainElement.CONNECT.name(), "twilio-connected", SingleAttemptHttpClient.MARK_CONNECTED)
+            .disableAutomaticRetries();
+      if(proxy != null) {
+         builder.setProxy(proxy);
+      }
+      return new NetworkHttpClient(builder);
    }
 
    /**
@@ -146,13 +175,50 @@ public class TwilioSender {
 
       // a client of its own, so what it saw can only be this call's (the connection pool is shared)
       SingleAttemptHttpClient attempt = new SingleAttemptHttpClient(transport);
+      Instant sentAt = Instant.now();
       try {
-         Call call = creator.create(new TwilioRestClient.Builder(twilioAccountSid, twilioAccountAuth).httpClient(attempt).build());
+         Call call = creator.create(client(attempt));
          return call.getSid();
       }
       catch(RuntimeException e) {
-         throw failure(e, attempt);
+         throw failure(e, attempt, sentAt);
       }
+   }
+
+   /**
+    * Asks Twilio for a call it created to the recipient from this service's number at or after
+    * {@code sentAt}. An alarm call whose outcome was unclear is checked this way before it is placed again.
+    *
+    * <p>The list is filtered by To, From and a start time no earlier than the send time, so one short page
+    * holds every candidate. Each call's creation time is then compared with the send time, to the second,
+    * since that is all Twilio gives: a call created before the request was sent cannot be the one it
+    * created. A call to the same person from another notification created in the same second would be
+    * taken for this one, which is unlikely enough to accept. A call still queued, with no start time yet,
+    * is not listed and so is placed again; after the wait that is rare, and for an alarm a second call is
+    * better than a missed one.
+    *
+    * @return the SID of a matching call, or null if there is none
+    * @throws RuntimeException if Twilio could not be asked or its answer could not be read
+    */
+   public String findCallSince(Person recipient, Instant sentAt) {
+      Instant since = sentAt.truncatedTo(ChronoUnit.SECONDS);
+      Page<Call> page = Call.reader()
+            .setTo(new PhoneNumber(recipient.getMobileNumber()))
+            .setFrom(new PhoneNumber(twilioAccountFrom))
+            .setStartTimeAfter(ZonedDateTime.ofInstant(since, ZoneOffset.UTC))
+            .setPageSize(CALL_LOOKUP_PAGE_SIZE)
+            .firstPage(client(new SingleAttemptHttpClient(transport)));
+      for(Call call : page.getRecords()) {
+         ZonedDateTime created = call.getDateCreated();
+         if(created != null && !created.toInstant().isBefore(since)) {
+            return call.getSid();
+         }
+      }
+      return null;
+   }
+
+   private TwilioRestClient client(HttpClient httpClient) {
+      return new TwilioRestClient.Builder(twilioAccountSid, twilioAccountAuth).httpClient(httpClient).build();
    }
 
    private CallCreator creatorFor(Notification notification, Person recipient) {
@@ -211,14 +277,14 @@ public class TwilioSender {
       return creator;
    }
 
-   private static TwilioCallException failure(RuntimeException e, SingleAttemptHttpClient attempt) {
-      TwilioCallOutcome outcome = TwilioCallOutcome.of(e, attempt.wasSent(), attempt.getStatus());
+   private static TwilioCallException failure(RuntimeException e, SingleAttemptHttpClient attempt, Instant sentAt) {
+      TwilioCallOutcome outcome = TwilioCallOutcome.of(e, attempt.wasConnected(), attempt.getStatus());
       Integer status = attempt.getStatus();
       if(status == null) {
-         return new TwilioCallException(outcome, String.valueOf(e), e);
+         return new TwilioCallException(outcome, String.valueOf(e), e, sentAt);
       }
       if(TwilioRestClient.SUCCESS.test(status)) {
-         return new TwilioCallException(outcome, format("Twilio answered HTTP %d, but the answer could not be read", status), e);
+         return new TwilioCallException(outcome, format("Twilio answered HTTP %d, but the answer could not be read", status), e, sentAt);
       }
       // Twilio's own message usually quotes the phone number, so it is left out of the logs and the audit.
       Integer code = e instanceof ApiException ? ((ApiException) e).getCode() : null;
@@ -230,6 +296,6 @@ public class TwilioSender {
       if(moreInfo != null) {
          message += " (" + moreInfo + ")";
       }
-      return new TwilioCallException(outcome, message, null);
+      return new TwilioCallException(outcome, message, null, sentAt);
    }
 }

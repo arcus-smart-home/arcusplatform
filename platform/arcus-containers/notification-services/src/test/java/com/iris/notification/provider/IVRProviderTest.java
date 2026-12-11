@@ -20,6 +20,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 import org.junit.Before;
@@ -39,6 +41,7 @@ import com.iris.metrics.IrisMetrics;
 import com.iris.notification.NotificationService;
 import com.iris.notification.dispatch.DispatchException;
 import com.iris.notification.dispatch.DispatchUnsupportedByUserException;
+import com.iris.notification.dispatch.UnconfirmedDispatchException;
 import com.iris.notification.message.NotificationBuilder;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioCallException;
@@ -48,6 +51,7 @@ import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
 import com.iris.platform.notification.NotificationPriority;
+import com.twilio.exception.ApiException;
 
 @RunWith(MockitoJUnitRunner.class)
 public class IVRProviderTest {
@@ -189,17 +193,97 @@ public class IVRProviderTest {
        return n;
     }
 
-    // Twilio may have the call, so it is recorded as an error rather than handed back to be retried
+    // Twilio may have a call that is not an alarm call, so it is recorded as an error rather than handed back to be retried
     @Test
-    public void anAmbiguousCallIsNotRetried() throws Exception {
+    public void anAmbiguousOrdinaryCallIsNotRetried() throws Exception {
+       Notification call = notification(NotificationPriority.HIGH);
        long before = counter(IVRProvider.AMBIGUOUS_COUNTER);
-       Mockito.when(twilioSender.sendIVR(notification, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null));
+       long critical = counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER);
+       Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT));
 
-       ivr.notifyCustomer(notification);
+       ivr.notifyCustomer(call);
 
-       Mockito.verify(responder).handleError(Mockito.eq(notification), Mockito.eq(false), Mockito.anyString());
-       Mockito.verify(responder, Mockito.never()).handleHandOff(notification);
+       Mockito.verify(responder).handleError(Mockito.eq(call), Mockito.eq(false), Mockito.anyString());
+       Mockito.verify(responder, Mockito.never()).handleHandOff(call);
+       Mockito.verify(twilioSender, Mockito.never()).findCallSince(Mockito.any(), Mockito.any());
        assertEquals(before + 1, counter(IVRProvider.AMBIGUOUS_COUNTER));
+       assertEquals(critical, counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER));
+    }
+
+    // for an alarm a missed call is worse than a second one, so it is looked for in Twilio's call log before it is placed again
+    @Test
+    public void anAmbiguousAlarmCallIsCheckedBeforeItIsPlacedAgain() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long ambiguous = counter(IVRProvider.AMBIGUOUS_COUNTER);
+       long ambiguousCritical = counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER);
+
+       UnconfirmedDispatchException e = unconfirmed(alarm);
+
+       assertTrue(e.isRetryable());
+       assertEquals(Duration.ofMillis(IVRProvider.DEFAULT_VERIFY_DELAY_MS), e.getCheckDelay());
+       assertEquals(ambiguous + 1, counter(IVRProvider.AMBIGUOUS_COUNTER));
+       assertEquals(ambiguousCritical + 1, counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER));
+       // nothing is looked up or recorded until the retry processor asks
+       Mockito.verify(twilioSender, Mockito.never()).findCallSince(Mockito.any(), Mockito.any());
+       Mockito.verify(responder, Mockito.never()).handleError(Mockito.any(), Mockito.anyBoolean(), Mockito.anyString());
+    }
+
+    @Test
+    public void anAlarmCallInTheCallLogIsNotPlacedAgain() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long placed = counter(IVRProvider.VERIFIED_PLACED_COUNTER);
+       UnconfirmedDispatchException e = unconfirmed(alarm);
+       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenReturn("CA00000000000000000000000000000001");
+
+       assertTrue(e.wasDelivered());
+
+       Mockito.verify(responder).handleHandOff(alarm);
+       assertEquals(placed + 1, counter(IVRProvider.VERIFIED_PLACED_COUNTER));
+    }
+
+    @Test
+    public void anAlarmCallMissingFromTheCallLogIsPlacedAgain() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long notPlaced = counter(IVRProvider.VERIFIED_NOT_PLACED_COUNTER);
+       UnconfirmedDispatchException e = unconfirmed(alarm);
+       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenReturn(null);
+
+       assertFalse(e.wasDelivered());
+
+       Mockito.verify(responder, Mockito.never()).handleHandOff(alarm);
+       assertEquals(notPlaced + 1, counter(IVRProvider.VERIFIED_NOT_PLACED_COUNTER));
+    }
+
+    @Test
+    public void anAlarmCallIsPlacedAgainWhenTheCallLogCannotBeChecked() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long failed = counter(IVRProvider.VERIFY_FAILED_COUNTER);
+       UnconfirmedDispatchException e = unconfirmed(alarm);
+       Mockito.when(twilioSender.findCallSince(person, SENT_AT)).thenThrow(new ApiException("Service Unavailable", 20503, null, 503, 503, null, null, null));
+
+       assertFalse(e.wasDelivered());
+
+       assertEquals(failed + 1, counter(IVRProvider.VERIFY_FAILED_COUNTER));
+    }
+
+    @Test
+    public void theCheckWaitsAsConfigured() throws Exception {
+       ivr.setVerifyDelayMs(20000);
+       assertEquals(Duration.ofSeconds(20), unconfirmed(notification(NotificationPriority.CRITICAL)).getCheckDelay());
+    }
+
+    private static final Instant SENT_AT = Instant.parse("2026-12-11T10:00:00Z");
+
+    private UnconfirmedDispatchException unconfirmed(Notification alarm) throws Exception {
+       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT));
+       try {
+          ivr.notifyCustomer(alarm);
+          fail("expected an UnconfirmedDispatchException");
+          return null;
+       }
+       catch (UnconfirmedDispatchException e) {
+          return e;
+       }
     }
 
     // nothing has reached Twilio, so it is safe to try again; a RuntimeException would end it for good

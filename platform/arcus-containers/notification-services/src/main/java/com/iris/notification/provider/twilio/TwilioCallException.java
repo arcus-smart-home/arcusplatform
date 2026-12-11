@@ -15,6 +15,8 @@
  */
 package com.iris.notification.provider.twilio;
 
+import java.time.Instant;
+
 /**
  * Twilio did not return a call SID. {@link #getOutcome()} says whether a call may have been placed anyway.
  */
@@ -22,13 +24,27 @@ public class TwilioCallException extends Exception {
    private static final long serialVersionUID = 1L;
 
    private final TwilioCallOutcome outcome;
+   private final Instant sentAt;
 
    public TwilioCallException(TwilioCallOutcome outcome, String message, Throwable cause) {
+      this(outcome, message, cause, null);
+   }
+
+   public TwilioCallException(TwilioCallOutcome outcome, String message, Throwable cause, Instant sentAt) {
       super(message, cause);
       this.outcome = outcome;
+      this.sentAt = sentAt;
    }
 
    public TwilioCallOutcome getOutcome() {
       return outcome;
+   }
+
+   /**
+    * When the request was handed to the HTTP client, just before it could have reached Twilio, or null if
+    * it never was. A call it created cannot be older than this.
+    */
+   public Instant getSentAt() {
+      return sentAt;
    }
 }

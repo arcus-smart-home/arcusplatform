@@ -48,9 +48,14 @@ public class TwilioCallOutcomeTest {
       return TwilioCallOutcome.of(new ApiException("HTTP " + status, code, null, status, status, null, null, null), true, status);
    }
 
-   // what NetworkHttpClient throws for an IOException, when no answer arrived
-   private static TwilioCallOutcome transport(IOException cause) {
+   // what NetworkHttpClient throws for an IOException, when no answer arrived, once the connection was made
+   private static TwilioCallOutcome afterConnecting(IOException cause) {
       return TwilioCallOutcome.of(new ApiException(cause.getMessage(), cause), true, null);
+   }
+
+   // and before it was: leasing, connecting, the proxy's CONNECT or the TLS handshake failed
+   private static TwilioCallOutcome beforeConnecting(IOException cause) {
+      return TwilioCallOutcome.of(new ApiException(cause.getMessage(), cause), false, null);
    }
 
    @Test
@@ -107,20 +112,29 @@ public class TwilioCallOutcomeTest {
 
    @Test
    public void aConnectionThatWasNeverMadeWasNotPlaced() {
-      assertEquals(NOT_PLACED, transport(new ConnectException("Connection refused")));
-      assertEquals(NOT_PLACED, transport(new HttpHostConnectException("Connect to api.twilio.com failed")));
-      assertEquals(NOT_PLACED, transport(new ConnectTimeoutException("Connect timed out")));
-      assertEquals(NOT_PLACED, transport(new UnknownHostException("api.twilio.com")));
-      assertEquals(NOT_PLACED, transport(new SSLHandshakeException("handshake failed")));
-      assertEquals(NOT_PLACED, transport(new ConnectionRequestTimeoutException("pool timed out")));
+      assertEquals(NOT_PLACED, beforeConnecting(new ConnectException("Connection refused")));
+      assertEquals(NOT_PLACED, beforeConnecting(new HttpHostConnectException("Connect to api.twilio.com failed")));
+      assertEquals(NOT_PLACED, beforeConnecting(new ConnectTimeoutException("Connect timed out")));
+      assertEquals(NOT_PLACED, beforeConnecting(new UnknownHostException("api.twilio.com")));
+      assertEquals(NOT_PLACED, beforeConnecting(new SSLHandshakeException("handshake failed")));
+      assertEquals(NOT_PLACED, beforeConnecting(new ConnectionRequestTimeoutException("pool timed out")));
+   }
+
+   // Through a proxy, a TLS handshake that times out in the tunnel, or a CONNECT answered too slowly, is a plain
+   // read timeout. Only where it happened says that nothing was sent.
+   @Test
+   public void aTimeoutBeforeTheConnectionWasMadeWasNotPlaced() {
+      assertEquals(NOT_PLACED, beforeConnecting(new SocketTimeoutException("Read timed out")));
+      assertEquals(NOT_PLACED, beforeConnecting(new SSLException("Connection reset")));
+      assertEquals(NOT_PLACED, beforeConnecting(new NoHttpResponseException("proxy failed to respond")));
    }
 
    @Test
-   public void aFailureAfterSendingIsAmbiguous() {
-      assertEquals(AMBIGUOUS, transport(new SocketTimeoutException("Read timed out")));
-      assertEquals(AMBIGUOUS, transport(new NoHttpResponseException("api.twilio.com failed to respond")));
-      assertEquals(AMBIGUOUS, transport(new SocketException("Connection reset")));
-      assertEquals(AMBIGUOUS, transport(new SSLException("closed")));
+   public void aFailureAfterConnectingIsAmbiguous() {
+      assertEquals(AMBIGUOUS, afterConnecting(new SocketTimeoutException("Read timed out")));
+      assertEquals(AMBIGUOUS, afterConnecting(new NoHttpResponseException("api.twilio.com failed to respond")));
+      assertEquals(AMBIGUOUS, afterConnecting(new SocketException("Connection reset")));
+      assertEquals(AMBIGUOUS, afterConnecting(new SSLException("closed")));
       assertEquals(AMBIGUOUS, TwilioCallOutcome.of(new ApiConnectionException("Call creation failed: Unable to connect to server"), true, null));
    }
 

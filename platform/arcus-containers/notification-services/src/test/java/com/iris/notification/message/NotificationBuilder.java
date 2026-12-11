@@ -90,6 +90,12 @@ public class NotificationBuilder {
         return this;
     }
 
+    /** Seconds after its timestamp that the notification expires; below zero, it never does. */
+    public NotificationBuilder withTimeToLive(int timeToLive) {
+        this.timeToLive = timeToLive;
+        return this;
+    }
+
     public NotificationBuilder withEmailRecipient(EmailRecipient emailRecipient) {
        this.emailRecipient = emailRecipient;
        isEmailRequest = true;

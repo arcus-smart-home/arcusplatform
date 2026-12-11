@@ -15,16 +15,7 @@
  */
 package com.iris.notification.provider.twilio;
 
-import java.net.ConnectException;
-import java.net.NoRouteToHostException;
-import java.net.PortUnreachableException;
-import java.net.UnknownHostException;
 import java.util.Set;
-
-import javax.net.ssl.SSLHandshakeException;
-
-import org.apache.hc.client5.http.ConnectTimeoutException;
-import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 
 import com.google.common.collect.ImmutableSet;
 import com.twilio.exception.ApiException;
@@ -34,13 +25,14 @@ import com.twilio.exception.ApiException;
  *
  * <p>Creating a call is not idempotent: Twilio has no idempotency key for it, so sending the request
  * again after Twilio accepted it rings the person again. Only a failure that shows the call was not
- * created may be tried again.
+ * created may be tried again straight away; an {@link #AMBIGUOUS} alarm call is tried again only once
+ * Twilio's call log does not show it.
  */
 public enum TwilioCallOutcome {
 
    /**
-    * No call was created and trying again may work: the request never left this host, or Twilio refused
-    * it before acting on it (a 4xx, a 429 rate limit or a 503).
+    * No call was created and trying again may work: the request never reached Twilio because no connection
+    * was made, or Twilio refused it before acting on it (a 4xx, a 429 rate limit or a 503).
     */
    NOT_PLACED,
 
@@ -64,7 +56,7 @@ public enum TwilioCallOutcome {
 
    /**
     * Twilio may have created the call, but nothing says whether it did: a read timeout or a dropped
-    * connection after the request was sent, a 500, 502 or 504, or a success that could not be read.
+    * connection after the connection was made, a 500, 502 or 504, or a success that could not be read.
     */
    AMBIGUOUS;
 
@@ -111,14 +103,11 @@ public enum TwilioCallOutcome {
     * Classifies an exception thrown while creating a call.
     *
     * @param error what was thrown
-    * @param sent whether the request was handed to the HTTP transport
+    * @param connected whether a connection to Twilio was made and the request was about to be written, as
+    *        {@link SingleAttemptHttpClient#wasConnected()} reports it
     * @param status the HTTP status Twilio answered with, or null if no answer arrived
     */
-   public static TwilioCallOutcome of(Throwable error, boolean sent, Integer status) {
-      if(!sent) {
-         // building the request failed, so it never left this host
-         return NOT_PLACED;
-      }
+   public static TwilioCallOutcome of(Throwable error, boolean connected, Integer status) {
       if(status != null) {
          if(status >= 200 && status < 300) {
             // Twilio created the call; reading its answer is what failed
@@ -147,27 +136,10 @@ public enum TwilioCallOutcome {
          // 500, 502, 504: the request reached Twilio and may have created the call before it failed.
          return AMBIGUOUS;
       }
-      for(Throwable cause = error; cause != null; cause = cause.getCause()) {
-         if(neverConnected(cause)) {
-            return NOT_PLACED;
-         }
-      }
-      return AMBIGUOUS;
-   }
-
-   // Failures that happen before a connection to Twilio exists, so no part of the request was sent.
-   private static boolean neverConnected(Throwable cause) {
-      return
-            // ConnectTimeoutException extends SocketTimeoutException, which on its own means a read timed out
-            cause instanceof ConnectTimeoutException ||
-            // includes Apache's HttpHostConnectException
-            cause instanceof ConnectException ||
-            cause instanceof UnknownHostException ||
-            cause instanceof NoRouteToHostException ||
-            cause instanceof PortUnreachableException ||
-            // the TLS handshake runs while connecting, before the request is written
-            cause instanceof SSLHandshakeException ||
-            // no pooled connection became free in time
-            cause instanceof ConnectionRequestTimeoutException;
+      // No answer. Before the connection was made nothing was written, whatever the exception: through the
+      // production proxy a TLS handshake that times out in the tunnel, or a CONNECT answered too slowly, is a
+      // plain SocketTimeoutException, just like a read timeout after sending. After it, the request may have
+      // reached Twilio: a read timeout, a reset or a NoHttpResponseException.
+      return connected ? AMBIGUOUS : NOT_PLACED;
    }
 }

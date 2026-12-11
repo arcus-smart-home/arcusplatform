@@ -17,12 +17,16 @@ package com.iris.notification.provider.twilio;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -40,6 +44,7 @@ import com.iris.platform.notification.NotificationMethod;
 import com.iris.platform.notification.NotificationPriority;
 import com.twilio.exception.ApiException;
 import com.twilio.http.HttpClient;
+import com.twilio.http.HttpMethod;
 import com.twilio.http.Request;
 import com.twilio.http.Response;
 
@@ -79,8 +84,16 @@ public class TwilioSenderTest {
             code, NUMBER, code, status));
    }
 
-   // what NetworkHttpClient throws for an IOException
-   private static Supplier<Response> transportFails(Exception cause) {
+   // what NetworkHttpClient throws for an IOException once Apache HttpClient has a connection to Twilio
+   private static Supplier<Response> transportFailsAfterConnecting(Exception cause) {
+      return () -> {
+         SingleAttemptHttpClient.markConnected();
+         throw new ApiException(cause.getMessage(), cause);
+      };
+   }
+
+   // and before it has one
+   private static Supplier<Response> transportFailsBeforeConnecting(Exception cause) {
       return () -> { throw new ApiException(cause.getMessage(), cause); };
    }
 
@@ -181,14 +194,80 @@ public class TwilioSenderTest {
 
    @Test
    public void aReadTimeoutIsAmbiguous() {
-      assertEquals(TwilioCallOutcome.AMBIGUOUS, failure(transportFails(new SocketTimeoutException("Read timed out"))).getOutcome());
+      Instant before = Instant.now();
+      TwilioCallException e = failure(transportFailsAfterConnecting(new SocketTimeoutException("Read timed out")));
+      assertEquals(TwilioCallOutcome.AMBIGUOUS, e.getOutcome());
       assertEquals(1, transport.requests);
+      // the call log is searched from here
+      assertNotNull(e.getSentAt());
+      assertFalse(e.getSentAt().isBefore(before));
+      assertFalse(e.getSentAt().isAfter(Instant.now()));
    }
 
    @Test
    public void aConnectFailureWasNotPlaced() {
-      assertEquals(TwilioCallOutcome.NOT_PLACED, failure(transportFails(new ConnectException("Connection refused"))).getOutcome());
-      assertEquals(TwilioCallOutcome.NOT_PLACED, failure(transportFails(new ConnectTimeoutException("Connect timed out"))).getOutcome());
+      assertEquals(TwilioCallOutcome.NOT_PLACED, failure(transportFailsBeforeConnecting(new ConnectException("Connection refused"))).getOutcome());
+      assertEquals(TwilioCallOutcome.NOT_PLACED, failure(transportFailsBeforeConnecting(new ConnectTimeoutException("Connect timed out"))).getOutcome());
+   }
+
+   // through the proxy, a TLS handshake that times out in the tunnel looks just like a read timeout
+   @Test
+   public void aTimeoutBeforeConnectingWasNotPlaced() {
+      assertEquals(TwilioCallOutcome.NOT_PLACED, failure(transportFailsBeforeConnecting(new SocketTimeoutException("Read timed out"))).getOutcome());
+   }
+
+   private static final Instant SENT_AT = Instant.parse("2026-12-11T10:00:00.400Z");
+
+   private static Supplier<Response> calls(String... dateCreated) {
+      StringBuilder calls = new StringBuilder();
+      for(int i = 0; i < dateCreated.length; i++) {
+         calls.append(i == 0 ? "" : ", ").append(String.format(
+               "{\"sid\": \"CA0000000000000000000000000000000%d\", \"to\": \"%s\", \"from\": \"+15555550100\", \"status\": \"ringing\", \"date_created\": \"%s\"}",
+               i, NUMBER, dateCreated[i]));
+      }
+      return respond(200, "{\"calls\": [" + calls + "], \"first_page_uri\": \"/2010-04-01/Accounts/ACtest/Calls.json?PageSize=20&Page=0\", \"next_page_uri\": null, \"previous_page_uri\": null, \"page\": 0, \"page_size\": 20, \"start\": 0, \"end\": 0, \"uri\": \"/2010-04-01/Accounts/ACtest/Calls.json?PageSize=20&Page=0\"}");
+   }
+
+   @Test
+   public void theCallLogIsSearchedByNumbersAndStartTime() {
+      TwilioSender sender = sender(calls());
+
+      assertNull(sender.findCallSince(recipient(), SENT_AT));
+
+      assertEquals(1, transport.requests);
+      Request request = transport.lastRequest;
+      assertEquals(HttpMethod.GET, request.getMethod());
+      assertTrue(request.getUrl(), request.getUrl().endsWith("/Accounts/ACtest/Calls.json"));
+      assertEquals(List.of(NUMBER), request.getQueryParams().get("To"));
+      assertEquals(List.of("+15555550100"), request.getQueryParams().get("From"));
+      // Twilio gives times to the second, so the search starts at the second the request was sent in
+      assertEquals(List.of("2026-12-11T10:00:00"), request.getQueryParams().get("StartTime>"));
+   }
+
+   @Test
+   public void aCallCreatedSinceTheRequestIsFound() {
+      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:01 +0000")).findCallSince(recipient(), SENT_AT));
+      // created in the same second, which Twilio truncates
+      assertEquals("CA00000000000000000000000000000000", sender(calls("Fri, 11 Dec 2026 10:00:00 +0000")).findCallSince(recipient(), SENT_AT));
+   }
+
+   @Test
+   public void anOlderCallIsNotTakenForThisOne() {
+      assertNull(sender(calls("Fri, 11 Dec 2026 09:59:59 +0000")).findCallSince(recipient(), SENT_AT));
+      assertEquals("CA00000000000000000000000000000001",
+            sender(calls("Fri, 11 Dec 2026 09:59:30 +0000", "Fri, 11 Dec 2026 10:00:02 +0000")).findCallSince(recipient(), SENT_AT));
+   }
+
+   @Test
+   public void aFailedSearchThrows() {
+      TwilioSender sender = sender(twilioError(500, 20500));
+      try {
+         sender.findCallSince(recipient(), SENT_AT);
+         fail("expected the search to fail");
+      }
+      catch(ApiException expected) {
+      }
+      assertEquals("tried once", 1, transport.requests);
    }
 
    @Test

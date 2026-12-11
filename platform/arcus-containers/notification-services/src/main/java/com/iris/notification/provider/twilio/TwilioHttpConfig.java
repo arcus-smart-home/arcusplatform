@@ -36,8 +36,9 @@ public class TwilioHttpConfig {
 
    /**
     * POST /Calls only queues the call; ringing happens afterwards, and Twilio usually answers within a
-    * second. A read timeout is ambiguous, so the call is treated as placed and not retried. Fifteen
-    * seconds leaves a slow Twilio room to answer while bounding how long a dispatcher thread waits.
+    * second. A read timeout is ambiguous: an alarm call is placed again only if Twilio's call log does not
+    * show it, and any other call is treated as placed. Fifteen seconds leaves a slow Twilio room to answer
+    * while bounding how long a dispatcher thread waits.
     */
    public static final int DEFAULT_READ_TIMEOUT_MS = 15000;
 
