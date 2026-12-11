@@ -16,11 +16,8 @@
 package com.iris.client.server.rest;
 
 import java.util.Date;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-
-import org.apache.commons.lang3.StringUtils;
 
 import com.google.common.base.Objects;
 import com.google.inject.Inject;
@@ -93,7 +90,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
 
       Invitation invite = invitationDao.find(code);
 
-      if(invite == null || !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail))) {
+      if(invite == null || !Objects.equal(InvitationDAO.normalizeEmail(invite.getInviteeEmail()), InvitationDAO.normalizeEmail(inviteeEmail))) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
       }
 
@@ -128,11 +125,12 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       // address the invitation was sent to. this ignores case and surrounding spaces, nothing else:
       // equalsIgnoreCase also matched lookalikes such as a dotless i (U+0131) for an i, which the
       // login then kept as a different address
-      if(!Objects.equal(invite.getInviteeEmail(), StringUtils.trimToEmpty(person.getEmail()).toLowerCase(Locale.ROOT))) {
+      String invitedEmail = InvitationDAO.normalizeEmail(invite.getInviteeEmail());
+      if(!Objects.equal(invitedEmail, InvitationDAO.normalizeEmail(person.getEmail()))) {
          throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address invitation " + code + " was sent to");
       }
       // and the login gets the address exactly as it was invited
-      person.setEmail(invite.getInviteeEmail());
+      person.setEmail(invitedEmail);
       person.setHasLogin(true);
       person.setOwner(false);
 

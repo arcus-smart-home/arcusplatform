@@ -15,8 +15,6 @@
  */
 package com.iris.client.server.rest;
 
-import org.apache.commons.lang3.StringUtils;
-
 import com.google.common.base.Objects;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
@@ -67,7 +65,7 @@ public class GetInvitationRESTHandler extends RESTHandler {
       Invitation invite = invitationDao.find(code);
 
       if(invite == null ||
-            !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail)) ||
+            !Objects.equal(InvitationDAO.normalizeEmail(invite.getInviteeEmail()), InvitationDAO.normalizeEmail(inviteeEmail)) ||
             invite.getAccepted() != null ||
             invite.getRejected() != null ||
             // accepting it would be refused, so don't offer it

@@ -80,7 +80,7 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       if(invite == null) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " not found");
       }
-      if(!Objects.equals(email, invite.getInviteeEmail())) {
+      if(!Objects.equals(InvitationDAO.normalizeEmail(email), InvitationDAO.normalizeEmail(invite.getInviteeEmail()))) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + email + " not found");
       }
       if(invite.getInviteeId() != null && !Objects.equals(invite.getInviteeId(), context.getId().toString())) {

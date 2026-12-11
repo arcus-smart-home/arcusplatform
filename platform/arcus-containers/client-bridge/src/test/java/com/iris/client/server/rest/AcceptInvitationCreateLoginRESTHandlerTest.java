@@ -370,7 +370,25 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       expectClaim();
       replay();
 
-      handler.doHandle(request(INVITEE_EMAIL, "  Invitee@Example.com \t"));
+      // in the invitee email the apps send back as well as in the login's
+      handler.doHandle(request(" INVITEE@example.com ", "  Invitee@Example.com \t"));
+
+      assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
+   }
+
+   @Test
+   public void testAcceptsAnInvitationStoredWithSpaces() throws Exception {
+      // sent before invitations were stored trimmed
+      invite.setInviteeEmail(" " + INVITEE_EMAIL + " ");
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      Capture<Person> created = expectCreate();
+      expectGrantSaved();
+      expectClaim();
+      replay();
+
+      handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
 
       assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
    }

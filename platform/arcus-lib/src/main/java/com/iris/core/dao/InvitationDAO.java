@@ -17,11 +17,20 @@ package com.iris.core.dao;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import com.iris.messages.type.Invitation;
 
 public interface InvitationDAO {
+
+   /**
+    * An invitee email the way invitations store it and compare it: trimmed, and lowercased in the
+    * root locale so the server's locale can't change it.
+    */
+   static String normalizeEmail(String email) {
+      return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+   }
 
    Invitation insert(Invitation invitation);
 

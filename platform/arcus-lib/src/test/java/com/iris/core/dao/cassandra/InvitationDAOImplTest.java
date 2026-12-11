@@ -26,6 +26,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,6 +40,7 @@ import com.datastax.oss.driver.api.core.DriverTimeoutException;
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.servererrors.DefaultWriteType;
 import com.datastax.oss.driver.api.core.servererrors.WriteTimeoutException;
+import com.iris.core.dao.InvitationDAO;
 import com.iris.core.dao.cassandra.RecordingCqlSession.Bound;
 import com.iris.messages.type.Invitation;
 
@@ -196,6 +198,20 @@ public class InvitationDAOImplTest {
       // created by a server with a clock ahead of this one
       invite.setCreated(new Date(now.getTime() + 60_000));
       assertEquals(7 * DAY + DAY, InvitationDAOImpl.claimTtl(invite, now));
+   }
+
+   @Test
+   public void testInviteeEmailsAreTrimmedAndLowercasedWhateverTheLocale() {
+      Locale locale = Locale.getDefault();
+      try {
+         // lowercasing in Turkish turns I into a dotless i
+         Locale.setDefault(new Locale("tr", "TR"));
+         assertEquals("kristen@example.com", InvitationDAO.normalizeEmail("  KRISTEN@Example.COM\t"));
+      }
+      finally {
+         Locale.setDefault(locale);
+      }
+      assertNull(InvitationDAO.normalizeEmail(null));
    }
 
    @Test

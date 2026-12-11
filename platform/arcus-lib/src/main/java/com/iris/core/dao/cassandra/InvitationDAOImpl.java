@@ -239,7 +239,7 @@ public class InvitationDAOImpl implements InvitationDAO {
                .setString(Column.stateProv.name(), invitation.getStateProv())
                .setString(Column.zipCode.name(), invitation.getZipCode())
                .setUuid(Column.inviteeId.name(), invitation.getInviteeId() == null ? null : UUID.fromString(invitation.getInviteeId()))
-               .setString(Column.inviteeEmail.name(), invitation.getInviteeEmail().toLowerCase())
+               .setString(Column.inviteeEmail.name(), InvitationDAO.normalizeEmail(invitation.getInviteeEmail()))
                .setString(Column.inviteeFirstName.name(), invitation.getInviteeFirstName())
                .setString(Column.inviteeLastName.name(), invitation.getInviteeLastName())
                .setUuid(Column.invitorId.name(), UUID.fromString(invitation.getInvitorId()))

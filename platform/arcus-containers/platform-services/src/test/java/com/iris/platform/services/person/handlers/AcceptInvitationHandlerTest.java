@@ -237,6 +237,26 @@ public class AcceptInvitationHandlerTest extends IrisMockTestCase {
    }
 
    @Test
+   public void testIgnoresCaseAndSpacesInTheInviteeEmail() throws Exception {
+      // the web app's accept-code form sends the email as typed
+      expectFindAndPlace();
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList());
+      EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, place.getId())).anyTimes();
+      EasyMock.expect(invitationDao.claim(invite, person.getId())).andReturn(new Date());
+      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
+      EasyMock.expectLastCall();
+      replay();
+
+      MessageBody body = PersonCapability.AcceptInvitationRequest.builder()
+            .withCode(CODE)
+            .withInviteeEmail(" Invitee@Example.COM ")
+            .build();
+      MessageBody response = handler.handleRequest(person, PlatformMessage.buildMessage(body, Address.fromString(person.getAddress()), Address.fromString(person.getAddress())).isRequestMessage(true).create());
+
+      assertEquals(PersonCapability.AcceptInvitationResponse.instance(), response);
+   }
+
+   @Test
    public void testAcceptsWhenAlreadyAtThePlaceThoughTheInviterWasRemoved() throws Exception {
       // the inviter's access isn't checked, nothing is granted, and the invitation leaves the lists
       expectFindAndPlace();

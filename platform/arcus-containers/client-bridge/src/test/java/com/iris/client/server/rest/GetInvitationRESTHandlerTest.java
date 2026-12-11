@@ -93,6 +93,17 @@ public class GetInvitationRESTHandlerTest extends IrisMockTestCase {
    }
 
    @Test
+   public void testIgnoresCaseAndSpacesInTheEmail() throws Exception {
+      EasyMock.expect(invitationDao.find(CODE)).andReturn(invite);
+      EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, placeId)).anyTimes();
+      replay();
+
+      MessageBody response = handler.doHandle(request(" Invitee@Example.COM\t"));
+
+      assertEquals(CODE, InvitationService.GetInvitationResponse.getInvitation(response).get(Invitation.ATTR_CODE));
+   }
+
+   @Test
    public void testHidesInvitationWhenInviterNoLongerHasAccess() throws Exception {
       EasyMock.expect(invitationDao.find(CODE)).andReturn(invite);
       // the inviter still has a grant, but at another place
@@ -131,9 +142,13 @@ public class GetInvitationRESTHandlerTest extends IrisMockTestCase {
    }
 
    private ClientMessage request() {
+      return request(INVITEE_EMAIL);
+   }
+
+   private ClientMessage request(String inviteeEmail) {
       MessageBody body = InvitationService.GetInvitationRequest.builder()
             .withCode(CODE)
-            .withInviteeEmail(INVITEE_EMAIL)
+            .withInviteeEmail(inviteeEmail)
             .build();
       return ClientMessage.builder().withPayload(body).create();
    }
