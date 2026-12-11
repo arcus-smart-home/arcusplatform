@@ -84,6 +84,7 @@ public class Bridge10ChannelInitializer extends ChannelInitializer<SocketChannel
    public static final String FILTER_HANDLER = "handler";
    public static final String IDLE_STATE_HANDLER = "idleStateHandler";
    public static final String CHUNKED_WRITE_HANDLER = "streamer";
+   public static final String BACK_PRESSURE_HANDLER = "backPressure";
 
    private final Provider<TrafficHandler> trafficHandlerProvider;
    private final Provider<ChannelInboundHandler> channelInboundProvider;
@@ -275,6 +276,8 @@ public class Bridge10ChannelInitializer extends ChannelInitializer<SocketChannel
       pipeline.addLast("clear-client-context", clearClientHandler);
       pipeline.addLast(IDLE_STATE_HANDLER, new IdleStateHandler(serverConfig.getWebSocketPongTimeout(), serverConfig.getWebSocketPingRate(), 0));
       pipeline.addLast(CHUNKED_WRITE_HANDLER, new ChunkedWriteHandler());
+      // ahead of the handler so that the replies it writes pass through as well
+      pipeline.addLast(BACK_PRESSURE_HANDLER, new OutboundBackPressureHandler(serverConfig));
       pipeline.addLast(FILTER_HANDLER, channelInboundProvider.get());
       pipeline.addLast(outboundIpTracking);
    }

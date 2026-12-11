@@ -737,11 +737,17 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 | `web.socket.ping.rate` | `30` | Seconds between server pings |
 | `web.socket.pong.timeout` | `0` | Seconds before pong timeout (0 = disabled) |
 | `web.socket.read.idle.close` | `false` | Close connection on read idle |
-| `web.socket.maxFrameSizeBytes` | `65535` | Maximum WebSocket frame size |
+| `web.socket.maxFrameSizeBytes` | `65535` | Maximum WebSocket frame size. Also the maximum size of a whole message split into fragments; a larger one is closed with status 1009 |
+| `web.socket.write.buffer.low.bytes` / `.high.bytes` | `32768` / `65536` | A connection is unwritable once more than the high mark is waiting to be sent, until that drains to the low mark |
+| `web.socket.write.pending.max.bytes` | `8388608` | Close a connection with more than this waiting to be sent (0 = no limit) |
+| `web.socket.unwritable.timeout` | `120` | Seconds a connection may stay unwritable without a break before it is closed (0 = no limit) |
+| `web.socket.unwritable.pause.reads` | `true` | Stop reading requests from a connection while it is unwritable |
 | `auth.timeout` | `1209600` | Session timeout in seconds (~2 weeks) |
 | `message.prefix` | `CLNT:android:` | Prefix for client addresses |
 | `client.background.threads` | `100` | Background thread pool size for async handlers |
 | `client.background.threadKeepAliveMs` | `10000` | Thread keep-alive timeout in milliseconds |
+
+A client that doesn't take what it is sent is disconnected rather than having messages dropped, since a dropped message breaks request/response and leaves the client out of date, where a reconnect makes it load everything again. Messages queue in memory until the client reads them; the connection is closed when more than `web.socket.write.pending.max.bytes` is queued, or when it has been unwritable for `web.socket.unwritable.timeout` seconds without a break. While it is unwritable the bridge also reads no further requests from it. A browser tab or app that is suspended with its socket left open is the ordinary case, and it reconnects when it wakes.
 
 ## CORS and Browser Integration
 
