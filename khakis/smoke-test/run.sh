@@ -154,6 +154,15 @@ state() {
    docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}}' "${id}"
 }
 
+# What became of a service that isn't running, from the words state printed.
+stopped() {
+   case "$1" in
+      exited) echo "exited with status $3" ;;
+      missing) echo "has no container" ;;
+      *) echo "is $1 (exit status $3)" ;;
+   esac
+}
+
 echo "==> Starting ZooKeeper, Kafka and Cassandra"
 compose up -d zookeeper kafka cassandra
 
@@ -194,7 +203,7 @@ while [ -n "${pending}" ]; do
             healthy="${healthy} ${s}"
             ;;
          exited/*|dead/*|missing/*)
-            echo "    FAIL  ${s} exited with status $3"
+            echo "    FAIL  ${s} $(stopped "$@")"
             failed="${failed} ${s}"
             ;;
          *)
@@ -221,7 +230,7 @@ if [ -n "${healthy}" ]; then
    for s in ${healthy}; do
       set -- $(state "${s}")
       if [ "$1" != "running" ]; then
-         echo "    FAIL  ${s} exited with status $3 after becoming healthy"
+         echo "    FAIL  ${s} $(stopped "$@") after becoming healthy"
          failed="${failed} ${s}"
       else
          running="${running} ${s}"
