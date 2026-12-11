@@ -33,9 +33,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -48,6 +50,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.After;
@@ -126,6 +129,36 @@ public class ZBOtaServiceTest {
 
       assertNull(image);
       assertTrue(elapsedMs(start) < 10000);
+   }
+
+   @Test(timeout = 30000)
+   public void aDisconnectThatThrowsDoesNotEndTheWatchdogsRepeats() throws Exception {
+      // As when disconnect races the download following a redirect
+      CountDownLatch tries = new CountDownLatch(3);
+      HttpURLConnection racing = new HttpURLConnection(new URL("http://127.0.0.1/firmware.ota")) {
+         @Override
+         public void disconnect() {
+            tries.countDown();
+            throw new NullPointerException("the download dropped its socket meanwhile");
+         }
+
+         @Override
+         public boolean usingProxy() {
+            return false;
+         }
+
+         @Override
+         public void connect() {
+         }
+      };
+
+      ScheduledFuture<?> cutOff = watchdog.scheduleWithFixedDelay(() -> ZBOtaService.cutOff(racing),
+            0, 10, TimeUnit.MILLISECONDS);
+      try {
+         assertTrue(tries.await(5, TimeUnit.SECONDS));
+      } finally {
+         cutOff.cancel(false);
+      }
    }
 
    @Test(timeout = 30000)
