@@ -251,6 +251,8 @@ Indexes: `invitation_place_idx` (place → codes), `invitation_person_idx` (invi
 | `cellbackup_time` | Cellular backup usage tracking (no longer written) | `(dayhour, minute, hubId)` |
 | `resource_bundle` | Localized strings | `((bundle, locale), key)` |
 
+`notification_audit` rows written before the masking and the TTL were added never expire, and their parameters are unmasked, so they can still hold password reset tokens, email verification tokens and invitation codes. Nothing reads the table, so `TRUNCATE notification_audit` removes them; otherwise delete them with a one-off job.
+
 ## History Keyspace
 
 All history tables use `DateTieredCompactionStrategy` with `gc_grace_seconds = 86400`. TTLs are set at write time.
