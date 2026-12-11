@@ -111,6 +111,15 @@ public class GetInvitationRESTHandlerTest extends IrisMockTestCase {
       assertNotFound();
    }
 
+   @Test
+   public void testHidesRejectedInvitation() throws Exception {
+      invite.setRejected(new Date());
+      EasyMock.expect(invitationDao.find(CODE)).andReturn(invite);
+      replay();
+
+      assertNotFound();
+   }
+
    private void assertNotFound() throws Exception {
       try {
          handler.doHandle(request());

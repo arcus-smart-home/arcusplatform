@@ -16,10 +16,12 @@
 package com.iris.platform.services.place.handlers;
 
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.core.platform.ContextualRequestMessageHandler;
 import com.iris.messages.MessageBody;
@@ -32,10 +34,12 @@ import com.iris.messages.type.Invitation;
 public class PendingInvitationsHandler implements ContextualRequestMessageHandler<Place> {
 
    private final InvitationDAO invitationDao;
+   private final AuthorizationGrantDAO authGrantDao;
 
    @Inject
-   public PendingInvitationsHandler(InvitationDAO invitationDao) {
+   public PendingInvitationsHandler(InvitationDAO invitationDao, AuthorizationGrantDAO authGrantDao) {
       this.invitationDao = invitationDao;
+      this.authGrantDao = authGrantDao;
    }
 
    @Override
@@ -46,10 +50,16 @@ public class PendingInvitationsHandler implements ContextualRequestMessageHandle
    @Override
    public MessageBody handleRequest(Place context, PlatformMessage msg) {
       List<Invitation> invitations = invitationDao.listForPlace(context.getId());
+      // who has access here, to leave out invitations that accepting would refuse because their
+      // sender has lost access, as GetInvitation does
+      Set<String> withAccess = authGrantDao.findForPlace(context.getId()).stream()
+            .map((g) -> g.getEntityId().toString())
+            .collect(Collectors.toSet());
       return PlaceCapability.PendingInvitationsResponse.builder()
             .withInvitations(
                   invitations.stream()
                   .filter((i) -> { return i.getAccepted() == null && i.getRejected() == null; })
+                  .filter((i) -> withAccess.contains(i.getInvitorId()))
                   .map((i) -> { return i.toMap(); }).collect(Collectors.toList()))
             .build();
    }
