@@ -135,6 +135,16 @@ public class ZWaveController implements PortHandler, LifeCycleListener, SceneHan
    }
    
    /**
+    * Constructs a controller on the given network and port, for tests: it has
+    * no router, and doesn't bootstrap the radio or listen for events.
+    */
+   ZWaveController(ZWNetwork zwNetwork, Port port) {
+      this.router = null;
+      this.zwNetwork = zwNetwork;
+      this.port = port;
+   }
+   
+   /**
     * Starts the controller. Called after construction.
     * It hooks up the Z/IP controller to the agent router
     * and the agent life cycle service.
