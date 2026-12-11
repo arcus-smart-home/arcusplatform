@@ -18,8 +18,13 @@
  */
 package com.iris.agent.zigbee.service;
 
+import static org.easymock.EasyMock.anyObject;
 import static org.easymock.EasyMock.createMock;
+import static org.easymock.EasyMock.expect;
+import static org.easymock.EasyMock.replay;
+import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -31,11 +36,16 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +56,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.iris.agent.zigbee.util.ZBScheduler;
+import com.zsmartsystems.zigbee.IeeeAddress;
 import com.zsmartsystems.zigbee.ZigBeeNetworkManager;
 import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaServerStatus;
 
@@ -60,6 +71,9 @@ public class ZBOtaServiceTest {
 
    private final ExecutorService downloads = ZBOtaService.newDownloadExecutor();
    private final ScheduledExecutorService watchdog = ZBOtaService.newWatchdogExecutor();
+   // Downloads waiting to run, for the tests that run them by hand
+   private final List<Runnable> queued = new ArrayList<>();
+   private final List<ZigBeeOtaServerStatus> progress = new CopyOnWriteArrayList<>();
    private TestServer server;
 
    @After
@@ -208,10 +222,116 @@ public class ZBOtaServiceTest {
       assertTrue(failures.isEmpty());
    }
 
+   @Test(timeout = 30000)
+   public void anUpdateCancelledWhileItsDownloadIsQueuedIsNotDownloaded() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      // Attaching a server would use it
+      ZigBeeNetworkManager nwkMgr = untouchedNetworkManager();
+      ZBOtaService ota = queuedService(nwkMgr);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      ota.cancelFirmwareUpdate(IEEE);
+      runQueued();
+
+      assertEquals(0, server.requests());
+      assertTrue(progress.isEmpty());
+      verify(nwkMgr);
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateCancelledDuringItsDownloadIsNotAttached() throws Exception {
+      ZigBeeNetworkManager nwkMgr = untouchedNetworkManager();
+      ZBOtaService ota = queuedService(nwkMgr);
+      // Cancelled once the request is in, before the image comes back
+      server = new TestServer(out -> {
+         ota.cancelFirmwareUpdate(IEEE);
+         sendImage(out, otaImage(), otaImage().length);
+      });
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      assertEquals(1, server.requests());
+      assertTrue(progress.isEmpty());
+      verify(nwkMgr);
+   }
+
+   @Test(timeout = 30000)
+   public void aResetDropsQueuedDownloads() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      ZigBeeNetworkManager nwkMgr = untouchedNetworkManager();
+      ZBOtaService ota = queuedService(nwkMgr);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      ota.startFirmwareUpdate(IEEE + 1, server.url(), null);
+      ota.reset();
+      runQueued();
+
+      assertEquals(0, server.requests());
+      assertTrue(progress.isEmpty());
+      verify(nwkMgr);
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateAskedForAgainWhileQueuedIsDownloadedOnce() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
+      // The device has left, so attaching fails
+      expect(nwkMgr.getNode(anyObject(IeeeAddress.class))).andReturn(null).once();
+      replay(nwkMgr);
+      ZBOtaService ota = queuedService(nwkMgr);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      assertEquals(1, server.requests());
+      assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED), progress);
+      verify(nwkMgr);
+   }
+
    private ZBOtaService service(int readTimeoutMs, long downloadTimeoutMs) {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
       return new ZBOtaService(() -> nwkMgr, downloads, watchdog,
             () -> new ZBOtaService.Limits(5000, readTimeoutMs, downloadTimeoutMs, MAX_BYTES));
+   }
+
+   // Its downloads wait in queued until runQueued
+   private ZBOtaService queuedService(ZigBeeNetworkManager nwkMgr) {
+      Executor byHand = queued::add;
+      ZBOtaService ota = new ZBOtaService(() -> nwkMgr, byHand, watchdog,
+            () -> new ZBOtaService.Limits(5000, 5000, FIVE_MINUTES_MS, MAX_BYTES));
+      ota.setProgressCallback((ieeeAddr, status, percent) -> progress.add(status));
+      return ota;
+   }
+
+   private void runQueued() {
+      while (!queued.isEmpty()) {
+         queued.remove(0).run();
+      }
+   }
+
+   // Fails the test if anything is asked of it
+   private static ZigBeeNetworkManager untouchedNetworkManager() {
+      ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
+      replay(nwkMgr);
+      return nwkMgr;
+   }
+
+   // The smallest valid OTA file: a header with no optional fields and no tags
+   private static byte[] otaImage() {
+      ByteBuffer image = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN);
+      image.putInt(0x0BEEF11E);       // file identifier
+      image.putShort((short) 0x0100); // header version
+      image.putShort((short) 56);     // header length
+      image.putShort((short) 0);      // header field control
+      image.putShort((short) 0x1234); // manufacturer code
+      image.putShort((short) 0x0001); // image type
+      image.putInt(2);                // file version
+      image.putShort((short) 2);      // ZigBee stack version: PRO
+      image.put(new byte[32]);        // header string
+      image.putInt(56);               // total image size
+      return image.array();
    }
 
    private static long elapsedMs(long startNs) {
@@ -269,6 +389,11 @@ public class ZBOtaServiceTest {
 
       String url() {
          return "http://127.0.0.1:" + listener.getLocalPort() + "/firmware.ota";
+      }
+
+      // Connections made to it
+      int requests() {
+         return accepted.size();
       }
 
       private static void answer(Socket socket, Responder responder) {
