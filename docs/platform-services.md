@@ -97,9 +97,13 @@ The ZooKeeper settings:
 |-----|---------|-------------|
 | `cluster.zk.host` | `zookeeper.eyeris:2181` | Connect string: every ensemble member as `host:port`, comma-separated. With a single member listed, every service loses its session whenever that member is away for longer than the session timeout. `cluster.zk.port` is not read |
 | `cluster.zk.timeout` | `15000` | Session timeout in ms. The server holds it to between 2 and 20 times its `tickTime` (4 to 40 seconds at the default 2000) |
-| `cluster.zk.pathPrefix` | `/arcus` | Parent node of the claims |
+| `cluster.zk.pathPrefix` | `/arcus` | Parent node of the claims. From the environment it is `cluster_zk_pathPrefix`, case as written: `CLUSTER_ZK_PATHPREFIX` becomes `cluster.zk.pathprefix`, which nothing reads |
 
-The two backends don't see each other's claims, so instances of one service on different backends can hold the same id and consume the same partitions twice. To move an install from one to the other, stop every instance of a service before starting any on the new backend.
+Installs that share a ZooKeeper ensemble must each set their own `cluster.zk.pathPrefix`. In Cassandra the claims were kept apart by each install's keyspace; in ZooKeeper only the path separates them. With the same path, the installs draw ids from one pool, and their instances either wait for an id the other install holds or cover only some of their own partitions.
+
+The two backends don't see each other's claims, so instances of one service on different backends can hold the same id and consume the same partitions twice. To move an install from one to the other, stop every instance of a service before starting any on the new backend. Rolling back works the same way: going back one instance at a time to a release where unset meant Cassandra mixes the backends again. Stop everything first, or set `CLUSTER_SERVICE_DAO` (and, for ZooKeeper, `CLUSTER_ZK_HOST`) explicitly so both releases make the same choice.
+
+The health checks (a worker's TCP port, a bridge's `GET /check`) follow `CassandraHealth`, which only the Cassandra backend's heartbeat updates. With ZooKeeper they stay up while Cassandra is unreachable. With either backend they are up while a service is still waiting for an id, for example from a ZooKeeper it can't reach.
 
 ---
 
