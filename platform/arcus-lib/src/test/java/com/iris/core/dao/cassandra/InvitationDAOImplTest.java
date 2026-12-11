@@ -206,7 +206,7 @@ public class InvitationDAOImplTest {
       try {
          // lowercasing in Turkish turns I into a dotless i
          Locale.setDefault(new Locale("tr", "TR"));
-         assertEquals("kristen@example.com", InvitationDAO.normalizeEmail("  KRISTEN@Example.COM\t"));
+         assertEquals("visitor@example.com", InvitationDAO.normalizeEmail("  VISITOR@Example.COM\t"));
       }
       finally {
          Locale.setDefault(locale);

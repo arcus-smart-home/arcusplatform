@@ -69,8 +69,8 @@ public class SendInvitationHandlerEmailTest extends IrisMockTestCase {
       invitor = new Person();
       invitor.setId(UUID.randomUUID());
       invitor.setAccountId(place.getAccount());
-      invitor.setFirstName("Pat");
-      invitor.setLastName("Lee");
+      invitor.setFirstName("Inviter");
+      invitor.setLastName("Person");
 
       AuthorizationGrant grant = new AuthorizationGrant();
       grant.setEntityId(invitor.getId());
@@ -108,8 +108,8 @@ public class SendInvitationHandlerEmailTest extends IrisMockTestCase {
    private PlatformMessage send(String inviteeEmail) {
       Invitation invitation = new Invitation();
       invitation.setInviteeEmail(inviteeEmail);
-      invitation.setInviteeFirstName("Sam");
-      invitation.setInviteeLastName("Ray");
+      invitation.setInviteeFirstName("Invitee");
+      invitation.setInviteeLastName("Person");
       MessageBody body = PlaceCapability.SendInvitationRequest.builder().withInvitation(invitation.toMap()).build();
       return PlatformMessage.buildRequest(body, Address.clientAddress("android", "1"), Address.fromString(place.getAddress()))
             .withActor(Address.fromString(invitor.getAddress()))

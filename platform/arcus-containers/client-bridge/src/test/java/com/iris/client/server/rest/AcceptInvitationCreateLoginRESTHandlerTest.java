@@ -477,19 +477,19 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
 
    @Test
    public void testRefusesLookalikeEmails() throws Exception {
-      invite.setInviteeEmail("kristen@example.com");
+      invite.setInviteeEmail("visitor@example.com");
       expectFind();
       expectInviterGrants(grantAt(inviterId, place.getId()));
       expectPlace();
       replay();
 
-      // equalsIgnoreCase matched each of these to kristen@, but logins are lowercased, so each made
+      // equalsIgnoreCase matched each of these to visitor@, but logins are lowercased, so each made
       // a login for another address
       for(String lookalike : Arrays.asList(
-            "kr\u0131sten@example.com",     // dotless i
-            "kr\u0130sten@example.com",     // capital I with a dot
-            "kri\u017Ften@example.com")) {  // long s
-         assertRefused(Errors.CODE_INVALID_PARAM, request("kristen@example.com", lookalike));
+            "v\u0131sitor@example.com",     // dotless i
+            "v\u0130sitor@example.com",     // capital I with a dot
+            "vi\u017Fitor@example.com")) {  // long s
+         assertRefused(Errors.CODE_INVALID_PARAM, request("visitor@example.com", lookalike));
       }
    }
 
