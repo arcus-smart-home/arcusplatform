@@ -34,6 +34,12 @@ import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.junit.Test;
 
+import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
+import com.datastax.oss.driver.api.core.DriverTimeoutException;
+import com.datastax.oss.driver.api.core.servererrors.DefaultWriteType;
+import com.datastax.oss.driver.api.core.servererrors.ServerError;
+import com.datastax.oss.driver.api.core.servererrors.UnavailableException;
+import com.datastax.oss.driver.api.core.servererrors.WriteTimeoutException;
 import com.google.inject.Inject;
 import com.iris.capability.attribute.transform.AttributeMapTransformModule;
 import com.iris.capability.attribute.transform.BeanAttributesTransformer;
@@ -194,46 +200,91 @@ public class AcceptInvitationHandlerTest extends IrisMockTestCase {
    }
 
    @Test
-   public void testPutsTheInvitationBackWhenTheGrantFails() throws Exception {
+   public void testPutsTheInvitationBackWhenTheGrantFailsBeforeWriting() throws Exception {
+      IllegalStateException failure = new IllegalStateException("a check before the write");
+      Date claimed = expectGrantToFail(failure);
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   @Test
+   public void testPutsTheInvitationBackWhenNoReplicaCouldTakeTheGrant() throws Exception {
+      // the coordinator refuses an unavailable write before writing anything
+      UnavailableException failure = new UnavailableException(null, DefaultConsistencyLevel.LOCAL_QUORUM, 2, 1);
+      Date claimed = expectGrantToFail(failure);
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenTheGrantBatchTimesOut() throws Exception {
+      // the grant is in the batchlog and will be replayed, so a read now could miss it: no read,
+      // and no unclaim
+      WriteTimeoutException failure = new WriteTimeoutException(null, DefaultConsistencyLevel.LOCAL_QUORUM, 1, 2, DefaultWriteType.BATCH);
+      expectGrantToFail(failure);
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenTheDriverGivesUpOnTheGrant() throws Exception {
+      // the request may still reach Cassandra and be written
+      DriverTimeoutException failure = new DriverTimeoutException("Query timed out after PT12S");
+      expectGrantToFail(failure);
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenAFailureThatDoesntSayFindsTheGrant() throws Exception {
+      ServerError failure = new ServerError(null, "unexpected");
+      expectGrantToFail(failure);
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grantAt(person.getId(), place.getId()));
+      // no unclaim: the person has access, so putting it back would let a second person in
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   @Test
+   public void testPutsTheInvitationBackWhenAFailureThatDoesntSayFindsNoGrant() throws Exception {
+      ServerError failure = new ServerError(null, "unexpected");
+      Date claimed = expectGrantToFail(failure);
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList());
+      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
+      replay();
+
+      assertFailsWith(failure);
+   }
+
+   /** Expects everything up to a grant save that throws the given failure, and returns the claim time. */
+   private Date expectGrantToFail(RuntimeException failure) {
       expectFindAndPlace();
-      // read before the grant, and again after it fails
-      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList()).times(2);
+      // read once before the grant. a test that expects another read after the failure adds it
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList());
       EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, place.getId())).anyTimes();
       Date claimed = new Date();
       EasyMock.expect(invitationDao.claim(invite, person.getId())).andReturn(claimed);
       grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
-      EasyMock.expectLastCall().andThrow(new IllegalStateException("cassandra is down"));
-      EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
-      replay();
-
-      try {
-         handler.handleRequest(person, request(person));
-         fail("expected the request to fail");
-      }
-      catch(IllegalStateException expected) {
-      }
-      assertNull(bus.poll());
+      EasyMock.expectLastCall().andThrow(failure);
+      return claimed;
    }
 
-   @Test
-   public void testKeepsTheInvitationUsedWhenTheFailedGrantWasWritten() throws Exception {
-      expectFindAndPlace();
-      EasyMock.expect(grantDao.findForEntity(person.getId()))
-            .andReturn(Collections.emptyList())
-            .andReturn(grantAt(person.getId(), place.getId()));
-      EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, place.getId())).anyTimes();
-      EasyMock.expect(invitationDao.claim(invite, person.getId())).andReturn(new Date());
-      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
-      EasyMock.expectLastCall().andThrow(new IllegalStateException("timed out, but written"));
-      // no unclaim: the person has access, so putting it back would let a second person in
-      replay();
-
+   private void assertFailsWith(RuntimeException failure) {
       try {
          handler.handleRequest(person, request(person));
          fail("expected the request to fail");
       }
-      catch(IllegalStateException expected) {
+      catch(RuntimeException e) {
+         assertSame(failure, e);
       }
+      assertNull(bus.poll());
    }
 
    @Test

@@ -33,6 +33,7 @@ import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.InvitationDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
+import com.iris.core.dao.cassandra.CassandraWriteFailure;
 import com.iris.core.dao.exception.EmailInUseException;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.ClientMessage;
@@ -161,20 +162,33 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
 
    /**
     * Puts back an invitation claimed for a person who didn't get access after all. A grant write
-    * that failed, for example by timing out, may have been written anyway, and putting the
-    * invitation back then would let a second person accept it, so it stays used if the person has
-    * a grant at the place or that can't be checked.
+    * that failed may have been written anyway, or may be later, and putting the invitation back
+    * then would let a second person accept it. So it stays used unless the failure shows the grant
+    * wasn't written, or a read shows there is none when the failure doesn't say.
     */
    private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID personId, UUID placeId, RuntimeException cause) {
       try {
          // no id means the login wasn't created, so neither was a grant
-         if(personId != null && authGrantDao.findForEntity(personId).stream().anyMatch((g) -> placeId.equals(g.getPlaceId()))) {
+         if(personId != null && mayHaveGranted(personId, placeId, cause)) {
             return;
          }
          invitationDao.unclaim(invite, claimed);
       }
       catch(RuntimeException unclaimFailure) {
          cause.addSuppressed(unclaimFailure);
+      }
+   }
+
+   private boolean mayHaveGranted(UUID personId, UUID placeId, RuntimeException failure) {
+      switch(CassandraWriteFailure.of(failure)) {
+      case NOT_WRITTEN:
+         return false;
+      case MAY_BE_WRITTEN:
+         // the grant is a logged batch: a timeout can mean it's in the batchlog and will be
+         // replayed seconds later, or still on its way, so a read now could miss it
+         return true;
+      default:
+         return authGrantDao.findForEntity(personId).stream().anyMatch((g) -> placeId.equals(g.getPlaceId()));
       }
    }
 
