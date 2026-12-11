@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.iris.agent.http.servlet;
+package com.iris.agent.http.spy;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -28,6 +28,7 @@ import java.util.zip.GZIPInputStream;
 import org.apache.commons.codec.binary.Base64;
 
 import com.iris.agent.hal.IrisHal;
+import com.iris.agent.http.HttpServerResponse;
 import com.iris.agent.spy.SpyService;
 import com.iris.io.json.JSON;
 
@@ -37,22 +38,20 @@ import com.iris.io.json.JSON;
  * @author Erik Larson
  *
  */
-public class SpyApiServlet extends AbstractSpyServlet {
-   private static final long serialVersionUID = -8339237275174978535L;
-   
+public class SpyApiHandler extends AbstractSpyHandler {
    public static final String GET_PROCESS_LOAD = "getload";
    public static final String GET_PLATFORM_MSGS = "getplatmsg";
    public static final String GET_LED_STATE = "getled";
-   
-   public SpyApiServlet() {
+
+   public SpyApiHandler() {
       addPage(GET_PROCESS_LOAD, r -> pack(decodeLoad()));
       addPage(GET_LED_STATE, r -> pack(IrisHal.getLedState()));
       addPage(GET_PLATFORM_MSGS, r-> getMessages());
    }
-   
+
    @Override
    protected String contentType(String pageName) {
-      return "application/json";
+      return HttpServerResponse.APPLICATION_JSON;
    }
    
    @Override
