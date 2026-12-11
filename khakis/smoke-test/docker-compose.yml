@@ -4,8 +4,9 @@
 # health check port. Driven by run.sh, which sets ARCUS_VERSION.
 #
 # The infrastructure answers to the names the code defaults to
-# (cassandra.eyeris, kafka.eyeris:9092, kafkaops.eyeris:9092), so the services
-# need no host settings of their own.
+# (cassandra.eyeris, kafka.eyeris:9092, kafkaops.eyeris:9092, and
+# zookeeper.eyeris:2181 for cluster membership), so the services need no host
+# settings of their own.
 name: arcus-smoke
 
 x-service: &service

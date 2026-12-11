@@ -36,12 +36,20 @@ public class ClusterConfig {
    private long timeoutMs = TimeUnit.SECONDS.toMillis(20);
    @Inject(optional = true) @Named("cluster.zk.pathPrefix")
    private String clusterZkPathPrefix = "/arcus";
+   // A ZooKeeper connect string, every ensemble member as host:port; the
+   // default is the name khakis and the smoke test give ZooKeeper.
    @Inject(optional = true) @Named("cluster.zk.host")
-   private String clusterZkHost;
+   private String clusterZkHost = "zookeeper.eyeris:2181";
+   // Not read: the port goes in cluster.zk.host.
    @Inject(optional = true) @Named("cluster.zk.port")
    private int clusterZkPort = 2181;
+   // Session timeout in ms. When a session expires the service loses its
+   // member id and, with exitOnDeregistered, exits, so this has to ride out a
+   // GC pause or a network blip. The server holds it to 2 to 20 ticks (4 to
+   // 40 s at its default 2 s tick). The deployment settled on 15 s after 4 s
+   // expired every service's session at once during a brief network stall.
    @Inject(optional = true) @Named("cluster.zk.timeout")
-   private int clusterZkTimeout = 3000;
+   private int clusterZkTimeout = 15000;
 
    public ClusterConfig() {
       // TODO Auto-generated constructor stub
