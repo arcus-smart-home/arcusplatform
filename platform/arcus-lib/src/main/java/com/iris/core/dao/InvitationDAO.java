@@ -38,9 +38,13 @@ public interface InvitationDAO {
     * Accepts an invitation if it is still pending, in one conditional write (a lightweight
     * transaction at SERIAL consistency). Of any accepts that race on one code, in any datacenter,
     * only one claims it, and an invitation cancelled, rejected or expired in the meantime stays
-    * that way. Grant access only after a successful claim. If the write fails, for example by
-    * timing out, which can leave its outcome unknown, the claim is undone before the exception is
-    * thrown.
+    * that way. Grant access only after a successful claim.
+    * <p>
+    * A failed write can still commit afterwards, so on a failure this tries to undo the claim
+    * before rethrowing. That settles a failure Cassandra reports, such as a CAS write timeout: the
+    * claim ends up undone, or never happens. After a driver timeout or a lost connection it may
+    * not: the claim can reach Cassandra after the undo has found nothing to undo, and the
+    * invitation is then used with nothing granted.
     *
     * @param invitation the invitation as read, for its code, place, invitee and creation time
     * @param inviteeId the person accepting it, or null to leave the invitee it was sent to
@@ -51,7 +55,8 @@ public interface InvitationDAO {
    /**
     * Puts back an invitation claimed at the given time, for when granting access failed after the
     * claim. Does nothing if that claim no longer stands, for example if the invitation was
-    * cancelled since.
+    * cancelled since. The time is all that identifies the claim, to the millisecond, so a claim
+    * made in the same millisecond by another accept of the same code looks the same.
     *
     * @return whether the invitation was put back
     */

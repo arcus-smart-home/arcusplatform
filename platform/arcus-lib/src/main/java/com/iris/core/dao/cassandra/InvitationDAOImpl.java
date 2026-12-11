@@ -308,9 +308,13 @@ public class InvitationDAOImpl implements InvitationDAO {
                   claimTtl(invitation, accepted), accepted.toInstant(), invitee, code, UUID.fromString(invitation.getPlaceId())));
          }
          catch(DriverException e) {
-            // a conditional write that times out can still commit afterwards, which would use the
-            // invitation up with nothing granted. so undo this attempt: the unclaim matches only this
-            // attempt's time, and Paxos finishes a round still in progress before it runs another
+            // a conditional write that fails can still commit afterwards, which would use the
+            // invitation up with nothing granted, so try to undo this attempt. the unclaim matches
+            // only its time. when Cassandra reported the failure, as a CAS write timeout or
+            // CASWriteUnknown, the unclaim's Paxos round completes the claim's round or supersedes
+            // it, so the claim ends up undone or never happens. when the driver gave up or lost the
+            // connection, the claim may not have reached Cassandra yet, and can still commit after
+            // the unclaim found nothing to undo
             try {
                unclaim(invitation, accepted);
             }
