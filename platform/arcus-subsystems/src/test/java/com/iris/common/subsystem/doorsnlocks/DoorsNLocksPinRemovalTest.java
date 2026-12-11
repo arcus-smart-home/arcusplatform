@@ -31,13 +31,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.iris.annotation.Version;
 import com.iris.capability.util.Addresses;
 import com.iris.common.subsystem.SubsystemContext;
-import com.iris.common.subsystem.SubsystemUtils;
 import com.iris.common.subsystem.annotation.Subsystem;
 import com.iris.common.subsystem.event.SubsystemLifecycleEvent;
 import com.iris.messages.MessageBody;
@@ -216,7 +214,7 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
-   public void testSlotStateNotAvailableLeavesTheRemovalPending() {
+   public void testSlotStateNotAvailableOnTheRemovalEndsInError() {
       String person = addPerson();
       addLock(person);
       start();
@@ -229,9 +227,169 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
       runUntil(t0 + 5 * MINUTE);
       assertEquals(2, deauthorizeCount(person));
 
-      // the driver dropped the slot with that status
+      // the driver dropped the slot with that status, so this proves nothing
+      lockSends(pinOperationFailed(person, "0", "No slot assigned to ${personId}"));
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+   }
+
+   @Test
+   public void testSlotStateNotAvailableForANewCodeLetsTheRemovalComplete() {
+      String person = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      removeModel(person);
+
+      // a Schlage duplicate PIN: the new code was never written
+      lockSends(pinOperationFailed(person, "1", "slot state not available"));
+      assertState(person, LockAuthorizationState.STATE_PENDING);
+      runUntil(t0 + 3 * MINUTE);
+      assertEquals(1, deauthorizeCount(person));
+
       lockSends(pinOperationFailed(person, "0", "No slot assigned to ${personId}"));
       assertNull(getAuthorization(person));
+   }
+
+   @Test
+   public void testAnAuthorizeOnlyAnswerAfterTheRemovalWasSentIsAFailedClear() {
+      String person = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      updateModel(lockAddr, ImmutableMap.<String,Object>of(DoorLockCapability.ATTR_SLOTS, slots(person)));
+      removeModel(person);
+      // their authorization goes unanswered, so the removal goes once its time is up
+      runUntil(t0 + 3 * MINUTE);
+      assertEquals(1, deauthorizeCount(person));
+
+      // the read-back of the removal's own clear
+      lockSends(pinOperationFailed(person, "1", "slot reserved"));
+
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+   }
+
+   @Test
+   public void testAFailureAfterTheirUnansweredAuthorizationIsAFailedClear() {
+      String person = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      updateModel(lockAddr, ImmutableMap.<String,Object>of(DoorLockCapability.ATTR_SLOTS, slots(person)));
+      removeModel(person);
+
+      // their authorization goes unanswered, so the removal goes once its time is up
+      runUntil(t0 + 3 * MINUTE);
+      assertEquals(1, deauthorizeCount(person));
+      lockSends(pinOperationFailed(person, "1", "received failure code 1"));
+
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+   }
+
+   @Test
+   public void testAStaleOperationVariableIsNotTakenForTheirOperation() {
+      String removed = addPerson();
+      String other = addPerson();
+      addLock(removed);
+      start();
+      // left by an operation whose timeout never ran
+      context.setVariable(opVariable(removed), LockAuthorizationOperation.OPERATION_AUTHORIZE);
+      subsystem.onEvent(authorizePeople(op(other, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      removeModel(removed);
+      assertEquals(0, deauthorizeCount(removed));
+
+      lockSends(pinOperationFailed(removed, "1", "received failure code 1"));
+
+      assertState(removed, LockAuthorizationState.STATE_ERROR);
+   }
+
+   @Test
+   public void testATimedOutOperationLeavesNothingBehind() {
+      String y = addPerson();
+      String z = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE), op(z, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      assertAuthorizeRequests(y);
+
+      runUntil(t0 + 3 * MINUTE);
+
+      assertState(y, LockAuthorizationState.STATE_UNAUTHORIZED);
+      assertTrue(context.getVariable(opVariable(y)).isNull());
+      assertAuthorizeRequests(y, z);
+   }
+
+   @Test
+   public void testATimeoutSendsOnlyTheNextQueuedOperation() {
+      String y = addPerson();
+      String z = addPerson();
+      String w = addPerson();
+      addLock();
+      start();
+      subsystem.onEvent(authorizePeople(
+            op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE),
+            op(z, LockAuthorizationOperation.OPERATION_AUTHORIZE),
+            op(w, LockAuthorizationOperation.OPERATION_AUTHORIZE)
+      ), context);
+      // an answer that ends the request at the lock but not the operation
+      lockSends(personDeauthorized(y));
+
+      runUntil(t0 + 3 * MINUTE);
+
+      assertAuthorizeRequests(y, z);
+   }
+
+   @Test
+   public void testALateAnswerToATimedOutOperationWaitsForARemovalInFlight() {
+      String y = addPerson();
+      String removed = addPerson();
+      String z = addPerson();
+      addLock(removed);
+      start();
+      subsystem.onEvent(authorizePeople(op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      runUntil(t0 + 3 * MINUTE);
+      assertState(y, LockAuthorizationState.STATE_UNAUTHORIZED);
+      removeModel(removed);
+      subsystem.onEvent(authorizePeople(op(z, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+
+      lockSends(personAuthorized(y));
+
+      assertAuthorizeRequests(y);
+      lockSends(personDeauthorized(removed));
+      assertAuthorizeRequests(y, z);
+   }
+
+   @Test
+   public void testAPinChangeWaitsForARemovalInFlight() {
+      String removed = addPerson();
+      String changed = addPerson();
+      addLock(removed, changed);
+      start();
+      removeModel(removed);
+
+      subsystem.onEvent(event(MessageBody.buildMessage(PersonCapability.PinChangedEventEvent.NAME, ImmutableMap.<String,Object>of()), Address.fromString(changed)), context);
+      assertAuthorizeRequests();
+      assertState(changed, LockAuthorizationState.STATE_PENDING);
+
+      lockSends(personDeauthorized(removed));
+      assertAuthorizeRequests(changed);
+   }
+
+   @Test
+   public void testAQueuedPinChangeIsStillARewrite() {
+      String removed = addPerson();
+      String changed = addPerson();
+      addLock(removed, changed);
+      start();
+      removeModel(removed);
+      subsystem.onEvent(event(MessageBody.buildMessage(PersonCapability.PinChangedEventEvent.NAME, ImmutableMap.<String,Object>of()), Address.fromString(changed)), context);
+      lockSends(personDeauthorized(removed));
+      assertAuthorizeRequests(changed);
+
+      removeModel(changed);
+      // the old code may still be in the slot the driver has now dropped
+      lockSends(pinOperationFailed(changed, "1", "duplicate PIN code"));
+
+      assertState(changed, LockAuthorizationState.STATE_ERROR);
    }
 
    @Test
@@ -649,17 +807,24 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
       subsystem.onEvent(SubsystemLifecycleEvent.started(context.model().getAddress()), context);
    }
 
-   /** Delivers the subsystem's wake-ups up to the given time, as the scheduler would. */
+   /**
+    * Delivers every wake-up the subsystem scheduled up to the given time, in order, as the scheduler
+    * would: removal retries and operation timeouts alike.
+    */
    private void runUntil(long time) {
       for(int i = 0; i < 1000; i++) {
-         Optional<Date> next = SubsystemUtils.getTimeout(context, PinRemovals.VAR_RETRY);
-         if(!next.isPresent() || next.get().getTime() > time) {
+         Date next = takeWakeUp(time);
+         if(next == null) {
             break;
          }
-         clock.set(Math.max(clock.millis(), next.get().getTime()));
-         subsystem.onEvent(new ScheduledEvent(context.model().getAddress(), next.get().getTime()), context);
+         clock.set(Math.max(clock.millis(), next.getTime()));
+         subsystem.onEvent(new ScheduledEvent(context.model().getAddress(), next.getTime()), context);
       }
       clock.set(Math.max(clock.millis(), time));
+   }
+
+   private String opVariable(String person) {
+      return "pending." + lockAddr + "." + person;
    }
 
    private boolean isPending(String person) {
