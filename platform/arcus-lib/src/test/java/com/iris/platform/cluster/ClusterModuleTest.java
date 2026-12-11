@@ -20,17 +20,22 @@ import static org.junit.Assert.fail;
 
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Properties;
 import java.util.stream.Collectors;
 
 import org.junit.Test;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.inject.Binding;
+import com.google.inject.Guice;
 import com.google.inject.Key;
+import com.google.inject.name.Names;
 import com.google.inject.spi.Element;
 import com.google.inject.spi.Elements;
 import com.google.inject.spi.LinkedKeyBinding;
 import com.google.inject.spi.Message;
+import com.iris.bootstrap.Bootstrap;
 import com.iris.platform.cluster.cassandra.CassandraClusterServiceDao;
 import com.iris.platform.cluster.zookeeper.ZookeeperClusterServiceDao;
 
@@ -75,6 +80,18 @@ public class ClusterModuleTest {
       assertEquals(
             ImmutableList.of("cluster.service.dao is 'default': set it to zookeeper or cassandra"),
             errors(module("default")));
+   }
+
+   @Test
+   public void fromTheEnvironment() throws Exception {
+      // As the bootstrap sets it up: CLUSTER_SERVICE_DAO becomes
+      // cluster.service.dao, and the module's fields are injected from it.
+      Properties properties = new Properties();
+      Bootstrap.mergeEnvironment(properties, ImmutableMap.of("CLUSTER_SERVICE_DAO", "cassandra"));
+      ClusterModule module = new ClusterModule();
+      Guice.createInjector(binder -> Names.bindProperties(binder, properties)).injectMembers(module);
+      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(module));
+      assertEquals(ImmutableList.of(), errors(module));
    }
 
    private static ClusterModule module(String dao) throws Exception {

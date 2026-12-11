@@ -17,16 +17,20 @@ package com.iris.platform.cluster;
 
 import static org.junit.Assert.assertEquals;
 
+import java.util.Map;
 import java.util.Properties;
 
 import org.junit.Test;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.inject.Guice;
 import com.google.inject.name.Names;
+import com.iris.bootstrap.Bootstrap;
 
 /**
  * The ZooKeeper connection settings as Guice injects them, the way the
- * bootstrap binds configuration: from properties bound by name.
+ * bootstrap binds configuration: from properties bound by name, including
+ * the ones it makes from the environment.
  */
 public class ClusterConfigTest {
 
@@ -50,5 +54,30 @@ public class ClusterConfigTest {
       assertEquals("zk1:2181,zk2:2181,zk3:2181", config.getClusterZkHost());
       assertEquals(30000, config.getClusterZkTimeout());
       assertEquals("/dc2/", config.getClusterZkPathPrefix());
+   }
+
+   @Test
+   public void environmentAsTheDeploymentSetsIt() {
+      ClusterConfig config = fromEnvironment(ImmutableMap.of(
+            "CLUSTER_ZK_HOST", "zk1:2181,zk2:2181,zk3:2181",
+            "CLUSTER_ZK_TIMEOUT", "30000",
+            "cluster_zk_pathPrefix", "/dc2"));
+      assertEquals("zk1:2181,zk2:2181,zk3:2181", config.getClusterZkHost());
+      assertEquals(30000, config.getClusterZkTimeout());
+      assertEquals("/dc2/", config.getClusterZkPathPrefix());
+   }
+
+   @Test
+   public void upperCasePathPrefixIsNotRead() {
+      // It becomes cluster.zk.pathprefix, which nothing reads.
+      ClusterConfig config = fromEnvironment(ImmutableMap.of("CLUSTER_ZK_PATHPREFIX", "/dc2"));
+      assertEquals("/arcus/", config.getClusterZkPathPrefix());
+   }
+
+   private static ClusterConfig fromEnvironment(Map<String, String> environment) {
+      Properties properties = new Properties();
+      Bootstrap.mergeEnvironment(properties, environment);
+      return Guice.createInjector(binder -> Names.bindProperties(binder, properties))
+            .getInstance(ClusterConfig.class);
    }
 }
