@@ -15,6 +15,7 @@
  */
 package com.iris.common.subsystem.doorsnlocks;
 
+import java.time.Clock;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -66,8 +67,20 @@ class DoorsNLocksContextAdapter {
    static final String OPDATA_OPERATION_DELAY_AUTHORIZATION = "DELAY_AUTHORIZATION";
    static final String PERSON_ADDRESS_PREFIX = "SERV:" + PersonCapability.NAMESPACE + ":";
 
+   static final String VAR_IN_FLIGHT = "pinOpInFlight";
+   // an operation counts as in flight a little past its own timeout, so the timeout runs first
+   private static final long IN_FLIGHT_SLACK = 5000;
+   private static final TypeMarker<Map<String, InFlight>> TYPE_IN_FLIGHT = TypeMarker.mapOf(InFlight.class);
+
+   // replaced in tests
+   static Clock clock = Clock.systemUTC();
+
    private final SubsystemContext<DoorsNLocksSubsystemModel> context;
    private final Random rand = new Random();
+
+   static long now() {
+      return clock.millis();
+   }
 
    DoorsNLocksContextAdapter(SubsystemContext<DoorsNLocksSubsystemModel> context) {
       this.context = context;
@@ -92,24 +105,132 @@ class DoorsNLocksContextAdapter {
    void deauthorize(String personId, Model lock, boolean timeout) {
       context.request(lock.getAddress(), DoorLockCapability.DeauthorizePersonRequest.builder().withPersonId(personId).build());
       context.setVariable(createOpKey(personId, lock), LockAuthorizationOperation.OPERATION_DEAUTHORIZE);
+      long timeoutMs = TIMEOUT;
       if(timeout) {
-         long timeoutMs = TIMEOUT + rand.nextInt(TIMEOUT_JITTER);
+         timeoutMs += rand.nextInt(TIMEOUT_JITTER);
          Date timeoutTime = SubsystemUtils.setTimeout(timeoutMs, context, createTimeoutKey(personId, lock));
          context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(personId, lock, LockAuthorizationOperation.OPERATION_DEAUTHORIZE));
       }
+      long answerBy = now() + timeoutMs;
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, false, false, answerBy + IN_FLIGHT_SLACK);
    }
 
-   /** Asks the lock to remove a person's code, with none of the operation tracking above; see {@link PinRemovals}. */
-   void sendDeauthorize(String personId, Model lock) {
+   /**
+    * Asks the lock to remove a removed person's code.  It is tracked by {@link PinRemovals}, not by the
+    * operation variables above, so it is only marked in flight until {@code answerBy}.
+    */
+   void sendDeauthorize(String personId, Model lock, long answerBy) {
       context.request(lock.getAddress(), DoorLockCapability.DeauthorizePersonRequest.builder().withPersonId(personId).build());
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + personId, true, false, answerBy);
    }
 
    void authorize(String person, Model lock) {
+      authorize(person, lock, false);
+   }
+
+   /**
+    * @param rewrite the person already has a code on the lock and this replaces it, as after a pin
+    *    change, so a failure can leave the old code there
+    */
+   void authorize(String person, Model lock, boolean rewrite) {
       context.request(lock.getAddress(), DoorLockCapability.AuthorizePersonRequest.builder().withPersonId(person).build());
       context.setVariable(createOpKey(person, lock), LockAuthorizationOperation.OPERATION_AUTHORIZE);
       long timeoutMs = TIMEOUT + rand.nextInt(TIMEOUT_JITTER);
       Date timeoutTime = SubsystemUtils.setTimeout(timeoutMs, context, createTimeoutKey(person, lock));
       context.setVariable(String.valueOf(timeoutTime.getTime()), createOpData(person, lock, LockAuthorizationOperation.OPERATION_AUTHORIZE));
+      markInFlight(lock, PERSON_ADDRESS_PREFIX + person, false, rewrite, now() + timeoutMs + IN_FLIGHT_SLACK);
+   }
+
+   /**
+    * The PIN write or clear last sent to a lock, until it is answered or its time is up.  Lock drivers
+    * keep one pending slot per lock: the Z-Wave drivers read back a single deferred slot, and the Yale
+    * ZigBee drivers confirm a clear against a single pending slot.  A second PIN operation sent before
+    * the first is answered can take over its confirmation, so only one is sent at a time.
+    */
+   static class InFlight {
+      private String person;
+      private boolean removal;
+      private boolean rewrite;
+      private long until;
+
+      InFlight() {
+      }
+
+      InFlight(String person, boolean removal, boolean rewrite, long until) {
+         this.person = person;
+         this.removal = removal;
+         this.rewrite = rewrite;
+         this.until = until;
+      }
+
+      String getPerson() {
+         return person;
+      }
+
+      boolean isRemoval() {
+         return removal;
+      }
+
+      boolean isRewrite() {
+         return rewrite;
+      }
+
+      long getUntil() {
+         return until;
+      }
+   }
+
+   /** The operation in flight on the lock, or null if there is none or its time is up. */
+   InFlight getInFlight(Model lock, long now) {
+      InFlight inFlight = loadInFlight().get(lock.getAddress().getRepresentation());
+      return inFlight == null || inFlight.until <= now ? null : inFlight;
+   }
+
+   /** Every lock's in-flight operation, including ones whose time is up. */
+   Map<String, InFlight> getAllInFlight() {
+      return loadInFlight();
+   }
+
+   /** The lock answered the person's operation; returns what was in flight for them, if anything. */
+   InFlight clearInFlight(Model lock, String person) {
+      Map<String, InFlight> all = loadInFlight();
+      InFlight inFlight = all.get(lock.getAddress().getRepresentation());
+      if(inFlight == null || !person.equals(inFlight.person)) {
+         return null;
+      }
+      all.remove(lock.getAddress().getRepresentation());
+      saveInFlight(all);
+      return inFlight;
+   }
+
+   void clearInFlight(String lock) {
+      Map<String, InFlight> all = loadInFlight();
+      if(all.remove(lock) != null) {
+         saveInFlight(all);
+      }
+   }
+
+   /** Drops the record of operations whose time is up. */
+   void pruneInFlight(long now) {
+      Map<String, InFlight> all = loadInFlight();
+      if(all.values().removeIf((inFlight) -> inFlight.until <= now)) {
+         saveInFlight(all);
+      }
+   }
+
+   private void markInFlight(Model lock, String person, boolean removal, boolean rewrite, long until) {
+      Map<String, InFlight> all = loadInFlight();
+      all.put(lock.getAddress().getRepresentation(), new InFlight(person, removal, rewrite, until));
+      saveInFlight(all);
+   }
+
+   private Map<String, InFlight> loadInFlight() {
+      Map<String, InFlight> all = context.getVariable(VAR_IN_FLIGHT).as(TYPE_IN_FLIGHT);
+      return all == null ? new HashMap<>() : new HashMap<>(all);
+   }
+
+   private void saveInFlight(Map<String, InFlight> all) {
+      context.setVariable(VAR_IN_FLIGHT, all.isEmpty() ? null : all);
    }
 
    void emitAuthorized(String person, Model lock) {
