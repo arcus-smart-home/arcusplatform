@@ -115,12 +115,9 @@ class PinRemovals {
       ADVANCE_QUEUE
    }
 
-   /** The app's per-lock queue of operations. */
+   /** The app's per-lock queue of operations, kept by {@link DoorsNLocksContextAdapter#getQueue}. */
    interface OperationQueue {
-      /** Operations are waiting to be sent to the lock. */
-      boolean hasWaiting(Model lock);
-
-      /** Sends the lock's next waiting operation, if there is one. */
+      /** Sends the lock's next waiting operation, if there is one and nothing is in flight. */
       void advance(DoorsNLocksContextAdapter adapter, Model lock);
    }
 
@@ -198,7 +195,7 @@ class PinRemovals {
     *
     * @param replacedOp the person's own operation that was in flight on the lock, if any
     */
-   static void start(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, String person, String replacedOp) {
+   static void start(DoorsNLocksContextAdapter adapter, Model lock, String person, String replacedOp) {
       Map<String, Removal> removals = load(adapter);
       String lockAddress = lock.getAddress().getRepresentation();
       String key = key(lockAddress, person);
@@ -210,9 +207,9 @@ class PinRemovals {
       Removal removal = new Removal(lockAddress, person);
       removal.replacedOp = replacedOp;
       removals.put(key, removal);
-      boolean sent = trySend(adapter, queue, lock, removal, now);
+      boolean sent = trySend(adapter, lock, removal, now);
       if(!sent) {
-         defer(adapter, queue, lock, removal, now);
+         defer(adapter, lock, removal, now);
       }
       save(adapter, removals);
       schedule(adapter, removals, false, now);
@@ -328,7 +325,7 @@ class PinRemovals {
     * again, but not within {@link #MIN_RESEND_GAP_MS} of the last request: a report that soon was
     * most likely sent before the lock got that request.
     */
-   static Outcome codeWritten(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, String person, boolean removalAnswered) {
+   static Outcome codeWritten(DoorsNLocksContextAdapter adapter, Model lock, String person, boolean removalAnswered) {
       Map<String, Removal> removals = load(adapter);
       Removal removal = removals.get(key(lock.getAddress().getRepresentation(), person));
       if(removal == null) {
@@ -341,11 +338,11 @@ class PinRemovals {
       if(now - removal.lastSent < resendGap(removal)) {
          adapter.logger().debug("lock {} reported a door code for {}; the last request to remove it is recent", lock.getAddress().getRepresentation(), person);
       }
-      else if(trySend(adapter, queue, lock, removal, now)) {
+      else if(trySend(adapter, lock, removal, now)) {
          adapter.logger().info("lock {} reported a door code for {}, who no longer has access; removing it", lock.getAddress().getRepresentation(), person);
       }
       else if(!removal.isStuck()) {
-         defer(adapter, queue, lock, removal, now);
+         defer(adapter, lock, removal, now);
       }
       save(adapter, removals);
       schedule(adapter, removals, false, now);
@@ -409,7 +406,7 @@ class PinRemovals {
       boolean changed = false;
 
       for(Model lock : adapter.getLocks()) {
-         if(queue.hasWaiting(lock) && adapter.getInFlight(lock, now) == null) {
+         if(hasWaiting(adapter, lock) && adapter.getInFlight(lock, now) == null) {
             // the operation the queue waited on is over, including one a removal replaced
             for(Removal removal : removals.values()) {
                if(lock.getAddress().getRepresentation().equals(removal.lock) && removal.replacedOp != null) {
@@ -450,7 +447,7 @@ class PinRemovals {
          }
 
          boolean retry = removal.attempts > 0;
-         if(trySend(adapter, queue, lock, removal, now)) {
+         if(trySend(adapter, lock, removal, now)) {
             if(retry) {
                RETRIED.inc();
                adapter.logger().info(
@@ -460,7 +457,7 @@ class PinRemovals {
             }
          }
          else {
-            defer(adapter, queue, lock, removal, now);
+            defer(adapter, lock, removal, now);
          }
       }
 
@@ -475,7 +472,7 @@ class PinRemovals {
     * removal whose person the driver still has in a slot, one at a time, and not within
     * {@link #MIN_RESEND_GAP_MS} of the last request (a day once the removal is in ERROR).
     */
-   static void reconcile(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock) {
+   static void reconcile(DoorsNLocksContextAdapter adapter, Model lock) {
       Map<String, Removal> removals = load(adapter);
       if(removals.isEmpty()) {
          return;
@@ -491,7 +488,7 @@ class PinRemovals {
          if(now - removal.lastSent < resendGap(removal)) {
             continue;
          }
-         if(trySend(adapter, queue, lock, removal, now)) {
+         if(trySend(adapter, lock, removal, now)) {
             save(adapter, removals);
             schedule(adapter, removals, false, now);
          }
@@ -501,8 +498,8 @@ class PinRemovals {
    }
 
    /**
-    * Drops records for locks that are gone and puts the retry back on the clock, since scheduled
-    * wake-ups are not kept across a restart.
+    * Drops records for locks that are gone and puts the retry, and the end of each operation still
+    * in flight, back on the clock, since scheduled wake-ups are not kept across a restart.
     */
    static void onStarted(DoorsNLocksContextAdapter adapter) {
       Set<String> clearAll = loadClearAll(adapter);
@@ -519,14 +516,12 @@ class PinRemovals {
       if(removals.values().removeIf((removal) -> !isLock(adapter, removal.lock))) {
          save(adapter, removals);
       }
-      if(removals.isEmpty()) {
-         clearRetry(adapter.context());
-         return;
+      if(!removals.isEmpty()) {
+         long stuck = removals.values().stream().filter(Removal::isStuck).count();
+         // each was logged at WARN when it got stuck
+         adapter.logger().debug("{} door code removal(s) pending, {} of them in ERROR", removals.size(), stuck);
       }
-
-      long stuck = removals.values().stream().filter(Removal::isStuck).count();
-      // each was logged at WARN when it got stuck
-      adapter.logger().debug("{} door code removal(s) pending, {} of them in ERROR", removals.size(), stuck);
+      // also for operations in flight before the restart, whose timeouts were lost with it
       schedule(adapter, removals, true, DoorsNLocksContextAdapter.now());
    }
 
@@ -544,18 +539,22 @@ class PinRemovals {
    }
 
    /** When the lock will be free for a removal request: 0 if it is now. */
-   private static long busyUntil(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, long now) {
+   private static long busyUntil(DoorsNLocksContextAdapter adapter, Model lock, long now) {
       DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, now);
       if(inFlight != null) {
          return inFlight.getUntil();
       }
       // the app's queued operations go first
-      return queue.hasWaiting(lock) ? now : 0;
+      return hasWaiting(adapter, lock) ? now : 0;
+   }
+
+   private static boolean hasWaiting(DoorsNLocksContextAdapter adapter, Model lock) {
+      return !adapter.getQueue(lock).isEmpty();
    }
 
    /** Sends the request if nothing else is in flight on the lock or queued for it, and counts it. */
-   private static boolean trySend(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, Removal removal, long now) {
-      if(busyUntil(adapter, queue, lock, now) != 0) {
+   private static boolean trySend(DoorsNLocksContextAdapter adapter, Model lock, Removal removal, long now) {
+      if(busyUntil(adapter, lock, now) != 0) {
          return false;
       }
       adapter.sendDeauthorize(Addresses.getId(removal.person), lock, now + ANSWER_WAIT_MS);
@@ -569,8 +568,8 @@ class PinRemovals {
       return true;
    }
 
-   private static void defer(DoorsNLocksContextAdapter adapter, OperationQueue queue, Model lock, Removal removal, long now) {
-      removal.nextAttempt = Math.max(busyUntil(adapter, queue, lock, now), now) + DEFER_SLACK_MS;
+   private static void defer(DoorsNLocksContextAdapter adapter, Model lock, Removal removal, long now) {
+      removal.nextAttempt = Math.max(busyUntil(adapter, lock, now), now) + DEFER_SLACK_MS;
    }
 
    private static boolean confirm(DoorsNLocksContextAdapter adapter, Model lock, String person, String how) {
@@ -599,9 +598,10 @@ class PinRemovals {
       for(Removal removal : removals.values()) {
          earliest = earliest(earliest, removal.nextAttempt);
       }
-      // when a removal request stops counting as in flight, anything queued behind it can go
+      // when an operation stops counting as in flight, anything queued behind it can go: an app
+      // operation's own timeout does that too, but that wake-up doesn't survive a restart
       for(DoorsNLocksContextAdapter.InFlight inFlight : adapter.getAllInFlight().values()) {
-         if(inFlight.isRemoval() && inFlight.getUntil() > now) {
+         if(inFlight.getUntil() > now) {
             earliest = earliest(earliest, inFlight.getUntil());
          }
       }
