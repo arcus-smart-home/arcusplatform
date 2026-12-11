@@ -146,12 +146,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       catch(RuntimeException e) {
          // put it back, so the invitee can still accept it: in the app if the email already has a
          // login (or this one was created before the grant failed), or by trying again here
-         try {
-            invitationDao.unclaim(invite, claimed);
-         }
-         catch(RuntimeException unclaimFailure) {
-            e.addSuppressed(unclaimFailure);
-         }
+         unclaimUnlessGranted(invite, claimed, person.getId(), place.getId(), e);
          throw e;
       }
 
@@ -161,6 +156,25 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       return response;
    }
    
+
+   /**
+    * Puts back an invitation claimed for a person who didn't get access after all. A grant write
+    * that failed, for example by timing out, may have been written anyway, and putting the
+    * invitation back then would let a second person accept it, so it stays used if the person has
+    * a grant at the place or that can't be checked.
+    */
+   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID personId, UUID placeId, RuntimeException cause) {
+      try {
+         // no id means the login wasn't created, so neither was a grant
+         if(personId != null && authGrantDao.findForEntity(personId).stream().anyMatch((g) -> placeId.equals(g.getPlaceId()))) {
+            return;
+         }
+         invitationDao.unclaim(invite, claimed);
+      }
+      catch(RuntimeException unclaimFailure) {
+         cause.addSuppressed(unclaimFailure);
+      }
+   }
 
    @Override
 	protected HttpResponseStatus overrideErrorResponseStatus(Throwable error) {

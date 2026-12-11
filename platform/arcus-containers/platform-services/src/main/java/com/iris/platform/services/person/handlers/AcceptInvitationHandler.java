@@ -121,12 +121,7 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       }
       catch(RuntimeException e) {
          // put it back so the person can try again
-         try {
-            invitationDao.unclaim(invite, claimed);
-         }
-         catch(RuntimeException unclaimFailure) {
-            e.addSuppressed(unclaimFailure);
-         }
+         unclaimUnlessGranted(invite, claimed, context.getId(), place.getId(), e);
          throw e;
       }
 
@@ -134,6 +129,24 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       InvitationHandlerHelper.emitPersonAddedEvent(bus, personTransformer, context, place);
       InvitationHandlerHelper.sendInvitationAcceptedNotifications(bus, invite, place.getPopulation());
       return PersonCapability.AcceptInvitationResponse.instance();
+   }
+
+   /**
+    * Puts back an invitation claimed for a person who didn't get access after all. A grant write
+    * that failed, for example by timing out, may have been written anyway, and putting the
+    * invitation back then would let a second person accept it, so it stays used if the person has
+    * a grant at the place or that can't be checked.
+    */
+   private void unclaimUnlessGranted(Invitation invite, Date claimed, UUID personId, UUID placeId, RuntimeException cause) {
+      try {
+         if(authGrantDao.findForEntity(personId).stream().anyMatch((g) -> Objects.equals(g.getPlaceId(), placeId))) {
+            return;
+         }
+         invitationDao.unclaim(invite, claimed);
+      }
+      catch(RuntimeException unclaimFailure) {
+         cause.addSuppressed(unclaimFailure);
+      }
    }
 
    private void validate(MessageBody body) {

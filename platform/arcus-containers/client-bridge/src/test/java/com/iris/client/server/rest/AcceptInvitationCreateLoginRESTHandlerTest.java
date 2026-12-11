@@ -92,6 +92,8 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
    private Place place;
    private UUID inviterId;
    private Invitation invite;
+   // the id the mock PersonDAO gives a created person
+   private UUID newPersonId;
 
    @Override
    public void setUp() throws Exception {
@@ -105,6 +107,7 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       place.setPopulation("general");
 
       inviterId = UUID.randomUUID();
+      newPersonId = UUID.randomUUID();
 
       invite = new Invitation();
       invite.setCode(CODE);
@@ -264,6 +267,7 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       expectCreate();
       grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
       EasyMock.expectLastCall().andThrow(new IllegalStateException("cassandra is down"));
+      EasyMock.expect(grantDao.findForEntity(newPersonId)).andReturn(Collections.emptyList());
       EasyMock.expect(invitationDao.unclaim(invite, claimed)).andReturn(true);
       replay();
 
@@ -275,6 +279,51 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       catch(IllegalStateException expected) {
       }
       assertNull(bus.poll());
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenTheFailedGrantWasWritten() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      expectClaim();
+      expectCreate();
+      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
+      EasyMock.expectLastCall().andThrow(new IllegalStateException("timed out, but written"));
+      EasyMock.expect(grantDao.findForEntity(newPersonId)).andReturn(grantAt(newPersonId, place.getId()));
+      // no unclaim: the person has access, so putting it back would let a second person in
+      replay();
+
+      try {
+         handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+         fail("expected the request to fail");
+      }
+      catch(IllegalStateException expected) {
+      }
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenTheGrantCantBeChecked() throws Exception {
+      expectFind();
+      expectInviterGrants(grantAt(inviterId, place.getId()));
+      expectPlace();
+      expectClaim();
+      expectCreate();
+      IllegalStateException failure = new IllegalStateException("cassandra is down");
+      IllegalStateException checkFailure = new IllegalStateException("still down");
+      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
+      EasyMock.expectLastCall().andThrow(failure);
+      EasyMock.expect(grantDao.findForEntity(newPersonId)).andThrow(checkFailure);
+      replay();
+
+      try {
+         handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+         fail("expected the request to fail");
+      }
+      catch(IllegalStateException e) {
+         assertSame(failure, e);
+         assertEquals(Arrays.asList(checkFailure), Arrays.asList(e.getSuppressed()));
+      }
    }
 
    @Test
@@ -387,7 +436,7 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       Capture<Person> created = EasyMock.newCapture();
       EasyMock.expect(personDao.create(EasyMock.anyObject(Person.class), EasyMock.eq(PASSWORD))).andAnswer(() -> {
          Person copy = ((Person) EasyMock.getCurrentArguments()[0]).copy();
-         copy.setId(UUID.randomUUID());
+         copy.setId(newPersonId);
          created.setValue(copy);
          return copy;
       });

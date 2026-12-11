@@ -196,7 +196,8 @@ public class AcceptInvitationHandlerTest extends IrisMockTestCase {
    @Test
    public void testPutsTheInvitationBackWhenTheGrantFails() throws Exception {
       expectFindAndPlace();
-      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList());
+      // read before the grant, and again after it fails
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Collections.emptyList()).times(2);
       EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, place.getId())).anyTimes();
       Date claimed = new Date();
       EasyMock.expect(invitationDao.claim(invite, person.getId())).andReturn(claimed);
@@ -212,6 +213,27 @@ public class AcceptInvitationHandlerTest extends IrisMockTestCase {
       catch(IllegalStateException expected) {
       }
       assertNull(bus.poll());
+   }
+
+   @Test
+   public void testKeepsTheInvitationUsedWhenTheFailedGrantWasWritten() throws Exception {
+      expectFindAndPlace();
+      EasyMock.expect(grantDao.findForEntity(person.getId()))
+            .andReturn(Collections.emptyList())
+            .andReturn(grantAt(person.getId(), place.getId()));
+      EasyMock.expect(grantDao.findForEntity(inviterId)).andReturn(grantAt(inviterId, place.getId())).anyTimes();
+      EasyMock.expect(invitationDao.claim(invite, person.getId())).andReturn(new Date());
+      grantDao.save(EasyMock.anyObject(AuthorizationGrant.class));
+      EasyMock.expectLastCall().andThrow(new IllegalStateException("timed out, but written"));
+      // no unclaim: the person has access, so putting it back would let a second person in
+      replay();
+
+      try {
+         handler.handleRequest(person, request(person));
+         fail("expected the request to fail");
+      }
+      catch(IllegalStateException expected) {
+      }
    }
 
    @Test
