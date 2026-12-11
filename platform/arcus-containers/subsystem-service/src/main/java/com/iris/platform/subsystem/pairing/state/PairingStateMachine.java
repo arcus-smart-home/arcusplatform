@@ -25,6 +25,7 @@ import com.iris.common.subsystem.SubsystemContext;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.model.subs.PairingSubsystemModel;
+import com.iris.platform.subsystem.pairing.PairingUtils;
 import com.iris.platform.subsystem.state.StateMachine;
 import com.iris.prodcat.ProductCatalogEntry;
 
@@ -113,8 +114,36 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 		transition(current().onHubUnpairing(context()));
 	}
 	
+	/**
+	 * Invoked when the hub leaves pairing or unpairing mode, reported as a change to NORMAL from one of them.
+	 */
 	public void onHubPairingIdle() {
 		transition(current().onHubPairingIdle(context()));
+	}
+
+	/**
+	 * Invoked when the hub comes back online. It is reported as NORMAL, but the hub is in whatever mode it
+	 * was in when its connection dropped.
+	 */
+	public void onHubReconnected() {
+		transition(current().onHubReconnected(context()));
+	}
+
+	/**
+	 * Invoked when the change asked of the hub expires without an answer, which is then treated as a failure.
+	 */
+	public void onHubRequestExpired() {
+		if(PairingUtils.clearExpiredPendingPairingState(context())) {
+			transition(current().onHubPairingFailed(context(), "The hub did not answer"));
+		}
+	}
+
+	/**
+	 * Invoked when a device stops waiting for an S2 PIN: the PIN worked or failed, or the wait was cancelled
+	 * or timed out.
+	 */
+	public void onS2PinEnded() {
+		transition(current().onS2PinEnded(context()));
 	}
 	
 	/**
