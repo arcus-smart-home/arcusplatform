@@ -64,6 +64,9 @@ public class MessageBodySecretsTest {
    private static final String WIFI_KEY = "wifi-key-9e61";
    private static final String LINK_KEY = "linkkey-55aa01";
    private static final String NETWORK_KEY = "nwkkey-77bb02";
+   private static final String ANSWER_1 = "answer-one-31c7";
+   private static final String ANSWER_2 = "answer-two-58d0";
+   private static final String ANSWER_3 = "answer-three-a4e9";
    private static final String PERSON_ID = UUID.randomUUID().toString();
    private static final String PLACE_ID = UUID.randomUUID().toString();
 
@@ -244,6 +247,33 @@ public class MessageBodySecretsTest {
             .build();
       assertHidden(pending, INVITE_CODE);
       assertShown(pending, "Pat", PLACE_ID);
+   }
+
+   @Test
+   public void testSecurityAnswersAreRedacted() {
+      MessageBody set = PersonCapability.SetSecurityAnswersRequest
+            .builder()
+            .withSecurityQuestion1("question.pet")
+            .withSecurityAnswer1(ANSWER_1)
+            .withSecurityQuestion2("question.street")
+            .withSecurityAnswer2(ANSWER_2)
+            .withSecurityQuestion3("question.school")
+            .withSecurityAnswer3(ANSWER_3)
+            .build();
+      assertHidden(set, ANSWER_1, ANSWER_2, ANSWER_3);
+      assertShown(set, "question.pet", "question.street", "question.school");
+
+      MessageBody get = PersonCapability.GetSecurityAnswersResponse
+            .builder()
+            .withSecurityAnswers(ImmutableMap.of("question.pet", ANSWER_1))
+            .build();
+      assertHidden(get, ANSWER_1, "question.pet");
+      assertShown(get, "securityAnswers=<redacted>");
+
+      // the count isn't an answer
+      MessageBody count = MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, ImmutableMap.<String, Object>of(
+            PersonCapability.ATTR_SECURITYANSWERCOUNT, 3));
+      assertShown(count, PersonCapability.ATTR_SECURITYANSWERCOUNT + "=3");
    }
 
    @Test

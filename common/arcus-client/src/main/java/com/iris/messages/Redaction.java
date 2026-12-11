@@ -74,7 +74,7 @@ public final class Redaction {
    );
    // or when its last word is one of these,
    private static final Set<String> SECRET_LAST_WORDS = ImmutableSet.of(
-         "token", "tokens", "code", "codes", "pin", "pins", "key", "keys"
+         "token", "tokens", "code", "codes", "pin", "pins", "key", "keys", "answer", "answers"
    );
    // or when it is one of these lower-case names, which don't split into words.
    private static final Set<String> SECRET_NAMES = ImmutableSet.of(
@@ -107,10 +107,11 @@ public final class Redaction {
 
    /**
     * True when an attribute or parameter called {@code name} holds a secret. A namespace prefix
-    * ({@code mobiledevice:notificationToken}) is ignored, and the rest is split into camel-case words:
+    * ({@code mobiledevice:notificationToken}) is ignored, and the rest is split into camel-case words,
+    * each compared without its trailing digits ({@code securityAnswer1} ends in answer):
     * <ul>
     *   <li>any word is password, passwd, passphrase, secret, credential or session;</li>
-    *   <li>or the last word is token, code, pin or key, or their plurals;</li>
+    *   <li>or the last word is token, code, pin, key or answer, or their plurals;</li>
     *   <li>or it is apikey, linkkey, nwkkey, networkkey or installcode;</li>
     *   <li>unless it is one of the names known to hold something else, such as msgKey, nextToken,
     *       errorCode, zipCode, numPins or placesWithPin.</li>
@@ -133,11 +134,11 @@ public final class Redaction {
          return false;
       }
       for(String word : words) {
-         if(SECRET_WORDS.contains(word)) {
+         if(SECRET_WORDS.contains(withoutTrailingDigits(word))) {
             return true;
          }
       }
-      return SECRET_LAST_WORDS.contains(words.get(words.size() - 1));
+      return SECRET_LAST_WORDS.contains(withoutTrailingDigits(words.get(words.size() - 1)));
    }
 
    /**
@@ -290,6 +291,14 @@ public final class Redaction {
       }
       flush(words, word);
       return words;
+   }
+
+   private static String withoutTrailingDigits(String word) {
+      int end = word.length();
+      while(end > 0 && Character.isDigit(word.charAt(end - 1))) {
+         end--;
+      }
+      return end == word.length() ? word : word.substring(0, end);
    }
 
    private static void flush(List<String> words, StringBuilder word) {

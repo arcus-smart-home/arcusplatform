@@ -39,7 +39,8 @@ public class RedactionTest {
             "password", "currentPassword", "newPassword", "secret", "clientSecret", "session", "sessionId",
             "token", "emailVerificationToken", "billingToken", "mobiledevice:notificationToken",
             "code", "inviteCode", "couponCode", "gateCode",
-            "pin", "pins", "key", "linkkey", "nwkkey", "installcode", "apikey", "credentials"
+            "pin", "pins", "key", "linkkey", "nwkkey", "installcode", "apikey", "credentials",
+            "securityAnswer1", "securityAnswer3", "securityAnswers", "person:securityAnswers", "password2", "pin2"
       )) {
          assertTrue(name, Redaction.isSecretName(name));
       }
@@ -52,7 +53,7 @@ public class RedactionTest {
             "nextToken", "tokenId", "tokenNum", "numPetTokensSupported",
             "errorCode", "stateCode", "zipCode", "productCode", "modelcode", "degradedCode", "videoCodec", "easCodes",
             "numPins", "numPinsSupported", "placesWithPin", "person:placesWithPin", "lastPINUsage", "s2PinRequestId",
-            "pingTime", "passkeyName", "deviceName", "placeId", "", null
+            "pingTime", "passkeyName", "deviceName", "placeId", "securityAnswerCount", "securityQuestion1", "", null
       )) {
          assertFalse(String.valueOf(name), Redaction.isSecretName(name));
       }
