@@ -29,6 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -70,6 +73,8 @@ public class ZBOtaService {
    // Downloads get their own thread, so a slow one can't hold up the pairing
    // timeouts and offline checks on the ZigBee scheduler
    private final Executor downloads;
+   // Ends a download that runs past its deadline, see downloadFirmware
+   private final ScheduledExecutorService watchdog;
    private final Supplier<Limits> limits;
 
    // Active OTA servers keyed by IEEE address
@@ -108,12 +113,14 @@ public class ZBOtaService {
    }
 
    public ZBOtaService() {
-      this(ZBOtaService::currentNetworkManager, newDownloadExecutor(), Limits::fromConfig);
+      this(ZBOtaService::currentNetworkManager, newDownloadExecutor(), newWatchdogExecutor(), Limits::fromConfig);
    }
 
-   ZBOtaService(Supplier<ZigBeeNetworkManager> networkManager, Executor downloads, Supplier<Limits> limits) {
+   ZBOtaService(Supplier<ZigBeeNetworkManager> networkManager, Executor downloads,
+         ScheduledExecutorService watchdog, Supplier<Limits> limits) {
       this.networkManager = networkManager;
       this.downloads = downloads;
+      this.watchdog = watchdog;
       this.limits = limits;
    }
 
@@ -123,6 +130,17 @@ public class ZBOtaService {
          thread.setDaemon(true);
          return thread;
       });
+   }
+
+   static ScheduledExecutorService newWatchdogExecutor() {
+      ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, r -> {
+         Thread thread = new Thread(r, "zigbee-ota-watchdog");
+         thread.setDaemon(true);
+         return thread;
+      });
+      // A download that ends in time takes its watchdog task with it
+      executor.setRemoveOnCancelPolicy(true);
+      return executor;
    }
 
    public void setProgressCallback(OtaProgressCallback callback) {
@@ -253,8 +271,14 @@ public class ZBOtaService {
     * can't be larger than maxImageBytes, which is checked against the
     * Content-Length before reading and against the bytes as they arrive.
     * Connecting and each read are limited by their timeouts, and the whole
-    * download by its own, which is checked after each read, so one that keeps
-    * trickling in still ends within a read timeout of it.
+    * download by its own. The read timeout can't end a server that trickles
+    * in its headers or its TLS handshake, since each byte restarts it, so
+    * from the deadline on the watchdog disconnects the download every second
+    * until it ends, which closes its socket under it. While it looks up the
+    * name or connects it has no socket yet, and a disconnect does nothing,
+    * hence the repeats. Once the body is coming the deadline is also checked
+    * after each read, which keeps a disconnect that only cut the body short
+    * from passing for the end of it.
     */
    byte[] downloadFirmware(String url, long ieeeAddr) {
       logger.info("Downloading OTA firmware from {} for IEEE={}", url, String.format("%016X", ieeeAddr));
@@ -271,6 +295,9 @@ public class ZBOtaService {
          conn = (HttpURLConnection) firmwareUrl.openConnection();
          conn.setConnectTimeout(limit.connectTimeoutMs);
          conn.setReadTimeout(limit.readTimeoutMs);
+         HttpURLConnection download = conn;
+         ScheduledFuture<?> cutOff = watchdog.scheduleWithFixedDelay(download::disconnect,
+               limit.downloadTimeoutMs, 1000, TimeUnit.MILLISECONDS);
          try (InputStream in = conn.getInputStream()) {
             long length = conn.getContentLengthLong();
             if (length > limit.maxImageBytes) {
@@ -302,6 +329,8 @@ public class ZBOtaService {
             logger.info("Downloaded {} bytes of OTA firmware for IEEE={}",
                   data.length, String.format("%016X", ieeeAddr));
             return data;
+         } finally {
+            cutOff.cancel(false);
          }
       } catch (Exception ex) {
          logger.error("Failed to download OTA firmware from {}: {}", url, ex.getMessage(), ex);
