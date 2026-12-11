@@ -84,7 +84,8 @@ public class ZBOfflineService {
    }
 
    // Telling the platform happens on this thread, and a device removed
-   // meanwhile or a failed send must not stop the others
+   // meanwhile or a failed send must not stop the others. A device that
+   // fails stays online, so the next check tries it again.
    private void markOffline(ZBNode n) {
       try {
          n.setOnline(false);

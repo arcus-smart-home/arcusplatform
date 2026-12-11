@@ -206,7 +206,8 @@ public class ZWOfflineService {
 
       /**
        * Marks a node offline. Telling the platform happens on this thread, and
-       * a node removed meanwhile or a failed send must not stop the others.
+       * a node removed meanwhile or a failed send must not stop the others. A
+       * node that fails stays online, so the next check tries it again.
        */
       private void markOffline(ZWNode n) {
          try {

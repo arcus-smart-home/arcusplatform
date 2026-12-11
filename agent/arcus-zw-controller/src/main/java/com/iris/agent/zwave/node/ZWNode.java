@@ -304,18 +304,29 @@ public class ZWNode {
    }
 
    /**
-    * Sets the online status of this device
+    * Sets the online status of this device and, when that changes, tells the
+    * listeners. If telling them fails, the status is left as it was, so the
+    * next try tells them again.
     * 
     * @param isOnline true if online
     */
    public void setOnline(boolean isOnline) {
       if (this.isOnline != isOnline) {
          this.isOnline = isOnline;
-         if (this.isOnline) {
-            ZWEventDispatcher.INSTANCE.dispatch(new ZWNodeGoneOnlineEvent(getNodeId()));
+         boolean told = false;
+         try {
+            if (isOnline) {
+               ZWEventDispatcher.INSTANCE.dispatch(new ZWNodeGoneOnlineEvent(getNodeId()));
+            }
+            else {
+               ZWEventDispatcher.INSTANCE.dispatch(new ZWNodeGoneOfflineEvent(getNodeId()));
+            }
+            told = true;
          }
-         else {
-            ZWEventDispatcher.INSTANCE.dispatch(new ZWNodeGoneOfflineEvent(getNodeId()));
+         finally {
+            if (!told) {
+               this.isOnline = !isOnline;
+            }
          }
       }
    }
