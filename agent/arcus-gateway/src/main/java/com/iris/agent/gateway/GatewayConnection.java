@@ -96,6 +96,10 @@ public class GatewayConnection {
       return handler.isConnected();
    }
    
+   boolean isAuthorized() {
+      return handler.isAuthorized();
+   }
+
    long timeSinceLastPlatformMessage(TimeUnit unit) {
       return handler.timeSinceLastPlatformMessage(unit);
    }

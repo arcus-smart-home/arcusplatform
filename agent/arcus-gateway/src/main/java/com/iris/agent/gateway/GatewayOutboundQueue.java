@@ -38,13 +38,17 @@ class GatewayOutboundQueue {
    private final BlockingQueue<Entry> queue = new ArrayBlockingQueue<>(MAX_QUEUE_SIZE);
 
    boolean queueIfNeeded(PlatformMessage message) {
+      return queueIfNeeded(message, System.nanoTime());
+   }
+
+   boolean queueIfNeeded(PlatformMessage message, long currentTime) {
       switch (message.getMessageType()) {
       case MessageConstants.MSG_ADD_DEVICE_REQUEST:
       case MessageConstants.MSG_REMOVE_DEVICE_REQUEST:
       case Capability.EVENT_VALUE_CHANGE:
       case HubWiFiCapability.WiFiConnectResultEvent.NAME:
       case DeviceAdvancedCapability.RemovedDeviceEvent.NAME:
-         return queue(message);
+         return queue(message, currentTime);
 
       default:
          // not important enough to keep
@@ -78,8 +82,7 @@ class GatewayOutboundQueue {
       }
    }
 
-   private boolean queue(Object message) {
-      long currentTime = System.nanoTime();
+   private boolean queue(Object message, long currentTime) {
       Entry entry = new Entry(message, currentTime + RETENTION_TIME);
 
       // Remove expired entries from the queue, the entries should
@@ -92,11 +95,23 @@ class GatewayOutboundQueue {
             break;
          }
 
-         if (next.expires > currentTime) {
+         if (next.expires < currentTime) {
             queue.poll();
          } else {
             break;
          }
+      }
+
+      if (queue.offer(entry)) {
+         log.info("queued message for later delivery: {}", message);
+         return true;
+      }
+
+      // Full: drop the oldest message rather than this one. Later messages and
+      // the reflex sync after reconnect are more likely to cover an old one.
+      Entry oldest = queue.poll();
+      if (oldest != null) {
+         log.info("outbound queue full, dropping oldest message: {}", oldest.message);
       }
 
       if (queue.offer(entry)) {
