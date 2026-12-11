@@ -15,20 +15,39 @@
  */
 package com.iris.bridge.server.http;
 
+import java.util.Set;
 import java.util.regex.Pattern;
+
+import com.google.common.collect.ImmutableSet;
+import com.iris.bridge.server.netty.BridgeHeaders;
 
 import io.netty.handler.codec.http.HttpRequest;
 
 /**
  * Formats an HTTP request for a log without the secrets it can carry. Query strings hold one-time
- * tokens ({@code /web/run?token=}) and the IVR callbacks' person, place and notification parameters,
- * so only the parameter names are kept. Headers hold the session cookie and API keys, so a request is
- * never logged whole: log {@link #describe(HttpRequest)} instead of the request.
+ * tokens ({@code /web/run?token=}), OAuth codes and the IVR callbacks' notification parameters, so
+ * only the parameter names are kept, apart from the values of a few parameters known to hold nothing
+ * secret ({@link #SAFE_PARAMS}). Headers hold the session cookie and API keys, so a request is never
+ * logged whole: log {@link #describe(HttpRequest)} instead of the request.
  */
 public final class RequestLog {
    private static final String HIDDEN = "<redacted>";
    // a name that looks like a client could have put a value in it prints as <param>
    private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z0-9_.\\-\\[\\]%]{1,64}");
+   // a value of a safe parameter prints only when it is short and plain
+   private static final Pattern SAFE_VALUE = Pattern.compile("[A-Za-z0-9_.\\-:%+]{0,64}");
+
+   /**
+    * Parameters whose values print: the client version, the session action, the app bounce's OS
+    * and version, the IVR script, step, retry count, notification time and Twilio call status, the
+    * OAuth client id, response type and scope, and an OAuth error. Names are matched exactly.
+    */
+   static final Set<String> SAFE_PARAMS = ImmutableSet.of(
+         BridgeHeaders.PARAM_CLIENT_VERSION, "action",
+         "os", "version",
+         "script", "step", "retryCount", "notificationTimestamp", "CallStatus", "AnsweredBy",
+         "client_id", "response_type", "scope", "error"
+   );
 
    private RequestLog() {
    }
@@ -41,7 +60,10 @@ public final class RequestLog {
       return request.method() + " " + uri(request.uri());
    }
 
-   /** The path of a request URI with each query parameter's value hidden: {@code /web/run?token=<redacted>}. */
+   /**
+    * The path of a request URI with each query parameter's value hidden ({@code /web/run?token=<redacted>}),
+    * unless the parameter is one of {@link #SAFE_PARAMS} ({@code /client?v=2.14}).
+    */
    public static String uri(String uri) {
       if(uri == null) {
          return null;
@@ -69,7 +91,16 @@ public final class RequestLog {
          }
          else {
             String name = param.substring(0, equals);
-            sb.append(PARAM_NAME.matcher(name).matches() ? name : "<param>").append('=').append(HIDDEN);
+            String value = param.substring(equals + 1);
+            if(!PARAM_NAME.matcher(name).matches()) {
+               sb.append("<param>=").append(HIDDEN);
+            }
+            else if(SAFE_PARAMS.contains(name) && SAFE_VALUE.matcher(value).matches()) {
+               sb.append(name).append('=').append(value);
+            }
+            else {
+               sb.append(name).append('=').append(HIDDEN);
+            }
          }
          separator = '&';
       }

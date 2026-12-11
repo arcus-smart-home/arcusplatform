@@ -54,6 +54,19 @@ public class NotificationToStringTest {
       assertTrue(printed, printed.contains("account.password.reset"));
       assertTrue(printed, printed.contains("token"));
       assertTrue(printed, printed.contains("deviceName"));
+      // the end of a push token, to match it to a mobile device
+      assertTrue(printed, printed.contains("deliveryEndpoint=..." + PUSH_TOKEN.substring(PUSH_TOKEN.length() - 6)));
+   }
+
+   @Test
+   public void testPhoneAndEmailEndpointsAreNotPrinted() {
+      String printed = notification(false, null).copy(NotificationMethod.SMS, "+15555550123").toString();
+      assertFalse(printed, printed.contains("0123"));
+      assertTrue(printed, printed.contains("deliveryEndpoint=<redacted>"));
+
+      printed = notification(false, null).copy(NotificationMethod.EMAIL, EMAIL).toString();
+      assertFalse(printed, printed.contains(EMAIL));
+      assertTrue(printed, printed.contains("deliveryEndpoint=<redacted>"));
    }
 
    @Test

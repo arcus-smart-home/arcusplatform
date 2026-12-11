@@ -128,9 +128,10 @@ public class GuicedIrisRealm extends AuthorizingRealm {
          Login login = authenticationDao.findLogin(username);
 
          // People type their password into the username field, so neither the log nor the
-         // exception (which the bridges log) quotes what was typed; the counters track failures.
+         // exception (which the bridges log) quotes what was typed; the counters track failures,
+         // and the log keeps the address the login came from.
          if (login == null) {
-            log.warn("No account found for the username given at login");
+            log.warn("No account found for the username given at login from [{}]", upToken.getHost());
             LOGIN_UNKNOWN_ACCOUNT.inc();
             throw new UnknownAccountException("No account found for the username given");
          }
@@ -147,7 +148,7 @@ public class GuicedIrisRealm extends AuthorizingRealm {
       } catch (Exception e) {
          LOGIN_ERROR.inc();
          final String message = "There was an error while authenticating a login";
-         log.error(message, e);
+         log.error("{} from [{}]", message, upToken.getHost(), e);
          // Rethrow any SQL errors as an authentication exception
          throw new AuthenticationException(message, e);
       }

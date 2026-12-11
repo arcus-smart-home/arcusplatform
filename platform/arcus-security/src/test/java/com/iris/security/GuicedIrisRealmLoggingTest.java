@@ -41,9 +41,13 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
-/** People type their password into the username field, so a failed login must not log what was typed. */
+/**
+ * People type their password into the username field, so a failed login must not log what was typed,
+ * only where it came from.
+ */
 public class GuicedIrisRealmLoggingTest {
    private static final String TYPED = "Hunter2-typed-in-username";
+   private static final String HOST = "192.0.2.17";
 
    private Logger logger;
    private Level originalLevel;
@@ -80,7 +84,7 @@ public class GuicedIrisRealmLoggingTest {
       EasyMock.replay(authenticationDao);
 
       try {
-         realm.doGetAuthenticationInfo(new UsernamePasswordToken(TYPED, "password"));
+         realm.doGetAuthenticationInfo(new UsernamePasswordToken(TYPED, "password", HOST));
          fail("expected UnknownAccountException");
       }
       catch(UnknownAccountException e) {
@@ -95,7 +99,7 @@ public class GuicedIrisRealmLoggingTest {
       EasyMock.replay(authenticationDao);
 
       try {
-         realm.doGetAuthenticationInfo(new UsernamePasswordToken(TYPED, "password"));
+         realm.doGetAuthenticationInfo(new UsernamePasswordToken(TYPED, "password", HOST));
          fail("expected AuthenticationException");
       }
       catch(AuthenticationException e) {
@@ -107,6 +111,8 @@ public class GuicedIrisRealmLoggingTest {
    private void assertLoggedWithoutUsername(String expected) {
       String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
       assertTrue(logged, logged.contains(expected));
+      // where the attempt came from still shows
+      assertTrue(logged, logged.contains(HOST));
       assertFalse(logged, logged.contains(TYPED));
    }
 }
