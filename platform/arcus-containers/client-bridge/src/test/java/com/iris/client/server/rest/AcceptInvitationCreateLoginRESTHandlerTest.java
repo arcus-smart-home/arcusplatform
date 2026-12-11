@@ -238,6 +238,24 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
    }
 
    @Test
+   public void testSendsAnExistingInviteeToTheApp() throws Exception {
+      // the invitation was sent to an email that had a login
+      invite.setInviteeId(UUID.randomUUID().toString());
+      expectFind();
+      replay();
+
+      try {
+         handler.doHandle(request(INVITEE_EMAIL, INVITEE_EMAIL));
+         fail("expected the request to be refused");
+      }
+      catch(EmailInUseException e) {
+         assertEquals(HttpResponseStatus.CONFLICT, handler.overrideErrorResponseStatus(e));
+         assertEquals("EmailInUseException", Errors.fromException(e).getCode());
+      }
+      assertNull(bus.poll());
+   }
+
+   @Test
    public void testPutsTheInvitationBackWhenTheGrantFails() throws Exception {
       expectFind();
       expectInviterGrants(grantAt(inviterId, place.getId()));

@@ -102,6 +102,13 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
       }
 
+      // sent to an email that had a login then, so that person accepts it in the app, where it's in
+      // their pending invitations. this is the error the apps already get when the email has a
+      // login, and they show it as such
+      if(invite.getInviteeId() != null) {
+         throw new EmailInUseException(invite.getInviteeEmail());
+      }
+
       if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
          throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
       }
