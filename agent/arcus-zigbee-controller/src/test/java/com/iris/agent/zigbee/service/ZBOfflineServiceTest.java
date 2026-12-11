@@ -50,8 +50,8 @@ public class ZBOfflineServiceTest {
    // Receiver on when idle
    private static final int LISTENS = 0x08;
 
-   // The monotonic clock
-   private long now = 7 * DAY_MS;
+   // The monotonic clock, starting where ZBNode's is, since a new node reads it
+   private long now = ZBNode.monotonicMillis();
 
    private final List<Runnable> scheduled = new ArrayList<>();
    private final List<Long> delays = new ArrayList<>();
@@ -150,6 +150,23 @@ public class ZBOfflineServiceTest {
       assertTrue(failing.isOnline());
       assertFalse(last.isOnline());
       assertEquals(1, scheduled.size());
+   }
+
+   @Test
+   public void aDevicePairedAfterTheChecksStartIsTimedFromWhenItWasPaired() {
+      List<ZBNode> nodes = new ArrayList<>();
+      ZBOfflineService offline = service(() -> nodes);
+      offline.start();
+      // Paired after start() set every node's last heard, and not heard
+      // from since its node was made
+      ZBNode sensor = sleepyNode(5);
+      nodes.add(sensor);
+      passes(MINUTE_MS);
+
+      runScheduled();
+
+      assertTrue(sensor.isOnline());
+      assertTrue(reportedOffline.isEmpty());
    }
 
    @Test
