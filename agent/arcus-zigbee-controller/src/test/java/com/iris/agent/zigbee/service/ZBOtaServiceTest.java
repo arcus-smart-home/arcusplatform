@@ -20,7 +20,6 @@ package com.iris.agent.zigbee.service;
 
 import static org.easymock.EasyMock.createMock;
 import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -33,6 +32,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -50,6 +50,9 @@ import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaServerStatus;
 
 public class ZBOtaServiceTest {
    private static final long IEEE = 0x00124B0001020304L;
+   private static final byte[] IMAGE = "not really a ZigBee OTA image".getBytes(StandardCharsets.US_ASCII);
+   private static final int MAX_BYTES = 1024;
+   private static final long FIVE_MINUTES_MS = TimeUnit.MINUTES.toMillis(5);
 
    @Rule
    public TemporaryFolder tmp = new TemporaryFolder();
@@ -67,8 +70,8 @@ public class ZBOtaServiceTest {
 
    @Test(timeout = 30000)
    public void aDownloadFromAServerThatNeverAnswersTimesOut() throws Exception {
-      server = new TestServer(Response.NOTHING);
-      ZBOtaService ota = service(250, TimeUnit.MINUTES.toMillis(5));
+      server = new TestServer(null);
+      ZBOtaService ota = service(250, FIVE_MINUTES_MS);
 
       long start = System.nanoTime();
       byte[] image = ota.downloadFirmware(server.url(), IEEE);
@@ -79,7 +82,10 @@ public class ZBOtaServiceTest {
 
    @Test(timeout = 30000)
    public void aDownloadThatKeepsTricklingInIsCutOffAtTheDeadline() throws Exception {
-      server = new TestServer(Response.TRICKLE);
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\n\r\n"));
+         trickle(out, 0);
+      });
       ZBOtaService ota = service(5000, 500);
 
       long start = System.nanoTime();
@@ -87,24 +93,88 @@ public class ZBOtaServiceTest {
 
       assertNull(image);
       assertTrue(elapsedMs(start) < 10000);
-      assertEquals(0, tmp.getRoot().listFiles().length);
    }
 
    @Test(timeout = 30000)
    public void aDownloadThatFinishesReturnsTheImage() throws Exception {
-      server = new TestServer(Response.IMAGE);
-      ZBOtaService ota = service(5000, TimeUnit.MINUTES.toMillis(5));
+      server = new TestServer(out -> sendImage(out, IMAGE, IMAGE.length));
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
 
       byte[] image = ota.downloadFirmware(server.url(), IEEE);
 
-      assertArrayEquals(TestServer.IMAGE, image);
-      assertEquals(0, tmp.getRoot().listFiles().length);
+      assertArrayEquals(IMAGE, image);
+   }
+
+   @Test(timeout = 30000)
+   public void anImageOfTheLargestSizeAllowedIsAccepted() throws Exception {
+      byte[] largest = new byte[MAX_BYTES];
+      server = new TestServer(out -> sendImage(out, largest, largest.length));
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertArrayEquals(largest, image);
+   }
+
+   @Test(timeout = 30000)
+   public void anImageWhoseLengthIsOverTheLimitIsRefusedBeforeItsBody() throws Exception {
+      // Says it's one byte too many, then sends nothing: reading the body
+      // would wait out the read timeout
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\nContent-Length: " + (MAX_BYTES + 1) + "\r\n\r\n"));
+         out.flush();
+         Thread.sleep(Long.MAX_VALUE);
+      });
+      ZBOtaService ota = service((int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
+
+      long start = System.nanoTime();
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertNull(image);
+      assertTrue(elapsedMs(start) < 10000);
+   }
+
+   @Test(timeout = 30000)
+   public void anImageThatKeepsComingPastTheLimitIsCutOff() throws Exception {
+      // No Content-Length, and no end
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\n\r\n"));
+         byte[] chunk = new byte[512];
+         while (true) {
+            out.write(chunk);
+            out.flush();
+         }
+      });
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      long start = System.nanoTime();
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertNull(image);
+      assertTrue(elapsedMs(start) < 10000);
+   }
+
+   @Test(timeout = 30000)
+   public void anImageThatEndsShortOfItsLengthIsRefused() throws Exception {
+      server = new TestServer(out -> sendImage(out, IMAGE, IMAGE.length + 10));
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      assertNull(ota.downloadFirmware(server.url(), IEEE));
+   }
+
+   @Test(timeout = 30000)
+   public void anImageFromAFileUrlIsRefused() throws Exception {
+      File file = tmp.newFile("firmware.ota");
+      Files.write(file.toPath(), IMAGE);
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      assertNull(ota.downloadFirmware(file.toURI().toString(), IEEE));
    }
 
    @Test(timeout = 30000)
    public void hungDownloadsDoNotHoldUpTheZigBeeScheduler() throws Exception {
-      server = new TestServer(Response.NOTHING);
-      ZBOtaService ota = service((int) TimeUnit.MINUTES.toMillis(5), TimeUnit.MINUTES.toMillis(5));
+      server = new TestServer(null);
+      ZBOtaService ota = service((int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
       List<ZigBeeOtaServerStatus> failures = new CopyOnWriteArrayList<>();
       ota.setProgressCallback((ieeeAddr, status, percent) -> failures.add(status));
 
@@ -121,38 +191,51 @@ public class ZBOtaServiceTest {
 
    private ZBOtaService service(int readTimeoutMs, long downloadTimeoutMs) {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
-      return new ZBOtaService(() -> nwkMgr, downloads, tmp.getRoot(),
-            () -> 5000, () -> readTimeoutMs, () -> downloadTimeoutMs);
+      return new ZBOtaService(() -> nwkMgr, downloads,
+            () -> new ZBOtaService.Limits(5000, readTimeoutMs, downloadTimeoutMs, MAX_BYTES));
    }
 
    private static long elapsedMs(long startNs) {
       return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
    }
 
-   private enum Response {
-      // Accepts the connection and never answers
-      NOTHING,
-      // Answers, then sends a byte every 50 ms, forever
-      TRICKLE,
-      // Answers with IMAGE
-      IMAGE
+   private static byte[] ascii(String text) {
+      return text.getBytes(StandardCharsets.US_ASCII);
+   }
+
+   private static void sendImage(OutputStream out, byte[] image, int contentLength) throws IOException {
+      out.write(ascii("HTTP/1.0 200 OK\r\nContent-Length: " + contentLength + "\r\n\r\n"));
+      out.write(image);
+      out.flush();
+   }
+
+   // Sends a byte every 50 ms, forever
+   private static void trickle(OutputStream out, int b) throws IOException, InterruptedException {
+      while (true) {
+         out.write(b);
+         out.flush();
+         Thread.sleep(50);
+      }
+   }
+
+   private interface Responder {
+      void respond(OutputStream out) throws Exception;
    }
 
    private static final class TestServer implements Closeable {
-      static final byte[] IMAGE = "not really a ZigBee OTA image".getBytes(StandardCharsets.US_ASCII);
-
       private final ServerSocket listener;
       private final List<Socket> accepted = new CopyOnWriteArrayList<>();
 
-      TestServer(Response response) throws IOException {
+      // A null responder accepts the connection and never answers
+      TestServer(Responder responder) throws IOException {
          listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
          Thread acceptor = new Thread(() -> {
             try {
                while (true) {
                   Socket socket = listener.accept();
                   accepted.add(socket);
-                  if (response != Response.NOTHING) {
-                     Thread answer = new Thread(() -> answer(socket, response), "ota-test-answer");
+                  if (responder != null) {
+                     Thread answer = new Thread(() -> answer(socket, responder), "ota-test-answer");
                      answer.setDaemon(true);
                      answer.start();
                   }
@@ -169,24 +252,12 @@ public class ZBOtaServiceTest {
          return "http://127.0.0.1:" + listener.getLocalPort() + "/firmware.ota";
       }
 
-      private static void answer(Socket socket, Response response) {
+      private static void answer(Socket socket, Responder responder) {
          try {
             readRequest(socket.getInputStream());
-            OutputStream out = socket.getOutputStream();
-            if (response == Response.IMAGE) {
-               out.write(("HTTP/1.0 200 OK\r\nContent-Length: " + IMAGE.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-               out.write(IMAGE);
-               out.flush();
-               socket.close();
-            } else {
-               out.write("HTTP/1.0 200 OK\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-               while (true) {
-                  out.write(0);
-                  out.flush();
-                  Thread.sleep(50);
-               }
-            }
-         } catch (IOException | InterruptedException e) {
+            responder.respond(socket.getOutputStream());
+            socket.close();
+         } catch (Exception e) {
             // The client gave up
          }
       }
