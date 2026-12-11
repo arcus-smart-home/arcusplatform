@@ -20,6 +20,7 @@ import java.util.Date;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.apache.commons.codec.digest.HmacUtils;
 import org.apache.commons.lang3.reflect.FieldUtils;
@@ -28,6 +29,7 @@ import org.apache.shiro.lang.codec.Base64;
 import org.easymock.EasyMock;
 import org.junit.Before;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
@@ -50,6 +52,10 @@ import com.iris.population.PlacePopulationCacheManager;
 import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
 import com.iris.test.Modules;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.FullHttpRequest;
@@ -128,8 +134,27 @@ public class TestTwilioAckScriptHandler extends IrisMockTestCase  {
    public void handleVerifyFailed() throws Exception{
       replay();
       FieldUtils.writeField(handler, "twilioAccountAuth", "AUTHKEY2", true);
-      TemplatedResponse response = handler.doHandle(request, ctx);
+
+      Logger logger = (Logger) LoggerFactory.getLogger(TwilioBaseHandler.class);
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      TemplatedResponse response;
+      try {
+         response = handler.doHandle(request, ctx);
+      }
+      finally {
+         logger.detachAppender(appender);
+      }
       assertEquals(HttpResponseStatus.NOT_FOUND,response.getResponseStatus().get());
+
+      // the failure is logged with the path and parameter names, not the parameters or the signature
+      String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
+      assertTrue(logged, logged.contains("https://somehost/ivr/script?script=<redacted>&"));
+      assertTrue(logged, logged.contains("&personId=<redacted>&"));
+      assertFalse(logged, logged.contains(personID.toString()));
+      assertFalse(logged, logged.contains(placeId.toString()));
+      assertFalse(logged, logged.contains(sig));
    }
 
    @SuppressWarnings("unchecked")
