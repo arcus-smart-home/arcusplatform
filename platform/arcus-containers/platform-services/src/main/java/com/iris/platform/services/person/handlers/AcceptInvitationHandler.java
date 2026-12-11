@@ -77,17 +77,17 @@ public class AcceptInvitationHandler implements ContextualRequestMessageHandler<
       Invitation invite = invitationDao.find(code);
 
       if(invite == null) {
-         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " not found");
+         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation not found");
       }
       if(!Objects.equals(email, invite.getInviteeEmail())) {
-         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + email + " not found");
+         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation for " + email + " not found");
       }
       if(invite.getInviteeId() != null && !Objects.equals(invite.getInviteeId(), context.getId().toString())) {
-         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " not for person " + context.getId());
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation not for person " + context.getId());
       }
 
       if(invite.getAccepted() != null || invite.getRejected() != null) {
-         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation has already been accepted or rejected.");
       }
 
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
