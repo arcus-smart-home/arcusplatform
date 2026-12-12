@@ -24,8 +24,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -48,6 +46,7 @@ import com.zsmartsystems.zigbee.IeeeAddress;
 import com.zsmartsystems.zigbee.ZigBeeEndpoint;
 import com.zsmartsystems.zigbee.ZigBeeNetworkManager;
 import com.zsmartsystems.zigbee.ZigBeeNode;
+import com.zsmartsystems.zigbee.ZigBeeStatus;
 import com.zsmartsystems.zigbee.app.otaserver.ZclOtaUpgradeServer;
 import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaFile;
 import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaServerStatus;
@@ -83,16 +82,19 @@ public class ZBOtaService {
    private final ScheduledExecutorService watchdog;
    private final Supplier<Limits> limits;
 
-   // Active OTA servers keyed by IEEE address
-   private final Map<Long, ZclOtaUpgradeServer> activeServers = new ConcurrentHashMap<>();
+   // Active OTA servers keyed by IEEE address, each with the endpoint it's
+   // attached to. A server taken out of here is taken off its endpoint too:
+   // an endpoint holds one OTA server and won't take another while it does.
+   private final Map<Long, Attached> activeServers = new ConcurrentHashMap<>();
 
    // The update each device is waiting on, from its request until its server
    // is attached. Cancelling or resetting takes it away, and a download whose
    // update is no longer the one waiting, because it was cancelled or asked
    // for again, is dropped.
    private final Map<Long, Object> pending = new ConcurrentHashMap<>();
-   // Held to attach a server and to cancel, so a cancel finds the update
-   // either still pending or attached
+   // Held to ask for, attach, detach and cancel an update, so a cancel finds
+   // it either still pending or attached, and a server is on its endpoint
+   // while it's in activeServers
    private final Object attachLock = new Object();
 
    // Callback for reporting progress to the platform
@@ -100,6 +102,19 @@ public class ZBOtaService {
 
    public interface OtaProgressCallback {
       void onProgress(long ieeeAddr, ZigBeeOtaServerStatus status, int percentComplete);
+   }
+
+   /**
+    * An OTA server and the endpoint it's attached to.
+    */
+   private static final class Attached {
+      final ZclOtaUpgradeServer server;
+      final ZigBeeEndpoint endpoint;
+
+      Attached(ZclOtaUpgradeServer server, ZigBeeEndpoint endpoint) {
+         this.server = server;
+         this.endpoint = endpoint;
+      }
    }
 
    /**
@@ -179,9 +194,23 @@ public class ZBOtaService {
          return;
       }
 
-      // Download firmware file in background
+      // Asking again replaces the device's update, as it does one whose
+      // download is still to come: a server attached for an earlier request
+      // is cancelled and taken off its endpoint now, so the device isn't
+      // offered the old image while the new one downloads
       Object update = new Object();
-      pending.put(ieeeAddr, update);
+      Attached replaced;
+      synchronized (attachLock) {
+         pending.put(ieeeAddr, update);
+         replaced = activeServers.remove(ieeeAddr);
+         if (replaced != null) {
+            retire(replaced);
+         }
+      }
+      if (replaced != null) {
+         logger.info("Replaced the OTA server attached for IEEE={} with the new update",
+               String.format("%016X", ieeeAddr));
+      }
       downloads.execute(() -> update(ieeeAddr, url, update, nwkMgr));
    }
 
@@ -212,8 +241,11 @@ public class ZBOtaService {
                      String.format("%016X", ieeeAddr));
                return;
             }
-            attachOtaServer(ieeeAddr, otaFile, nwkMgr);
-            pending.remove(ieeeAddr, update);
+            if (attachOtaServer(ieeeAddr, otaFile, nwkMgr)) {
+               pending.remove(ieeeAddr, update);
+            } else {
+               failed(ieeeAddr, update);
+            }
          }
       } catch (Exception ex) {
          logger.error("OTA firmware update failed for IEEE={}: {}",
@@ -231,38 +263,41 @@ public class ZBOtaService {
 
    public void cancelFirmwareUpdate(long ieeeAddr) {
       boolean wasPending;
-      ZclOtaUpgradeServer server;
+      Attached attached;
       synchronized (attachLock) {
          wasPending = pending.remove(ieeeAddr) != null;
-         server = activeServers.remove(ieeeAddr);
+         attached = activeServers.remove(ieeeAddr);
+         if (attached != null) {
+            retire(attached);
+         }
       }
       if (wasPending) {
          logger.info("Cancelling OTA firmware download for IEEE={}", String.format("%016X", ieeeAddr));
       }
-      if (server != null) {
+      if (attached != null) {
          logger.info("Cancelling OTA firmware update for IEEE={}", String.format("%016X", ieeeAddr));
-         server.cancelUpgrade();
       }
    }
 
    public void reset() {
-      List<ZclOtaUpgradeServer> servers;
       synchronized (attachLock) {
          pending.clear();
-         servers = new ArrayList<>(activeServers.values());
+         activeServers.values().forEach(this::retire);
          activeServers.clear();
       }
-      servers.forEach(ZclOtaUpgradeServer::cancelUpgrade);
       logger.info("Cleared all active OTA servers and pending downloads");
    }
 
-   private void attachOtaServer(long ieeeAddr, ZigBeeOtaFile otaFile, ZigBeeNetworkManager nwkMgr) {
+   /**
+    * Attaches a server offering the image to the device, or returns false if
+    * it can't. Called holding attachLock.
+    */
+   private boolean attachOtaServer(long ieeeAddr, ZigBeeOtaFile otaFile, ZigBeeNetworkManager nwkMgr) {
       IeeeAddress addr = new IeeeAddress(String.format("%016X", ieeeAddr));
       ZigBeeNode zsNode = nwkMgr.getNode(addr);
       if (zsNode == null) {
          logger.error("Cannot start OTA: zsmartsystems node not found for IEEE={}", String.format("%016X", ieeeAddr));
-         reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
-         return;
+         return false;
       }
 
       // Find or create an endpoint with the OTA cluster
@@ -282,35 +317,84 @@ public class ZBOtaService {
                endpoint.getEndpointId(), String.format("%016X", ieeeAddr));
       }
 
-      // Create and attach the OTA server application
+      // Create and attach the OTA server application. While the endpoint
+      // holds another OTA server it refuses this one with INVALID_STATE and
+      // never starts it, and a server that isn't started can't be used.
       ZclOtaUpgradeServer otaServer = new ZclOtaUpgradeServer();
-      endpoint.addApplication(otaServer);
+      ZigBeeStatus added = endpoint.addApplication(otaServer);
+      if (added != ZigBeeStatus.SUCCESS) {
+         logger.error("Cannot start OTA for IEEE={}: endpoint {} refused its OTA server with {}",
+               String.format("%016X", ieeeAddr), endpoint.getEndpointId(), added);
+         return false;
+      }
+      Attached attached = new Attached(otaServer, endpoint);
+      activeServers.put(ieeeAddr, attached);
 
-      otaServer.addListener(new ZigBeeOtaStatusCallback() {
-         @Override
-         public void otaStatusUpdate(ZigBeeOtaServerStatus status, int percent) {
-            logger.info("OTA status for IEEE={}: {} ({}%)",
-                  String.format("%016X", ieeeAddr), status, percent);
-            reportProgress(ieeeAddr, status, percent);
+      try {
+         otaServer.addListener(new ZigBeeOtaStatusCallback() {
+            @Override
+            public void otaStatusUpdate(ZigBeeOtaServerStatus status, int percent) {
+               logger.info("OTA status for IEEE={}: {} ({}%)",
+                     String.format("%016X", ieeeAddr), status, percent);
+               reportProgress(ieeeAddr, status, percent);
 
-            if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
-               otaServer.completeUpgrade();
+               if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
+                  otaServer.completeUpgrade();
+               }
+
+               if (isTerminalStatus(status)) {
+                  ended(ieeeAddr, attached);
+               }
             }
+         });
 
-            if (isTerminalStatus(status)) {
-               activeServers.remove(ieeeAddr);
-            }
-         }
-      });
+         otaServer.setAutoUpgrade(true);
+         otaServer.setDataSize(64);
+         otaServer.setFirmware(otaFile);
+      } catch (RuntimeException ex) {
+         // Left on the endpoint, it would refuse the device's next update
+         activeServers.remove(ieeeAddr, attached);
+         detach(attached);
+         throw ex;
+      }
 
-      otaServer.setAutoUpgrade(true);
-      otaServer.setDataSize(64);
-      otaServer.setFirmware(otaFile);
-
-      activeServers.put(ieeeAddr, otaServer);
       reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_WAITING, 0);
       logger.info("OTA server attached for IEEE={}, waiting for device to query",
             String.format("%016X", ieeeAddr));
+      return true;
+   }
+
+   // A server whose update ended leaves its endpoint, so the device's next
+   // update can attach there
+   private void ended(long ieeeAddr, Attached attached) {
+      synchronized (attachLock) {
+         activeServers.remove(ieeeAddr, attached);
+         detach(attached);
+      }
+   }
+
+   /**
+    * Stops a server taken out of activeServers and takes it off its
+    * endpoint. One still serving the device is cancelled, which reports the
+    * update cancelled; one whose update ended has nothing to cancel. Called
+    * holding attachLock.
+    */
+   private void retire(Attached attached) {
+      if (!isTerminalStatus(attached.server.getServerStatus())) {
+         attached.server.cancelUpgrade();
+      }
+      detach(attached);
+   }
+
+   /**
+    * Takes a server off its endpoint, unless it's off already. That shuts it
+    * down: it stops answering the device and its timer thread ends. Called
+    * holding attachLock.
+    */
+   private void detach(Attached attached) {
+      if (attached.endpoint.getApplication(OTA_CLUSTER_ID) == attached.server) {
+         attached.endpoint.removeApplication(OTA_CLUSTER_ID);
+      }
    }
 
    private ZigBeeEndpoint findOtaEndpoint(ZigBeeNode zsNode) {
