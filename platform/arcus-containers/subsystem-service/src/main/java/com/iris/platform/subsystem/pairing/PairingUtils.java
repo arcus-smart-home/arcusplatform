@@ -211,15 +211,21 @@ public enum PairingUtils {
 		return setPendingState(context, PairingStateName.FactoryResetSteps, context.model().getSearchProductAddress());
 	}
 	
-	public static void clearPendingPairingStateIf(SubsystemContext<PairingSubsystemModel> context, long version) {
+	/**
+	 * Clears the pending change if it is still the one with this version, and says whether it was. A
+	 * request's failure counts only then: an older request's would undo what a newer one asked for, and
+	 * one already cleared has been answered, has expired or was let go of when pairing ended.
+	 */
+	public static boolean clearPendingPairingStateIf(SubsystemContext<PairingSubsystemModel> context, long version) {
 		LooselyTypedReference ref = Variable.pendingPairingState.get(context);
 		if(ref.isNull()) {
-			return; // already cleared
+			return false; // already cleared
 		}
 		if(ref.as(HubPairingInfo.class).getVersion() != version) {
-			return; // its been replaced
+			return false; // its been replaced
 		}
 		clearPendingPairingState(context);
+		return true;
 	}
 
 	public static void clearPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
@@ -243,10 +249,11 @@ public enum PairingUtils {
 	}
 
 	/**
-	 * Whether the hub's pairing mode isn't known. HubRegistry reports a hub that comes back online as
-	 * NORMAL without asking it, but the hub stays in the mode it was in when its connection dropped, and
-	 * it only reports a change. So this is set when the hub comes back, and cleared when it reports a
-	 * pairing or unpairing mode, which it does only on entering one, or when it is told to stop both.
+	 * Whether the hub's pairing mode isn't known. A hub reports its mode when it connects, so a change
+	 * from DOWN to NORMAL is usually a hub that really is at NORMAL. But HubRegistry also marks a hub
+	 * NORMAL without asking it, when a heartbeat shows a hub online that it had timed out, and that hub
+	 * may be in a pairing mode it doesn't report again. So this is set on every change from DOWN to
+	 * NORMAL, and cleared when the hub reports a pairing or unpairing mode or is told to stop both.
 	 */
 	public static boolean isHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
 		return Variable.hubModeUnknown.isSet(context);

@@ -165,23 +165,33 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 			@Override
 			public void onTimeout(SubsystemContext<PairingSubsystemModel> context) {
 				ErrorEvent error = Errors.fromException(new PairingSubsystemCapability.HubOfflineException("Timeout contacting hub"));
-				// cleared first, so the state sees whether another request is still waiting on the hub
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get( context ).onHubPairingFailed(error.getMessage());
+				failed(context, version, error.getMessage());
 				context.sendResponse(request, error);
 			}
 			
 			@Override
 			public void onError(SubsystemContext<PairingSubsystemModel> context, Throwable cause) {
 				ErrorEvent error = Errors.fromException(cause);
-				// cleared first, so the state sees whether another request is still waiting on the hub
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get( context ).onHubPairingFailed(error.getMessage());
+				failed(context, version, error.getMessage());
 				context.sendResponse(request, error);
 			}
 		});
 	}
 	
+	/**
+	 * A request to the hub was refused or not answered. Only the latest one counts: an older request's
+	 * failure would undo what a newer one asked for, as a search not asking the hub again does. It is
+	 * cleared first, so the state sees that nothing is waiting on the hub.
+	 */
+	static void failed(SubsystemContext<PairingSubsystemModel> context, long version, String error) {
+		if(PairingUtils.clearPendingPairingStateIf(context, version)) {
+			PairingStateMachine.get( context ).onHubPairingFailed(error);
+		}
+		else {
+			context.logger().debug("Ignoring a failed request to the hub that is no longer the pending one: [{}]", error);
+		}
+	}
+
 	protected void startHubUnpairing(
 			SubsystemContext<PairingSubsystemModel> context, 
 			PlatformMessage request,
@@ -222,18 +232,14 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 			@Override
 			public void onTimeout(SubsystemContext<PairingSubsystemModel> context) {
 				ErrorEvent error = Errors.fromException(new PairingSubsystemCapability.HubOfflineException("Timeout contacting hub"));
-				// cleared first, so the state sees whether another request is still waiting on the hub
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get( context ).onHubPairingFailed(error.getMessage());
+				failed(context, version, error.getMessage());
 				context.sendResponse(request, error);
 			}
 			
 			@Override
 			public void onError(SubsystemContext<PairingSubsystemModel> context, Throwable cause) {
 				ErrorEvent error = Errors.fromException(cause);
-				// cleared first, so the state sees whether another request is still waiting on the hub
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get( context ).onHubPairingFailed(error.getMessage());
+				failed(context, version, error.getMessage());
 				context.sendResponse(request, error);
 			}
 		});
