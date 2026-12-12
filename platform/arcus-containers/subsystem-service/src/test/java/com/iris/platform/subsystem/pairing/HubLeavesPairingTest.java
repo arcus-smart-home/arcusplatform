@@ -292,6 +292,8 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       // it was taken for success before, and moved to the reset steps in HUB_UNPAIRING mode
       assertSearchingHubNotFound(productAddress);
       assertEquals(ErrorEvent.MESSAGE_TYPE, responses.getValues().get(responses.getValues().size() - 1).getMessageType());
+      // and the hub never entered unpairing for it, so no window is the subsystem's
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
    }
 
    //////////
@@ -1326,6 +1328,17 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertIdle();
       assertNoRequests();
       assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubPairingEndsTheResetsWindow() throws Exception {
+      Model hub = stageZWaveResetSteps();
+      assertTrue(PairingUtils.isHubUnpairingOwned(context));
+
+      // a client asks the hub straight to pair, which ends its unpairing; PAIRING to NORMAL wouldn't end it
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
    }
 
    //////////
