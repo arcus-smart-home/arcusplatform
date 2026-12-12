@@ -68,6 +68,22 @@ public class RedactionTest {
       assertEquals(Arrays.asList("email", "verification", "token"), Redaction.words("emailVerificationToken"));
       assertEquals(Arrays.asList("place", "zip", "code"), Redaction.words("_place.zipCode"));
       assertEquals(Arrays.asList("pin"), Redaction.words("PIN"));
+      // a plural after a run of capitals stays with it
+      assertEquals(Arrays.asList("new", "pins"), Redaction.words("newPINs"));
+      assertEquals(Arrays.asList("pins"), Redaction.words("PINs"));
+      assertEquals(Arrays.asList("dsks"), Redaction.words("DSKs"));
+      assertEquals(Arrays.asList("user", "pins", "by", "place"), Redaction.words("userPINsByPlace"));
+      assertEquals(Arrays.asList("pins2"), Redaction.words("PINs2"));
+      // a longer lower-case run still starts a word
+      assertEquals(Arrays.asList("http", "server"), Redaction.words("HTTPServer"));
+      assertEquals(Arrays.asList("zw", "sets"), Redaction.words("ZWSets"));
+   }
+
+   @Test
+   public void testCapitalisedPluralsAreSecret() {
+      for(String name : Arrays.asList("newPINs", "userPINs", "PINs", "apiKEYs", "inviteCODEs", "person:newPINs")) {
+         assertTrue(name, Redaction.isSecretName(name));
+      }
    }
 
    @Test
