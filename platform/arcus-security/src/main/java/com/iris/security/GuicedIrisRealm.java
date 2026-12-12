@@ -30,6 +30,7 @@ import org.apache.shiro.authc.AccountException;
 import org.apache.shiro.authc.AuthenticationException;
 import org.apache.shiro.authc.AuthenticationInfo;
 import org.apache.shiro.authc.AuthenticationToken;
+import org.apache.shiro.authc.IncorrectCredentialsException;
 import org.apache.shiro.authc.SimpleAuthenticationInfo;
 import org.apache.shiro.authc.UnknownAccountException;
 import org.apache.shiro.authc.UsernamePasswordToken;
@@ -125,7 +126,9 @@ public class GuicedIrisRealm extends AuthorizingRealm {
 
       SimpleAuthenticationInfo info = null;
       try {
-         Login login = authenticationDao.findLogin(username);
+         // A username that isn't an email address can't belong to an account. It gets the same
+         // answer as an unknown one, without the lookup, which would fail on it.
+         Login login = ParsedEmail.canParse(username) ? authenticationDao.findLogin(username) : null;
 
          // People type their password into the username field, so neither the log nor the
          // exception (which the bridges log) quotes what was typed; the counters track failures,
@@ -161,6 +164,10 @@ public class GuicedIrisRealm extends AuthorizingRealm {
    protected void assertCredentialsMatch(AuthenticationToken token, AuthenticationInfo info) throws AuthenticationException {
       try {
          super.assertCredentialsMatch(token, info);
+      } catch (IncorrectCredentialsException e) {
+         LOGIN_BAD_CREDENTIALS.inc();
+         // Shiro's message prints the token, username included, and the bridges log it
+         throw new IncorrectCredentialsException("The password given at login did not match");
       } catch (AuthenticationException e) {
          LOGIN_BAD_CREDENTIALS.inc();
          throw e;

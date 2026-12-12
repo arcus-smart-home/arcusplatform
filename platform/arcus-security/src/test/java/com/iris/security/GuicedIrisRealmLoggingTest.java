@@ -15,13 +15,17 @@
  */
 package com.iris.security;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.apache.shiro.authc.AuthenticationException;
+import org.apache.shiro.authc.IncorrectCredentialsException;
 import org.apache.shiro.authc.UnknownAccountException;
 import org.apache.shiro.authc.UsernamePasswordToken;
 import org.apache.shiro.authc.credential.SimpleCredentialsMatcher;
@@ -34,6 +38,7 @@ import org.slf4j.LoggerFactory;
 import com.iris.security.credentials.CredentialsHashingStrategy;
 import com.iris.security.dao.AuthenticationDAO;
 import com.iris.security.dao.AuthorizationDAO;
+import com.iris.security.principal.DefaultPrincipal;
 import com.iris.security.principal.PrincipalResolver;
 
 import ch.qos.logback.classic.Level;
@@ -46,7 +51,10 @@ import ch.qos.logback.core.read.ListAppender;
  * only where it came from.
  */
 public class GuicedIrisRealmLoggingTest {
-   private static final String TYPED = "Hunter2-typed-in-username";
+   // a password with an @ in it passes the email check, so it is looked up
+   private static final String TYPED = "Hunter2@typed-in-username";
+   // one without an @ can't be an email address, so it isn't
+   private static final String TYPED_NOT_EMAIL = "Hunter2-typed-in-username";
    private static final String HOST = "192.0.2.17";
 
    private Logger logger;
@@ -108,11 +116,58 @@ public class GuicedIrisRealmLoggingTest {
       assertLoggedWithoutUsername("error while authenticating");
    }
 
+   @Test
+   public void testUsernameThatIsNotAnEmailIsNotLookedUp() {
+      // the strict mock fails on any call
+      EasyMock.replay(authenticationDao);
+
+      for(String typed : new String[] { TYPED_NOT_EMAIL, "@" + TYPED_NOT_EMAIL }) {
+         try {
+            realm.doGetAuthenticationInfo(new UsernamePasswordToken(typed, "password", HOST));
+            fail("expected UnknownAccountException");
+         }
+         catch(UnknownAccountException e) {
+            assertEquals("the same answer as an unknown account", "No account found for the username given", e.getMessage());
+            assertNull(e.getCause());
+         }
+      }
+      EasyMock.verify(authenticationDao);
+      assertLoggedWithoutUsername("No account found", TYPED_NOT_EMAIL);
+   }
+
+   @Test
+   public void testWrongPasswordDoesNotQuoteTheUsername() {
+      Login login = new Login();
+      login.setUsername(TYPED);
+      login.setPassword("the-real-password");
+      PrincipalResolver resolver = EasyMock.createMock(PrincipalResolver.class);
+      EasyMock.expect(resolver.resolvePrincipal(login)).andReturn(new DefaultPrincipal(TYPED, UUID.randomUUID()));
+      EasyMock.expect(authenticationDao.findLogin(TYPED)).andReturn(login);
+      EasyMock.replay(authenticationDao, resolver);
+      CredentialsHashingStrategy hashing = EasyMock.createNiceMock(CredentialsHashingStrategy.class);
+      EasyMock.expect(hashing.getCredentialsMatcher()).andReturn(new SimpleCredentialsMatcher()).anyTimes();
+      EasyMock.replay(hashing);
+      realm = new GuicedIrisRealm(authenticationDao, EasyMock.createNiceMock(AuthorizationDAO.class), resolver, hashing);
+
+      try {
+         realm.getAuthenticationInfo(new UsernamePasswordToken(TYPED, "wrong", HOST));
+         fail("expected IncorrectCredentialsException");
+      }
+      catch(IncorrectCredentialsException e) {
+         // Shiro's own message prints the token, which includes the username
+         assertFalse(e.getMessage(), e.getMessage().contains(TYPED));
+      }
+   }
+
    private void assertLoggedWithoutUsername(String expected) {
+      assertLoggedWithoutUsername(expected, TYPED);
+   }
+
+   private void assertLoggedWithoutUsername(String expected, String typed) {
       String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
       assertTrue(logged, logged.contains(expected));
       // where the attempt came from still shows
       assertTrue(logged, logged.contains(HOST));
-      assertFalse(logged, logged.contains(TYPED));
+      assertFalse(logged, logged.contains(typed));
    }
 }
