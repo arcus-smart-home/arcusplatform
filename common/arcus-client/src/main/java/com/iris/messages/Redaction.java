@@ -335,7 +335,11 @@ public final class Redaction {
       return REDACTED;
    }
 
-   /** Splits a camel-case name into lower-case words: lastPINUsage is last, pin, usage. */
+   /**
+    * Splits a camel-case name into lower-case words: lastPINUsage is last, pin, usage. A capital that
+    * follows a run of capitals starts a new word when lower-case letters follow it, except a plural
+    * "s" alone, so newPINs is new, pins.
+    */
    static List<String> words(String name) {
       List<String> words = new ArrayList<>(4);
       StringBuilder word = new StringBuilder();
@@ -349,7 +353,7 @@ public final class Redaction {
          if(Character.isUpperCase(c) && word.length() > 0) {
             char previous = name.charAt(i - 1);
             boolean nextIsLower = i + 1 < length && Character.isLowerCase(name.charAt(i + 1));
-            if(!Character.isUpperCase(previous) || nextIsLower) {
+            if(!Character.isUpperCase(previous) || (nextIsLower && !isPluralS(name, i + 1))) {
                flush(words, word);
             }
          }
@@ -357,6 +361,11 @@ public final class Redaction {
       }
       flush(words, word);
       return words;
+   }
+
+   /** True when the lower-case run starting at {@code start} is just an "s". */
+   private static boolean isPluralS(String name, int start) {
+      return name.charAt(start) == 's' && (start + 1 == name.length() || !Character.isLowerCase(name.charAt(start + 1)));
    }
 
    private static String withoutTrailingDigits(String word) {
