@@ -228,7 +228,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 					return;
 				}
 				try {
-					context.model().setPairingMode(PairingSubsystemCapability.PAIRINGMODE_HUB_UNPAIRING);
+					// sets HUB_UNPAIRING only if this is still the pending request
 					PairingStateMachine.get( context ).onHubUnpairing(version);
 					context.sendResponse(request, generateSuccessResponse.apply(context));
 					PairingUtils.clearPendingPairingStateIf(context, version);
