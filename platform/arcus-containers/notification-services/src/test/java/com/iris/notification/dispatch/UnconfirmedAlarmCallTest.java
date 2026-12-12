@@ -31,7 +31,6 @@ import java.util.concurrent.Executors;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mockito;
 
 import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.PersonDAO;
@@ -170,16 +169,5 @@ public class UnconfirmedAlarmCallTest {
       verify(responder, never()).handleHandOff(alarm);
    }
 
-   // only alarm calls are checked; for other calls a second ring is the worse outcome
-   @Test
-   public void anOrdinaryCallTwilioMayHavePlacedIsNotPlacedAgain() throws Exception {
-      Notification call = call(NotificationPriority.HIGH);
-      when(twilio.sendIVR(call, person)).thenThrow(readTimedOut());
-
-      dispatcher().dispatch(call);
-
-      verify(twilio, after(2000).times(1)).sendIVR(call, person);
-      verify(twilio, never()).findCall(Mockito.any(), Mockito.any(), Mockito.any());
-      verify(responder).handleError(Mockito.eq(call), Mockito.eq(false), Mockito.anyString());
-   }
+   // only alarm calls are checked; PhoneCallFallbackTest covers other calls Twilio may have placed
 }

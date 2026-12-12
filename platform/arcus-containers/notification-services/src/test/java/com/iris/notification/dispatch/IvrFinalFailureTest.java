@@ -38,6 +38,7 @@ import com.iris.notification.retry.RetryProcessor;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
 import com.iris.platform.notification.NotificationPriority;
+import com.iris.platform.notification.audit.AuditEventState;
 import com.iris.platform.notification.audit.NotificationAuditor;
 
 import ch.qos.logback.classic.Level;
@@ -174,6 +175,34 @@ public class IvrFinalFailureTest {
       assertRecorded(1, 0);
       assertEquals(1, retried.size());
       assertEquals(NotificationMethod.PUSH, retried.get(0).getMethod());
+   }
+
+   // Twilio may have placed it, so it is not a call that failed, but push and email can still reach the person
+   @Test
+   public void anUnclearHighPriorityCallFallsBackUncounted() {
+      new PriorityDispatchStrategy(audit, retries, EasyMock.createNiceMock(RetryManager.class),
+            method -> n -> { throw DispatchException.possiblyDelivered(new Exception("Read timed out")); })
+            .dispatch(call(NotificationPriority.HIGH));
+
+      assertRecorded(0, 0);
+      assertEquals(1, retried.size());
+      assertEquals(NotificationMethod.PUSH, retried.get(0).getMethod());
+   }
+
+   // a custom call has no other channel, and the provider has already recorded it
+   @Test
+   public void anUnclearCustomCallEndsUncountedAndUnfailed() {
+      NotificationAuditor sentOnly = EasyMock.createMock(NotificationAuditor.class);
+      sentOnly.log(EasyMock.anyObject(Notification.class), EasyMock.eq(AuditEventState.SENT));
+      EasyMock.replay(sentOnly);
+
+      new MethodDispatchStrategy(sentOnly, retries, EasyMock.createNiceMock(RetryManager.class),
+            method -> n -> { throw DispatchException.possiblyDelivered(new Exception("Read timed out")); })
+            .dispatch(call(null));
+
+      assertEquals(0, retried.size());
+      assertRecorded(0, 0);
+      EasyMock.verify(sentOnly);
    }
 
    @Test

@@ -193,15 +193,23 @@ public class IVRProviderTest {
        return n;
     }
 
-    // Twilio may have a call that is not an alarm call, so it is recorded as an error rather than handed back to be retried
+    // Twilio may have a call that is not an alarm call, so it is recorded as an error and not placed again,
+    // but the priority strategy can still move on to push and email
     @Test
-    public void anAmbiguousOrdinaryCallIsNotRetried() throws Exception {
+    public void anAmbiguousOrdinaryCallIsNotRetriedButFallsBack() throws Exception {
        Notification call = notification(NotificationPriority.HIGH);
        long before = counter(IVRProvider.AMBIGUOUS_COUNTER);
        long critical = counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER);
        Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.AMBIGUOUS, "Read timed out", null, SENT_AT, FAILED_AT));
 
-       ivr.notifyCustomer(call);
+       try {
+          ivr.notifyCustomer(call);
+          fail("expected a DispatchException so the priority strategy falls back");
+       }
+       catch (DispatchException e) {
+          assertFalse("the phone is not tried again", e.isRetryable());
+          assertTrue("and it is not a call that failed", e.isPossiblyDelivered());
+       }
 
        Mockito.verify(responder).handleError(Mockito.eq(call), Mockito.eq(false), Mockito.anyString());
        Mockito.verify(responder, Mockito.never()).handleHandOff(call);
@@ -285,6 +293,26 @@ public class IVRProviderTest {
        catch (UnconfirmedDispatchException e) {
           return e;
        }
+    }
+
+    // ivr-callback-server cannot play a call without a place, so it is refused like a person with no number,
+    // and the priority strategy falls back to push and email
+    @Test
+    public void aCallWithNoPlaceIsNotPlaced() throws Exception {
+       Notification reset = new NotificationBuilder()
+          .withPersonId(notification.getPersonId())
+          .withPlaceId(null)
+          .withMethod(NotificationMethod.IVR)
+          .withPriority(NotificationPriority.HIGH)
+          .withMessageKey("account.password.reset")
+          .build();
+       try {
+          ivr.notifyCustomer(reset);
+          fail("expected a DispatchUnsupportedByUserException");
+       }
+       catch (DispatchUnsupportedByUserException expected) {
+       }
+       Mockito.verifyNoInteractions(twilioSender);
     }
 
     // nothing has reached Twilio, so it is safe to try again; a RuntimeException would end it for good

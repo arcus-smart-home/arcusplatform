@@ -69,9 +69,10 @@ public class CriticalPriorityDispatchStrategy extends AbstractDispatcher {
 	            instrumentFailedDispatch(notification.getMethod(), e);
 	            if (e.isRetryable()) {
 	               retryProcessor.retry(notification, e);
-	            } else {
+	            } else if (!e.isPossiblyDelivered()) {
 	               fail(notification, AuditEventState.FAILED, e);
 	            }
+	            // else it may have been delivered, and the other methods were already sent on their own
 	        }
 	        catch (RuntimeException e) {
 	            logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);

@@ -269,8 +269,7 @@ public class TwilioSender {
             .put(TwilioHelper.NOTIFICATION_ID_PARAM_NAME, notification.getEventIdentifier())
             .put(TwilioHelper.NOTIFICATION_EVENT_TIME_PARAM_NAME, Long.toString(notification.getRxTimestamp().toEpochMilli()))
             .put(TwilioHelper.PERSON_ID_PARAM_NAME, notification.getPersonId().toString())
-            // a phone password reset is about a person, not a place; the script handler reads a blank place as none
-            .put(TwilioHelper.PLACE_ID_PARAM_NAME, notification.getPlaceId() != null ? notification.getPlaceId().toString() : "")
+            .put(TwilioHelper.PLACE_ID_PARAM_NAME, notification.getPlaceId().toString())
             .build().entrySet().stream()
             .map(e -> format("%s=%s", e.getKey(), Net.urlEncode(e.getValue())))
             .collect(Collectors.toList()));

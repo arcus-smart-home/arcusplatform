@@ -64,8 +64,11 @@ public class PriorityDispatchStrategy extends AbstractDispatcher {
             if (e.isRetryable()) {
                retryProcessor.retry(notification, e);
             } else {
-               // trying this method again will not help, but the next one might
-               IvrFinalFailure.record(notification, String.valueOf(e));
+               // Trying this method again will not help, or could deliver it twice, but the next one might
+               // reach the person. A call Twilio may have placed is not a call that failed.
+               if (!e.isPossiblyDelivered()) {
+                  IvrFinalFailure.record(notification, String.valueOf(e));
+               }
                fallback(notification, e);
             }
         }

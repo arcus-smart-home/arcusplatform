@@ -50,17 +50,21 @@ import com.twilio.exception.ApiException;
 /**
  * Places alarm and other phone calls through Twilio.
  *
- * <p>A {@link DispatchException} makes the dispatcher try the whole call again, so this throws one only
- * when no call was placed, or, for an alarm call Twilio may have placed, as an
- * {@link UnconfirmedDispatchException} that checks Twilio's call log before the call is placed again. Once
- * Twilio has the call, every later failure is logged instead.
+ * <p>A retryable {@link DispatchException} makes the dispatcher try the whole call again, so this throws one
+ * only when no call was placed, or, for an alarm call Twilio may have placed, as an
+ * {@link UnconfirmedDispatchException} that checks Twilio's call log before the call is placed again. Any
+ * other call Twilio may have placed ends with {@link DispatchException#possiblyDelivered}: the phone is not
+ * tried again, but the next channel is. Once Twilio has the call, every later failure is logged instead.
  */
 @Singleton
 public class IVRProvider implements NotificationProvider {
    private static final Logger logger = LoggerFactory.getLogger(IVRProvider.class);
    private static final IrisMetricSet METRICS = IrisMetrics.metrics(NotificationService.SERVICE_NAME);
 
-   /** Twilio may or may not have placed the call. Other than an alarm call, it is not tried again. */
+   /**
+    * Twilio may or may not have placed the call. Other than an alarm call, it is not placed again, and the
+    * priority strategy moves on to the next channel.
+    */
    public static final String AMBIGUOUS_COUNTER = "ivr.ambiguous.count";
    /** The CRITICAL ones among them: alarm calls, which are checked in Twilio's call log. */
    public static final String AMBIGUOUS_CRITICAL_COUNTER = "ivr.ambiguous.critical.count";
@@ -117,6 +121,13 @@ public class IVRProvider implements NotificationProvider {
    @Override
    public void notifyCustomer(Notification notification) throws DispatchUnsupportedByUserException, DispatchException {
 
+      // ivr-callback-server builds every call's script around its place and fails on a call without one, so the
+      // person would hear Twilio's application error. A phone password reset has no place, and no script either.
+      // Refused like a person with no phone number, so the priority strategy moves on to push and email.
+      if (notification.getPlaceId() == null) {
+         throw new DispatchUnsupportedByUserException("A call needs a place, and this notification has none.");
+      }
+
       Person recipient = findRecipient(notification);
       if (recipient == null) {
          throw new DispatchUnsupportedByUserException("No person found with id: " + notification.getPersonId());
@@ -150,7 +161,7 @@ public class IVRProvider implements NotificationProvider {
                throw unconfirmedAlarmCall(notification, recipient, e);
             }
             unconfirmed(notification, e);
-            return;
+            throw DispatchException.possiblyDelivered(e);
          }
       }
 
@@ -261,7 +272,9 @@ public class IVRProvider implements NotificationProvider {
 
    /**
     * Twilio may have placed a call that is not an alarm call. For these a second ring is the worse
-    * outcome, so it is treated as placed and left for an operator to check.
+    * outcome, so the phone is not tried again and the call is left for an operator to check. The caller
+    * then throws {@link DispatchException#possiblyDelivered}, so the priority strategy moves on to push and
+    * email, which cannot ring the phone. A custom call has no other channel, so it ends here.
     */
    private void unconfirmed(Notification notification, TwilioCallException e) {
       logger.error("Twilio did not confirm the call for [{}] message [{}], so it may or may not have been placed; it is not placed again. Check Twilio's call log. Cause: {}",

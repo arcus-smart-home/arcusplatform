@@ -46,9 +46,10 @@ public class MethodDispatchStrategy extends AbstractDispatcher {
             instrumentFailedDispatch(notification.getMethod(), e);
             if (e.isRetryable()) {
                retryProcessor.retry(notification, e);
-            } else {
+            } else if (!e.isPossiblyDelivered()) {
                fail(notification, AuditEventState.FAILED, e);
             }
+            // else it may have been delivered, the provider has recorded that, and there is no other method to try
         }
         catch (DispatchUnsupportedByUserException | NoSuchProviderException e) {
             // Unable to dispatch notification, but should not be retried

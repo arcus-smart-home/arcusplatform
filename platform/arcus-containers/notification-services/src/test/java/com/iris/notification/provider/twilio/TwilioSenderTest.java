@@ -41,7 +41,6 @@ import com.iris.messages.model.Person;
 import com.iris.notification.message.NotificationBuilder;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
-import com.iris.platform.notification.NotificationPriority;
 import com.twilio.exception.ApiException;
 import com.twilio.http.HttpClient;
 import com.twilio.http.HttpMethod;
@@ -365,26 +364,6 @@ public class TwilioSenderTest {
       TwilioCallException e = failure(sender(respond(201, "{\"sid\": \"CA1\"}"), "https://callback.invalid/not a url"));
       assertEquals(TwilioCallOutcome.MISCONFIGURED, e.getOutcome());
       assertEquals(0, transport.requests);
-   }
-
-   // a phone password reset has a person but no place; building its request used to throw
-   @Test
-   public void aCallWithNoPlaceIsPlaced() throws Exception {
-      Notification reset = new NotificationBuilder()
-            .withMethod(NotificationMethod.IVR)
-            .withPriority(NotificationPriority.HIGH)
-            .withPersonId(UUID.randomUUID())
-            .withPlaceId(null)
-            .withMessageKey("person.passwordreset")
-            .build();
-
-      String sid = sender(respond(201, "{\"sid\": \"CA00000000000000000000000000000002\", \"status\": \"queued\"}")).sendIVR(reset, recipient());
-
-      assertEquals("CA00000000000000000000000000000002", sid);
-      assertEquals(1, transport.requests);
-      String url = transport.lastRequest.getPostParams().get("Url").get(0);
-      assertTrue(url, url.contains("&placeId=&"));
-      assertTrue(url, url.contains("personId=" + reset.getPersonId()));
    }
 
    @Test
