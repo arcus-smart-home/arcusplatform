@@ -91,13 +91,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
    public void testLogin() throws Exception {
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
       
       Capture<Session> sessionRef = Capture.<Session>newInstance();
       
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
       
       EasyMock
@@ -125,7 +125,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
             HttpVersion.HTTP_1_1, 
             HttpMethod.POST, 
             "http://localhost/client",
-            Unpooled.wrappedBuffer("{username:\"joe\",password:\"password\"}".getBytes("UTF-8"))
+            Unpooled.wrappedBuffer("{username:\"joe@example.com\",password:\"password\"}".getBytes("UTF-8"))
       );
       
       FullHttpResponse response = authenticator.authenticateRequest(channel, request);
@@ -144,7 +144,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
       long bridgeBefore = counterValue("com.iris.bridge.metrics.bridge-metrics.bridge.test.authentication.failed");
 
       EasyMock
-         .expect(authenticationDao.findLogin("nobody"))
+         .expect(authenticationDao.findLogin("nobody@example.com"))
          .andReturn(null);
 
       replay();
@@ -153,7 +153,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
             HttpVersion.HTTP_1_1,
             HttpMethod.POST,
             "http://localhost/client",
-            Unpooled.wrappedBuffer("{username:\"nobody\",password:\"password\"}".getBytes("UTF-8"))
+            Unpooled.wrappedBuffer("{username:\"nobody@example.com\",password:\"password\"}".getBytes("UTF-8"))
       );
 
       FullHttpResponse response = authenticator.authenticateRequest(channel, request);
@@ -168,13 +168,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
    public void testLoginWrongPasswordCounted() throws Exception {
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       long before = counterValue("security.login.failed.bad_credentials");
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       replay();
@@ -183,7 +183,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
             HttpVersion.HTTP_1_1,
             HttpMethod.POST,
             "http://localhost/client",
-            Unpooled.wrappedBuffer("{username:\"joe\",password:\"wrong\"}".getBytes("UTF-8"))
+            Unpooled.wrappedBuffer("{username:\"joe@example.com\",password:\"wrong\"}".getBytes("UTF-8"))
       );
 
       FullHttpResponse response = authenticator.authenticateRequest(channel, request);
@@ -202,13 +202,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
    public void testLoginFormEncoded() throws Exception {
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -232,7 +232,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
 
       replay();
 
-      String formBody = "user=joe&password=password";
+      String formBody = "user=joe%40example.com&password=password";
       DefaultFullHttpRequest request = new DefaultFullHttpRequest(
             HttpVersion.HTTP_1_1,
             HttpMethod.POST,
@@ -253,13 +253,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
    public void testLoginFormEncodedWithCharset() throws Exception {
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -283,7 +283,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
 
       replay();
 
-      String formBody = "user=joe&password=password";
+      String formBody = "user=joe%40example.com&password=password";
       DefaultFullHttpRequest request = new DefaultFullHttpRequest(
             HttpVersion.HTTP_1_1,
             HttpMethod.POST,
@@ -357,13 +357,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
       // Simulates how HttpObjectAggregator assembles the request - content is in a CompositeByteBuf
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -387,7 +387,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
 
       replay();
 
-      String formBody = "password=password&user=joe";
+      String formBody = "password=password&user=joe%40example.com";
       io.netty.buffer.CompositeByteBuf composite = io.netty.buffer.Unpooled.compositeBuffer();
       composite.addComponent(true, Unpooled.wrappedBuffer(formBody.getBytes("UTF-8")));
 
@@ -412,13 +412,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
       // Simulates request going through HttpRequestDecoder + HttpObjectAggregator pipeline
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -443,7 +443,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
       replay();
 
       // Build a raw HTTP request as bytes and decode through the Netty pipeline
-      String formBody = "password=password&user=joe";
+      String formBody = "password=password&user=joe%40example.com";
       String rawHttp = "POST /login HTTP/1.1\r\n" +
             "Host: localhost\r\n" +
             "Connection: keep-alive\r\n" +
@@ -476,13 +476,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
       // With HttpContentDecompressor in the pipeline, the body is decompressed before extractToken().
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -506,7 +506,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
 
       replay();
 
-      String formBody = "user=joe&password=password";
+      String formBody = "user=joe%40example.com&password=password";
       byte[] uncompressed = formBody.getBytes("UTF-8");
 
       // Gzip compress the body
@@ -553,13 +553,13 @@ public class TestShiroAuthenticator extends IrisTestCase {
       // Reproduces production bug: upstream handler consumes body, advancing readerIndex to end
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
 
       Capture<Session> sessionRef = Capture.<Session>newInstance();
 
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
 
       EasyMock
@@ -583,7 +583,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
 
       replay();
 
-      String formBody = "password=password&user=joe";
+      String formBody = "password=password&user=joe%40example.com";
       io.netty.buffer.CompositeByteBuf composite = io.netty.buffer.Unpooled.compositeBuffer();
       composite.addComponent(true, Unpooled.wrappedBuffer(formBody.getBytes("UTF-8")));
       // Simulate upstream handler reading all content
@@ -631,11 +631,11 @@ public class TestShiroAuthenticator extends IrisTestCase {
    public void testLoginBadPassword() throws Exception {
       Login login = new Login();
       login.setUserId(UUID.randomUUID());
-      login.setUsername("joe");
+      login.setUsername("joe@example.com");
       login.setPassword("password");
       
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(login);
       
       replay();
@@ -644,7 +644,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
             HttpVersion.HTTP_1_1, 
             HttpMethod.POST, 
             "http://localhost/client",
-            Unpooled.wrappedBuffer("{username:\"joe\",password:\"wrong\"}".getBytes("UTF-8"))
+            Unpooled.wrappedBuffer("{username:\"joe@example.com\",password:\"wrong\"}".getBytes("UTF-8"))
       );
       
       FullHttpResponse response = authenticator.authenticateRequest(channel, request);
@@ -657,7 +657,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
    @Test
    public void testLoginNoSuchUser() throws Exception {
       EasyMock
-         .expect(authenticationDao.findLogin("joe"))
+         .expect(authenticationDao.findLogin("joe@example.com"))
          .andReturn(null)
          ;
       
@@ -667,7 +667,7 @@ public class TestShiroAuthenticator extends IrisTestCase {
             HttpVersion.HTTP_1_1, 
             HttpMethod.POST, 
             "http://localhost/client",
-            Unpooled.wrappedBuffer("{username:\"joe\",password:\"password\"}".getBytes("UTF-8"))
+            Unpooled.wrappedBuffer("{username:\"joe@example.com\",password:\"password\"}".getBytes("UTF-8"))
       );
       
       FullHttpResponse response = authenticator.authenticateRequest(channel, request);
