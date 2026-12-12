@@ -33,7 +33,9 @@ import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.iris.common.alarm.AlertType;
 import com.iris.common.subsystem.alarm.co.CarbonMonoxideAlarm;
+import com.iris.common.subsystem.alarm.incident.AlarmIncidentService;
 import com.iris.common.subsystem.alarm.security.SecurityAlarm;
+import com.iris.common.subsystem.alarm.smoke.SmokeAlarm;
 import com.iris.common.subsystem.alarm.water.WaterAlarm;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
@@ -53,6 +55,7 @@ import com.iris.platform.alarm.incident.AlarmIncident;
 import com.iris.platform.alarm.incident.AlarmIncident.AlertState;
 import com.iris.platform.alarm.incident.AlarmIncident.MonitoringState;
 import com.iris.platform.alarm.incident.AlarmIncident.TrackerState;
+import com.iris.util.IrisUUID;
 
 @RunWith(Parameterized.class)
 public class TestPlatformAlarmIncidentService extends AlarmIncidentServiceTestCase {
@@ -170,6 +173,60 @@ public class TestPlatformAlarmIncidentService extends AlarmIncidentServiceTestCa
       verify();
    }
    
+   /**
+    * A retry after a failed write must write the same incident again: if the first write landed
+    * but can't be read back yet, a new ID would leave two incidents.
+    */
+   @Test
+   public void testRetryAfterFailedWriteUsesReservedIncidentId() {
+      UUID reserved = IrisUUID.timeUUID();
+      context.setVariable(AlarmIncidentService.VAR_NEW_INCIDENT_ID, reserved.toString());
+      List<IncidentTrigger> triggers = ImmutableList.of(IncidentFixtures.createIncidentTrigger(AlertType.WATER, IncidentTrigger.EVENT_LEAK));
+      expectCurrentAndReturnNull();
+      Capture<AlarmIncident> failed = EasyMock.newCapture();
+      incidentDao.upsert(EasyMock.capture(failed));
+      EasyMock.expectLastCall().andThrow(new RuntimeException("write timed out"));
+      // the first write may have landed, but the read doesn't see it
+      expectCurrentAndReturnNull();
+      Capture<AlarmIncident> retried = expectUpdate();
+      replay();
+
+      try {
+         service.addAlert(context, WaterAlarm.NAME, triggers);
+         fail("expected the write to fail");
+      }
+      catch(RuntimeException e) {
+         // expected
+      }
+      assertNoMessages();
+      service.addAlert(context, WaterAlarm.NAME, triggers);
+
+      assertEquals(reserved, failed.getValue().getId());
+      assertEquals(reserved, retried.getValue().getId());
+      verify();
+   }
+
+   /**
+    * Once new triggers have gone to the alarm service, failing to record them in the history must
+    * not throw: the subsystem resends triggers when this throws, which would send them again.
+    */
+   @Test
+   public void testHistoryFailureAfterAlertUpdateIsNotThrown() {
+      AlarmIncident incident = IncidentFixtures.createSmokeAlarm(serviceLevel);
+      List<IncidentTrigger> triggers = ImmutableList.of(IncidentFixtures.createIncidentTrigger(AlertType.SMOKE));
+      AlarmModel.setAlertState(SmokeAlarm.NAME, context.model(), AlarmCapability.ALERTSTATE_ALERT);
+      expectCurrentAndReturn(incident);
+      incidentHistory.onTriggersAdded(context, incident.getAddress(), triggers);
+      EasyMock.expectLastCall().andThrow(new RuntimeException("write timed out"));
+      replay();
+
+      service.updateIncident(context, triggers);
+
+      assertAddAlarm(incident, AlertType.SMOKE, ImmutableList.of(AlertType.SMOKE), triggers);
+      assertNoMessages();
+      verify();
+   }
+
    /**
     * The initial CO trigger is sent to both addAlert & updateIncident, but only relayed by addAlert
     */

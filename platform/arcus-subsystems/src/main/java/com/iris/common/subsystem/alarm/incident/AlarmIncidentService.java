@@ -38,6 +38,14 @@ import com.iris.messages.type.IncidentTrigger;
  */
 public interface AlarmIncidentService {
 
+	/**
+	 * Subsystem variable holding the ID, as a string, that a new incident should get. The platform
+	 * alarm subsystem reserves it before creating an incident and keeps it while that incident is
+	 * being retried, so a retry after a write that landed even though the call failed writes the
+	 * same incident again instead of creating a second one. When it is empty a new ID is picked.
+	 */
+	String VAR_NEW_INCIDENT_ID = "incidentRetryId";
+
 	@Nullable
 	AlarmIncidentModel getCurrentIncident(SubsystemContext<AlarmSubsystemModel> context);
 	

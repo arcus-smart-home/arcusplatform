@@ -16,7 +16,6 @@
 package com.iris.platform.alarm.service;
 
 import java.util.List;
-import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,7 +57,7 @@ public class CancelAlertHandler {
    ) {
       logger.trace("incoming cancel alert request from {}", msg.getSource());
       Preconditions.checkNotNull(place, "place is required");
-      validateMethod(method);
+      checkMethod(msg, place, method);
       validateAlarms(alarms);
 
       if(notificationStrategyRegistry.forPlace(place).cancel(msg.getSource(), place.getId(), msg.getActor(), alarms)) {
@@ -68,19 +67,17 @@ public class CancelAlertHandler {
       return Errors.fromCode(CANCEL_FAILED, "alarm could not be canceled");
    }
 
-   private void validateMethod(String method) {
+   /**
+    * The method only says how the alarm was cancelled; nothing here depends on it. Rejecting the
+    * cancel over it would leave the call tree running and the incident stuck in CANCELLING, with
+    * the subsystem resending the same cancel forever, so a missing method is logged and the cancel
+    * goes ahead. Any other value never gets this far: the dispatcher coerces the parameter to the
+    * KEYPAD/APP enum from the service definition before calling the handler, and that fails for
+    * anything else.
+    */
+   private void checkMethod(PlatformMessage msg, Place place, String method) {
       if(method == null) {
-         throw new ErrorEventException(Errors.missingParam(AlarmService.CancelAlertRequest.ATTR_METHOD));
-      }
-      try {
-         AlarmService.CancelAlertRequest.TYPE_METHOD.coerce(method);
-      } catch(IllegalArgumentException iae) {
-         throw new ErrorEventException(Errors.invalidParam(AlarmService.CancelAlertRequest.ATTR_METHOD));
-      }
-      if(!Objects.equals(method, AlarmService.CancelAlertRequest.METHOD_APP) &&
-         !Objects.equals(method, AlarmService.CancelAlertRequest.METHOD_KEYPAD)) {
-
-         throw new ErrorEventException(Errors.invalidParam(AlarmService.CancelAlertRequest.ATTR_METHOD));
+         logger.warn("Cancel for incident [{}] at place [{}] has no method, cancelling anyway", msg.getSource(), place.getId());
       }
    }
 

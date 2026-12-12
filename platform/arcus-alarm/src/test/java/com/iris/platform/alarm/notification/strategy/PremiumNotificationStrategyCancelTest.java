@@ -18,6 +18,7 @@ package com.iris.platform.alarm.notification.strategy;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -118,6 +119,31 @@ public class PremiumNotificationStrategyCancelTest extends NotificationStrategyT
       assertFalse("call tree kept going after it was acknowledged", drain().contains(msgKey));
    }
 
+   @Test
+   public void testCancelWithoutActorStillNotifies() throws Exception {
+      Trigger trigger = deviceTrigger(AlertType.PANIC, Trigger.Event.KEYPAD);
+      replay();
+      strategy.execute(incidentAddress, placeId, ImmutableList.of(trigger));
+      assertEquals(NotificationConstants.PANIC_KEY, msgKeyOf(bus.take()));
+
+      // the platform clearing an incident the hub no longer has cancels without an actor
+      assertTrue(strategy.cancel(incidentAddress, placeId, null, ImmutableList.of(AlertType.PANIC.name())));
+
+      String cancelKey = String.format(NotificationConstants.KEY_TEMPLATE_FOR_CANCEL, "panic");
+      List<PlatformMessage> cancels = new ArrayList<>();
+      for(PlatformMessage message: drainMessages()) {
+         if(cancelKey.equals(msgKeyOf(message))) {
+            cancels.add(message);
+         }
+      }
+      assertFalse("the cancel notification was not sent", cancels.isEmpty());
+      for(PlatformMessage message: cancels) {
+         Map<String, String> params = NotificationCapability.NotifyRequest.getMsgParams(message.getValue());
+         assertEquals("", params.get(NotificationConstants.CancelParams.PARAM_CANCELL_BY_FIRSTNAME));
+         assertEquals("", params.get(NotificationConstants.CancelParams.PARAM_CANCELL_BY_LASTNAME));
+      }
+   }
+
    private void assertCancelStopsCallTree(Trigger trigger, String msgKey) throws Exception {
       strategy.execute(incidentAddress, placeId, ImmutableList.of(trigger));
       // the first person in the call tree is notified straight away
@@ -133,15 +159,23 @@ public class PremiumNotificationStrategyCancelTest extends NotificationStrategyT
 
    private List<String> drain() throws InterruptedException {
       List<String> msgKeys = new ArrayList<>();
+      for(PlatformMessage message: drainMessages()) {
+         msgKeys.add(msgKeyOf(message));
+      }
+      return msgKeys;
+   }
+
+   private List<PlatformMessage> drainMessages() throws InterruptedException {
+      List<PlatformMessage> messages = new ArrayList<>();
       long end = System.currentTimeMillis() + QUIET_PERIOD_MS;
       long remaining;
       while((remaining = end - System.currentTimeMillis()) > 0) {
          PlatformMessage message = bus.getMessageQueue().poll(remaining, TimeUnit.MILLISECONDS);
          if(message != null) {
-            msgKeys.add(msgKeyOf(message));
+            messages.add(message);
          }
       }
-      return msgKeys;
+      return messages;
    }
 
    private String msgKeyOf(PlatformMessage message) {

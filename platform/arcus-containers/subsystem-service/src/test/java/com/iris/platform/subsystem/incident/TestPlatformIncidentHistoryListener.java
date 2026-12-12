@@ -53,9 +53,11 @@ import com.iris.messages.model.ChildId;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.SimpleModelStore;
 import com.iris.messages.model.test.ModelFixtures;
+import com.iris.messages.service.AlarmService;
 import com.iris.messages.type.HistoryLog;
 import com.iris.messages.type.IncidentTrigger;
 import com.iris.messages.type.Population;
+import com.iris.platform.alarm.incident.AlarmIncident;
 import com.iris.platform.alarm.incident.Trigger;
 import com.iris.platform.rule.RuleDao;
 import com.iris.platform.rule.RuleDefinition;
@@ -277,6 +279,41 @@ public class TestPlatformIncidentHistoryListener extends IrisMockTestCase {
             Trigger.Event.KEYPAD,
             "alarm.panic"
       );
+   }
+
+   @Test
+   public void testCancelledWithoutMethodIsRecordedAsApp() throws Exception {
+      // a missing method used to throw, after the incident was saved as CANCELLING but before
+      // the cancel was sent to the alarm service
+      assertCancelledVia(null, "Iris application");
+   }
+
+   @Test
+   public void testCancelledFromKeypad() throws Exception {
+      assertCancelledVia(AlarmService.CancelAlertRequest.METHOD_KEYPAD, "keypad");
+   }
+
+   @SuppressWarnings("unchecked")
+   private void assertCancelledVia(String method, String expectedMethodName) throws Exception {
+      Model person = store.addModel(ModelFixtures.createPersonAttributes());
+      AlarmIncident incident =
+            AlarmIncident
+               .builder()
+               .withId((UUID) incidentAddress.getId())
+               .withPlaceId(placeId)
+               .withAlert(AlertType.SECURITY)
+               .withMonitoringState(AlarmIncident.MonitoringState.NONE)
+               .build();
+
+      uut.onCancelled(context, incident, person.getAddress(), method);
+
+      PlatformMessage message = platformBus.take();
+      assertEquals(AlarmIncidentCapability.HistoryAddedEvent.NAME, message.getMessageType());
+      List<Map<String, Object>> events = HistoryAddedEvent.getEvents(message.getValue());
+      assertEquals(1, events.size());
+      assertEquals("alarm.cancelled", events.get(0).get(HistoryLog.ATTR_KEY));
+      List<String> values = (List<String>) events.get(0).get("values");
+      assertEquals(expectedMethodName, values.get(values.size() - 1));
    }
 
 }
