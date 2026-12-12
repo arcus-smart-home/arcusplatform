@@ -38,7 +38,7 @@ Some examples of what works:
 
 #### Platform (khakis)
 Start by deploying the following:
-* arcus/zookeeper - this is required by kafka.
+* arcus/zookeeper - required by kafka, and where the services claim their cluster membership (see [platform-services.md](platform-services.md#cluster-membership)).
 * arcus/kafka - for getting messages between the bridges (e.g. hub-bridge and client-bridge) to the respective message processing services (e.g. subsystem-service).
 * arcus/cassandra - used for persistent storage.
 

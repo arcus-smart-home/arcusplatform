@@ -692,7 +692,7 @@ Runs on every branch push (not tags):
 | Job | What it runs |
 |-----|--------------|
 | `Test` | `./gradlew test --no-daemon` on Corretto 11 and 21 (matrix) |
-| `Boot-Smoke-Test` | `khakis/smoke-test/run.sh --build`: builds the images, starts ZooKeeper, Kafka, Cassandra and every service, and waits for their health checks |
+| `Boot-Smoke-Test` | `khakis/smoke-test/run.sh --build`: builds the images, starts ZooKeeper, Kafka, Cassandra and every service, waits for their health checks, and checks each one logged a cluster id (`Registered as cluster node`) |
 | `Driver-Cucumber-Tests` | `./gradlew :platform:arcus-platform-drivers:driver-tests:cucumber`, only when a `.driver`, `.feature` or `gradle/dependencies.gradle` changed |
 | `Driver-SetAttributes-Smoke-Test` | `./gradlew :platform:arcus-platform-drivers:driver-tests:test -PincludeDriverSmokeTest`, on the same condition |
 

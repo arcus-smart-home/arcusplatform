@@ -19,14 +19,23 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Properties;
+import java.util.stream.Collectors;
 
 import org.junit.Test;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.inject.Binding;
+import com.google.inject.Guice;
 import com.google.inject.Key;
+import com.google.inject.name.Names;
 import com.google.inject.spi.Element;
 import com.google.inject.spi.Elements;
 import com.google.inject.spi.LinkedKeyBinding;
+import com.google.inject.spi.Message;
+import com.iris.bootstrap.Bootstrap;
 import com.iris.platform.cluster.cassandra.CassandraClusterServiceDao;
 import com.iris.platform.cluster.zookeeper.ZookeeperClusterServiceDao;
 
@@ -37,24 +46,52 @@ import com.iris.platform.cluster.zookeeper.ZookeeperClusterServiceDao;
 public class ClusterModuleTest {
 
    @Test
-   public void unsetUsesCassandra() throws Exception {
+   public void unsetUsesZookeeper() throws Exception {
       // As Guice leaves it when cluster.service.dao is not configured.
-      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(new ClusterModule()));
+      ClusterModule module = new ClusterModule();
+      assertEquals(ZookeeperClusterServiceDao.class, daoBoundBy(module));
+      assertEquals(ImmutableList.of(), errors(module));
    }
 
    @Test
    public void zookeeper() throws Exception {
-      assertEquals(ZookeeperClusterServiceDao.class, daoBoundBy(module("zookeeper")));
+      ClusterModule module = module("zookeeper");
+      assertEquals(ZookeeperClusterServiceDao.class, daoBoundBy(module));
+      assertEquals(ImmutableList.of(), errors(module));
    }
 
    @Test
    public void cassandra() throws Exception {
-      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(module("cassandra")));
+      ClusterModule module = module("cassandra");
+      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(module));
+      assertEquals(ImmutableList.of(), errors(module));
    }
 
    @Test
-   public void unknownFallsBackToCassandra() throws Exception {
-      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(module("etcd")));
+   public void unknownStopsStartup() throws Exception {
+      assertEquals(
+            ImmutableList.of("cluster.service.dao is 'etcd': set it to zookeeper or cassandra"),
+            errors(module("etcd")));
+   }
+
+   @Test
+   public void oldDefaultSentinelStopsStartup() throws Exception {
+      // "default" stood for unset back when unset meant Cassandra.
+      assertEquals(
+            ImmutableList.of("cluster.service.dao is 'default': set it to zookeeper or cassandra"),
+            errors(module("default")));
+   }
+
+   @Test
+   public void fromTheEnvironment() throws Exception {
+      // As the bootstrap sets it up: CLUSTER_SERVICE_DAO becomes
+      // cluster.service.dao, and the module's fields are injected from it.
+      Properties properties = new Properties();
+      Bootstrap.mergeEnvironment(properties, ImmutableMap.of("CLUSTER_SERVICE_DAO", "cassandra"));
+      ClusterModule module = new ClusterModule();
+      Guice.createInjector(binder -> Names.bindProperties(binder, properties)).injectMembers(module);
+      assertEquals(CassandraClusterServiceDao.class, daoBoundBy(module));
+      assertEquals(ImmutableList.of(), errors(module));
    }
 
    private static ClusterModule module(String dao) throws Exception {
@@ -74,5 +111,12 @@ public class ClusterModuleTest {
       }
       fail("ClusterModule bound no ClusterServiceDao");
       return null;
+   }
+
+   private static List<String> errors(ClusterModule module) {
+      return Elements.getElements(module).stream()
+            .filter(Message.class::isInstance)
+            .map(element -> ((Message) element).getMessage())
+            .collect(Collectors.toList());
    }
 }

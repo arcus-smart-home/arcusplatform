@@ -279,7 +279,19 @@ public class Bootstrap {
       }
 
       properties.putAll(System.getProperties());
-      for (Map.Entry<String,String> entry : System.getenv().entrySet()) {
+      mergeEnvironment(properties, System.getenv());
+      return properties;
+   }
+
+   /**
+    * Adds each environment variable to {@code properties} three times: under
+    * its own name, with every run of underscores turned into a dot, and with
+    * that dotted name lower-cased. So CLUSTER_SERVICE_DAO also sets
+    * cluster.service.dao, and cluster_zk_pathPrefix also sets
+    * cluster.zk.pathPrefix, which CLUSTER_ZK_PATHPREFIX can't.
+    */
+   public static void mergeEnvironment(Properties properties, Map<String,String> environment) {
+      for (Map.Entry<String,String> entry : environment.entrySet()) {
          String key = entry.getKey();
          String value = entry.getValue();
          if (key == null) continue;
@@ -296,7 +308,6 @@ public class Bootstrap {
          properties.put(dottedKey.toLowerCase(), value);
 
       }
-      return properties;
    }
 
    private Properties loadProperties(File file) throws IOException {
