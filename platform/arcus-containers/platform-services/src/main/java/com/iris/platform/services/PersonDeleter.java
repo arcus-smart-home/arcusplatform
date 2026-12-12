@@ -104,7 +104,8 @@ public class PersonDeleter {
 
 
 	      List<AuthorizationGrant> grants = grantDao.findForEntity(person.getId());
-	      if(grants.stream().noneMatch((g) -> { return g.getPlaceId().equals(place.getId()); })) {
+	      boolean retry = grants.stream().noneMatch((g) -> { return g.getPlaceId().equals(place.getId()); });
+	      if(retry) {
 	         // An earlier removal from this place may have stopped after removing the grant.  Finish it
 	         // only if the person still holds something that removal would have cleared.
 	         if(!isUnfinishedRemoval(person, place.getId())) {
@@ -122,7 +123,12 @@ public class PersonDeleter {
 	      grantDao.removeGrant(person.getId(), place.getId());
 	      List<AuthorizationGrant> remaining = new ArrayList<>(grantDao.findForEntity(person.getId()));
 	      remaining.removeIf((g) -> g.getPlaceId().equals(place.getId()));
-	      if(remaining.isEmpty()) {
+	      // On a retry, having no grants left doesn't show that this place was their last: a person can
+	      // lose their grants another way and keep their login, as an account owner who closes their
+	      // account does.  So a retry deletes only a person without a login, who is only ever at one
+	      // place.  Anyone else is left as that owner is, with their login and no places, and can delete
+	      // it themselves.
+	      if(remaining.isEmpty() && (!retry || !person.getHasLogin())) {
 	         personDao.delete(person);
 	         // After the delete, so the sweep also takes a grant written for them since the re-read, such as
 	         // one from an invitation accepted meanwhile.  It only takes grants it can read, though: one saved
@@ -137,7 +143,7 @@ public class PersonDeleter {
 	         }
 	         return;
 	      }else {
-	    	  //This is not the last place for this person
+	    	  //This is not the last place for this person, or it is a retry that keeps their login
 	          if(sendNotification) {
 	        	  sendNotification(person, place.getId(), place.getPopulation(), account, eventActor);
 	          }

@@ -68,7 +68,9 @@ import com.iris.security.authz.AuthorizationGrant;
  * A removal that stops part way, after this place's grant is gone, can be tried again: the retry
  * finishes it if the person still has a pin here, or, without a login, has this as their place.
  * Anyone else without a grant here is not found.  When the person keeps other places, the pin here is
- * cleared only after the emails and events, so a failure in those leaves the retry its signal.
+ * cleared only after the emails and events, so a failure in those leaves the retry its signal.  A
+ * retry deletes only a person without a login: someone with a login and no grants left keeps the
+ * login, and the retry finishes the rest as for a place that wasn't their last.
  */
 public class PersonDeleterTest {
 
@@ -357,7 +359,63 @@ public class PersonDeleterTest {
    }
 
    @Test
-   public void testARetryAfterAFailedDeleteDeletesThem() throws Exception {
+   public void testARetryAfterAFailedDeleteKeepsSomeoneWithALogin() throws Exception {
+      // The retry can't tell this from someone who lost their grants another way and kept their login,
+      // so it keeps the login and finishes the rest as for a place that wasn't their last
+      person.setPinAtPlace(placeA.getId(), "1111");
+      Person withoutPin = person.copy();
+      withoutPin.clearPin(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      personDao.delete(person);
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      // the retry: no delete and no sweep
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      EasyMock.expect(personDao.deletePinAtPlace(person, placeA.getId())).andReturn(withoutPin);
+      expectPreferencesDeleted(placeA, 2);
+      replay();
+
+      try {
+         deleter.removePersonFromPlace(placeA, person, null, false);
+         fail("expected the delete's failure to fail the removal");
+      }
+      catch(DriverTimeoutException expected) {
+         assertEquals(Collections.emptyList(), sent());
+      }
+      deleter.removePersonFromPlace(placeA, person, null, false);
+
+      verify();
+      assertRemovedButKept(placeA);
+   }
+
+   @Test
+   public void testALeftoverPinDoesNotLetARemovalDeleteALogin() throws Exception {
+      // An account owner who closed their account but kept their login has no grants.  A pin left at a
+      // place they used to be a guest at makes a removal from there look like a retry, which must not
+      // delete their login.
+      person.setPinAtPlace(placeA.getId(), "1111");
+      Person withoutPin = person.copy();
+      withoutPin.clearPin(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      EasyMock.expect(personDao.deletePinAtPlace(person, placeA.getId())).andReturn(withoutPin);
+      expectPreferencesDeleted(placeA);
+      replay();
+
+      deleter.removePersonFromPlace(placeA, person, null, false);
+
+      verify();
+      assertRemovedButKept(placeA);
+   }
+
+   @Test
+   public void testARetryAfterAFailedDeleteDeletesSomeoneWithoutALogin() throws Exception {
+      person.setHasLogin(false);
+      person.setCurrPlace(placeA.getId());
       person.setPinAtPlace(placeA.getId(), "1111");
       EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA));
       grantDao.removeGrant(person.getId(), placeA.getId());
@@ -457,6 +515,18 @@ public class PersonDeleterTest {
       }
       verify();
       assertEquals(Collections.emptyList(), sent());
+   }
+
+   // the steps for a place that wasn't their last: their sessions reload their grants and lose this
+   // place but aren't closed, and this place is told they no longer have a pin there
+   private void assertRemovedButKept(Place place) {
+      List<PlatformMessage> sent = sent();
+      assertEquals(Arrays.asList(PersonCapability.AuthorizationRemovedEvent.NAME, Capability.EVENT_DELETED, Capability.EVENT_VALUE_CHANGE), types(sent));
+      for(PlatformMessage message : sent) {
+         assertEquals(place.getId().toString(), message.getPlaceId());
+      }
+      assertEquals(Boolean.FALSE, sent.get(1).getValue().getAttributes().get("bootSession"));
+      assertEquals(ImmutableSet.of(), ImmutableSet.copyOf((Iterable<?>) sent.get(2).getValue().getAttributes().get(PersonCapability.ATTR_PLACESWITHPIN)));
    }
 
    private void assertBootedFrom(Place place) {
