@@ -41,11 +41,18 @@ public enum TwilioCallOutcome {
    NUMBER_REJECTED,
 
    /**
+    * Twilio said it can't reach or may not call the recipient's number. No call was created. That is one
+    * person's number rather than the account, but it can clear, so an alarm call is tried again, like a
+    * {@link #REJECTED} one; any other call ends as for a {@link #NUMBER_REJECTED} number.
+    */
+   NUMBER_UNREACHABLE,
+
+   /**
     * Twilio refused the call because of the credentials, the state of the account or its permissions, such
-    * as a 401, an inactive account or missing geographic permissions, or said it could not reach or may not
-    * call this number. No call was created. This usually needs someone to fix the account, but during a
-    * Twilio incident the same answers can come back for a while, so an alarm call is tried again. Some of
-    * these depend on the number called, so one person's number can cause them.
+    * as a 401, an inactive account or missing geographic permissions. No call was created. This usually
+    * needs someone to fix the account, but during a Twilio incident the same answers can come back for a
+    * while, so an alarm call is tried again. Geographic permissions depend on the country called, so one
+    * person's number can cause those.
     */
    REJECTED,
 
@@ -73,9 +80,15 @@ public enum TwilioCallOutcome {
          21401  // Invalid phone number
    );
 
-   // Twilio error codes for a call refused because of the credentials, the account or its permissions, or
-   // because Twilio could not reach or may not call the number for now. These can clear, so an alarm call is
-   // tried again.
+   // Twilio error codes for a 'To' number it can't reach or may not call for now. These can clear, so an alarm
+   // call is tried again.
+   static final Set<Integer> UNREACHABLE_NUMBER_CODES = ImmutableSet.of(
+         21214, // 'To' phone number cannot be reached
+         21216  // Account not allowed to call this phone number
+   );
+
+   // Twilio error codes for a call refused because of the credentials, the account or its permissions. These
+   // can clear, so an alarm call is tried again.
    static final Set<Integer> REJECTED_CODES = ImmutableSet.of(
          10001, // Account is not active
          10002, // Trial account does not support this feature
@@ -86,9 +99,7 @@ public enum TwilioCallOutcome {
          20404, // Resource not found, such as a wrong account SID
          21203, // International calling not enabled
          21210, // 'From' phone number not verified
-         21214, // 'To' phone number cannot be reached
          21215, // Geo permissions do not allow calling this number
-         21216, // Account not allowed to call this phone number
          21219  // 'To' phone number not verified (trial account)
    );
 
@@ -134,6 +145,9 @@ public enum TwilioCallOutcome {
             }
             if(MISCONFIGURED_CODES.contains(code)) {
                return MISCONFIGURED;
+            }
+            if(UNREACHABLE_NUMBER_CODES.contains(code)) {
+               return NUMBER_UNREACHABLE;
             }
             if(REJECTED_CODES.contains(code) || REJECTED_STATUSES.contains(status)) {
                return REJECTED;

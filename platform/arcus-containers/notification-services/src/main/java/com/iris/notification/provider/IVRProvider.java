@@ -77,8 +77,8 @@ public class IVRProvider implements NotificationProvider {
    /** Twilio placed the call, but recording that afterwards failed. */
    public static final String HANDOFF_ERROR_COUNTER = "ivr.handoff.error.count";
    /**
-    * Twilio refused a call because of the credentials, the account or its permissions, or could not reach or
-    * may not call the number. Counted on every attempt.
+    * Twilio refused a call because of the credentials, the account or its permissions, or refused an alarm call
+    * because it could not reach or may not call the number. Counted on every attempt.
     */
    public static final String REJECTED_COUNTER = "ivr.rejected.count";
    /** The CRITICAL ones among them, which are alarm calls and are tried again. */
@@ -152,6 +152,13 @@ public class IVRProvider implements NotificationProvider {
             throw new DispatchException(e);
          case NUMBER_REJECTED:
             throw new DispatchUnsupportedByUserException(e.getMessage());
+         case NUMBER_UNREACHABLE:
+            // One person's number, not the account, but it can clear. An alarm call is tried again like a rejected
+            // one; any other call ends as for a rejected number, without the account-level counter and message.
+            if (notification.getPriority() == NotificationPriority.CRITICAL) {
+               throw rejected(notification, e);
+            }
+            throw new DispatchUnsupportedByUserException(e.getMessage());
          case REJECTED:
             throw rejected(notification, e);
          case MISCONFIGURED:
@@ -200,11 +207,12 @@ public class IVRProvider implements NotificationProvider {
    }
 
    /**
-    * Twilio refused the call because of the credentials, the account or its permissions, or could not reach
-    * or may not call the number. It is logged and counted on every attempt so an alert need not wait for the
-    * retries to run out. An alarm call is tried again on the normal backoff, because during a Twilio incident
-    * a 401, a 404 or an inactive account can come back for a while and then clear; a missed alarm call is
-    * worse than a late one. Any other call ends here, and the priority strategy falls back to the next channel.
+    * Twilio refused the call because of the credentials, the account or its permissions, or, for an alarm call,
+    * could not reach or may not call the number. It is logged and counted on every attempt so an alert need not
+    * wait for the retries to run out. An alarm call is tried again on the normal backoff, because during a
+    * Twilio incident a 401, a 404 or an inactive account can come back for a while and then clear; a missed
+    * alarm call is worse than a late one. Any other call ends here, and the priority strategy falls back to the
+    * next channel.
     */
    private DispatchException rejected(Notification notification, TwilioCallException e) {
       boolean critical = notification.getPriority() == NotificationPriority.CRITICAL;

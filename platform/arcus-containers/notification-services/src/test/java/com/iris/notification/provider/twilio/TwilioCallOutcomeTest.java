@@ -19,6 +19,7 @@ import static com.iris.notification.provider.twilio.TwilioCallOutcome.AMBIGUOUS;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.MISCONFIGURED;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.NOT_PLACED;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.NUMBER_REJECTED;
+import static com.iris.notification.provider.twilio.TwilioCallOutcome.NUMBER_UNREACHABLE;
 import static com.iris.notification.provider.twilio.TwilioCallOutcome.REJECTED;
 import static org.junit.Assert.assertEquals;
 
@@ -76,9 +77,10 @@ public class TwilioCallOutcomeTest {
 
    // a number Twilio cannot reach or may not call for now can clear, and these were retried before; an alarm call still is
    @Test
-   public void anUnreachableOrNotAllowedNumberIsRejectedNotFinal() {
-      assertEquals(REJECTED, answer(400, 21214));
-      assertEquals(REJECTED, answer(400, 21216));
+   public void anUnreachableOrNotAllowedNumberIsNotFinal() {
+      assertEquals(NUMBER_UNREACHABLE, answer(400, 21214));
+      assertEquals(NUMBER_UNREACHABLE, answer(400, 21216));
+      // the account's permission to call the country, not this number
       assertEquals(REJECTED, answer(400, 13227));
    }
 

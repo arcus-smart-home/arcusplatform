@@ -172,6 +172,42 @@ public class IVRProviderTest {
        assertEquals(rejectedCritical, counter(IVRProvider.REJECTED_CRITICAL_COUNTER));
     }
 
+    // one person's number that Twilio can't reach for now can clear, so an alarm call is tried again
+    @Test
+    public void anUnreachableNumberIsRetriedForAnAlarmCall() throws Exception {
+       Notification alarm = notification(NotificationPriority.CRITICAL);
+       long rejected = counter(IVRProvider.REJECTED_COUNTER);
+       long rejectedCritical = counter(IVRProvider.REJECTED_CRITICAL_COUNTER);
+       Mockito.when(twilioSender.sendIVR(alarm, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.NUMBER_UNREACHABLE, "Twilio answered HTTP 400, error 21214", null));
+       try {
+          ivr.notifyCustomer(alarm);
+          fail("expected a DispatchException");
+       }
+       catch (DispatchException e) {
+          assertTrue("an alarm call is tried again", e.isRetryable());
+       }
+       assertEquals(rejected + 1, counter(IVRProvider.REJECTED_COUNTER));
+       assertEquals(rejectedCritical + 1, counter(IVRProvider.REJECTED_CRITICAL_COUNTER));
+    }
+
+    // any other call ends as for a rejected number: the method strategy audits it as ERROR, the priority strategy
+    // falls back, and it is not counted as a refusal that needs the Twilio account checked
+    @Test
+    public void anUnreachableNumberEndsAnOrdinaryCallAsARejectedNumber() throws Exception {
+       for (NotificationPriority priority : new NotificationPriority[] { NotificationPriority.HIGH, null }) {
+          Notification call = notification(priority);
+          long rejected = counter(IVRProvider.REJECTED_COUNTER);
+          Mockito.when(twilioSender.sendIVR(call, person)).thenThrow(new TwilioCallException(TwilioCallOutcome.NUMBER_UNREACHABLE, "Twilio answered HTTP 400, error 21216", null));
+          try {
+             ivr.notifyCustomer(call);
+             fail("expected a DispatchUnsupportedByUserException for " + priority);
+          }
+          catch (DispatchUnsupportedByUserException expected) {
+          }
+          assertEquals(String.valueOf(priority), rejected, counter(IVRProvider.REJECTED_COUNTER));
+       }
+    }
+
     // a bad caller ID, callback URL or application SID is sent with every call, so retrying cannot help even an alarm
     @Test
     public void aMisconfiguredAlarmCallIsNotRetried() throws Exception {
