@@ -132,7 +132,7 @@ public class CallTreeExecutor {
     * with a malformed address or an address without an id, is logged and skipped so the rest of the tree is
     * still called.
     *
-    * @return the send, which may still fail, or null if the request could not be built
+    * @return the send, which may have failed, or null if the request could not be built
     */
    private ListenableFuture<Void> tryNotify(CallTreeContext context, CallTreeEntry entry, int position) {
       try {
@@ -148,8 +148,10 @@ public class CallTreeExecutor {
    }
 
    /**
-    * Runs the callback if the send fails, straight away if it already has. The platform bus reports a
-    * message it could not hand to Kafka through the future rather than by throwing.
+    * Runs the callback if the send failed. KafkaMessageBus reports a message it could not hand to Kafka
+    * through the future it returns, rather than by throwing, and that future is already complete when send
+    * returns, so the callback runs straight away. A future that completes later, which the bus interface
+    * allows, is handled the same way.
     */
    private static void onSendFailure(ListenableFuture<Void> sent, Consumer<Throwable> callback) {
       sent.addListener(() -> {

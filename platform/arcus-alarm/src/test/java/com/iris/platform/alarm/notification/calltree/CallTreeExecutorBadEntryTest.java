@@ -209,6 +209,7 @@ public class CallTreeExecutorBadEntryTest {
       assertBadEntryLogged(first.toString());
    }
 
+   // KafkaMessageBus's future is already complete when send returns, but the bus interface allows a later one
    @Test
    public void theSequentialTreeMovesOnWhenASendFailsLater() throws Exception {
       populationsAnswer();
