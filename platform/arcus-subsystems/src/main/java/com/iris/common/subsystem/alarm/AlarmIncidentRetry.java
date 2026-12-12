@@ -44,8 +44,9 @@ import com.iris.util.TypeMarker;
  * triggers it had at its last attempt, and when its next attempt is due. These are kept in a
  * subsystem variable, so they survive later messages and are restored when the subsystem starts
  * again. One timer serves every alarm and is set for the earliest attempt due. Recording a
- * failure only ever moves it earlier, so one alarm failing can't delay another alarm's attempt.
- * When it fires, the alarms that are due are retried and it is set for the next one.
+ * failure only ever moves it earlier, so one alarm failing can't delay another alarm's attempt,
+ * unless its time has already passed without it firing, in which case it is treated as lost and
+ * replaced. When it fires, the alarms that are due are retried and it is set for the next one.
  * <p>
  * Each attempt goes back through {@link AlarmIncidentService#addAlert}, which adds the alarm to
  * the current incident if it can read one. When it can't, the new incident gets the ID reserved
@@ -252,6 +253,11 @@ final class AlarmIncidentRetry {
    /**
     * Sets the retry timer for the earliest attempt due, unless it is already set for that time or
     * earlier. A timer that fires with nothing due just sets the next one.
+    * <p>
+    * A saved timer whose time has passed is treated as lost and is replaced too. Firing clears it,
+    * so it is only still saved if its wake-up hasn't arrived, and no due time can be earlier than
+    * a time already past, so without this the retries would stop until the subsystem restarts. If
+    * the old wake-up does arrive later, the timer no longer matches it unless the two are close.
     */
    private static void scheduleEarliest(SubsystemContext<AlarmSubsystemModel> context) {
       Map<String, PendingAlarm> pending = getPendingAlarms(context);
@@ -263,9 +269,15 @@ final class AlarmIncidentRetry {
          earliest = Math.min(earliest, alarm.getDue());
       }
       Date timer = context.getVariable(TO_RETRY).as(Date.class);
-      if(timer == null || earliest < timer.getTime()) {
+      if(timer == null || earliest < timer.getTime() || isLost(timer, System.currentTimeMillis())) {
          SubsystemUtils.setTimeout(new Date(earliest), context, TO_RETRY);
       }
+   }
+
+   private static boolean isLost(Date timer, long now) {
+      // allow the same jitter SubsystemUtils allows a timeout, so a wake-up that has only just
+      // come due isn't replaced while it is on its way
+      return timer.getTime() < now - SubsystemUtils.TIMEOUT_JITTER_MS;
    }
 
    private static boolean isDue(PendingAlarm pending, long now) {

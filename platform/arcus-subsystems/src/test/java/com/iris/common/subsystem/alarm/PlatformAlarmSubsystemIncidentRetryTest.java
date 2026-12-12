@@ -19,12 +19,14 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.iris.common.subsystem.SubsystemUtils;
 import com.iris.common.subsystem.alarm.co.CarbonMonoxideAlarm;
 import com.iris.common.subsystem.alarm.incident.AlarmIncidentService;
 import com.iris.common.subsystem.alarm.smoke.SmokeAlarm;
@@ -161,6 +163,38 @@ public class PlatformAlarmSubsystemIncidentRetryTest extends PlatformAlarmSubsys
       assertTimeoutSet(AlarmIncidentRetry.TO_RETRY);
 
       restarted.onEvent(timeout(AlarmIncidentRetry.TO_RETRY), context);
+      assertEquals(incidentAddress.getRepresentation(), context.model().getCurrentIncident());
+      assertNoRetryPending();
+      verify();
+   }
+
+   @Test
+   public void testLostTimerIsReplacedWithoutARestart() {
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(SmokeAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout"))
+         .andThrow(new RuntimeException("Cassandra timeout"))
+         .andReturn(incidentAddress);
+      expectUpdateIncident();
+      replay();
+
+      trigger(smoke1);
+      assertRetryPending(SmokeAlarm.NAME);
+      // a minute passes and the retry's wake-up never arrives, so the saved timer is in the past
+      advanceIncidentRetryClock(TimeUnit.MINUTES.toMillis(1));
+      Date lost = retryTime();
+      assertTrue(lost.getTime() < System.currentTimeMillis() - SubsystemUtils.TIMEOUT_JITTER_MS);
+
+      // SMOKE triggers again and that attempt fails too: no due time is earlier than the lost
+      // timer, but it is replaced with SMOKE's next attempt
+      trigger(smoke2);
+      assertEquals(2, failures(SmokeAlarm.NAME));
+      assertTrue(dueTime(SmokeAlarm.NAME) > System.currentTimeMillis());
+      assertEquals("a lost timer must be replaced", dueTime(SmokeAlarm.NAME), retryTime().getTime());
+      assertTimeoutSet(AlarmIncidentRetry.TO_RETRY);
+
+      // and the timed retries carry on
+      fireRetry();
       assertEquals(incidentAddress.getRepresentation(), context.model().getCurrentIncident());
       assertNoRetryPending();
       verify();
