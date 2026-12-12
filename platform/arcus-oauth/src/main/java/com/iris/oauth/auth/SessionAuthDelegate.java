@@ -93,7 +93,8 @@ public class SessionAuthDelegate implements RequestAuthorizer {
       if(!sessionAuth.isAuthorized(ctx, req)) {
          logger.debug("session is not authorized, attempting to authenticate request");
          FullHttpResponse response = authenticator.authenticateRequest(ctx.channel(), req);
-         logger.debug("response from authenticator is {}", response);
+         // only the status: the response's headers set the session cookie
+         logger.debug("response from authenticator is {}", response == null ? null : response.status());
          return response != null && response.getStatus() != HttpResponseStatus.UNAUTHORIZED;
       }
       return true;
