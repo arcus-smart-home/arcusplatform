@@ -32,9 +32,9 @@ import com.iris.platform.notification.NotificationPriority;
  * call that ran out of retries used to leave nothing behind but a FAILED row in the audit table.
  *
  * <p>The counters also count problems with one notification's details rather than with the service: a
- * person with no phone number, a number Twilio rejects, or a call with no place, such as a phone password
- * reset. The alarm call tree does not check the account owner's number, so an owner with none is counted
- * on every alarm. The ERROR line gives the reason.
+ * person with no phone number, a number Twilio rejects, or a call with no place. The alarm call tree does
+ * not check the account owner's number, so an owner with none is counted on every alarm. The ERROR line
+ * gives the reason.
  */
 public final class IvrFinalFailure {
    private static final Logger logger = LoggerFactory.getLogger(IvrFinalFailure.class);

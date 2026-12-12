@@ -144,13 +144,14 @@ public class PhoneCallFallbackTest {
       assertNull(emailed.poll(500, TimeUnit.MILLISECONDS));
    }
 
-   // A phone password reset has a person but no place. ivr-callback-server cannot play a call without a place,
-   // and has no password reset script, so the person would hear Twilio's application error.
+   // ivr-callback-server cannot play a call without a place, so the person would hear Twilio's application
+   // error. No sender asks for one (a password reset always goes by email), but one that did moves on to the
+   // next channel: here push, which this person has no device for, and then email.
    @Test
-   public void aPhonePasswordResetIsNotCalledAndFallsBack() throws Exception {
-      Notification reset = highPriority(null, "account.password.reset");
+   public void aCallWithNoPlaceIsNotPlacedAndFallsBack() throws Exception {
+      Notification noPlace = highPriority(null, "care.alarm.rule-triggered");
 
-      dispatcher().dispatch(reset);
+      dispatcher().dispatch(noPlace);
 
       assertFellBackToPushThenEmail();
       // no call to Twilio was expected

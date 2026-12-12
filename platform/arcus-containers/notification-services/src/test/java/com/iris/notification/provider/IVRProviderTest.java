@@ -296,18 +296,18 @@ public class IVRProviderTest {
     }
 
     // ivr-callback-server cannot play a call without a place, so it is refused like a person with no number,
-    // and the priority strategy falls back to push and email
+    // and the priority strategy moves on to the next channel
     @Test
     public void aCallWithNoPlaceIsNotPlaced() throws Exception {
-       Notification reset = new NotificationBuilder()
+       Notification noPlace = new NotificationBuilder()
           .withPersonId(notification.getPersonId())
           .withPlaceId(null)
           .withMethod(NotificationMethod.IVR)
           .withPriority(NotificationPriority.HIGH)
-          .withMessageKey("account.password.reset")
+          .withMessageKey("care.alarm.rule-triggered")
           .build();
        try {
-          ivr.notifyCustomer(reset);
+          ivr.notifyCustomer(noPlace);
           fail("expected a DispatchUnsupportedByUserException");
        }
        catch (DispatchUnsupportedByUserException expected) {

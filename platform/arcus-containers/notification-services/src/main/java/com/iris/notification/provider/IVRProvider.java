@@ -125,8 +125,9 @@ public class IVRProvider implements NotificationProvider {
    public void notifyCustomer(Notification notification) throws DispatchUnsupportedByUserException, DispatchException {
 
       // ivr-callback-server builds every call's script around its place and fails on a call without one, so the
-      // person would hear Twilio's application error. A phone password reset has no place, and no script either.
-      // Refused like a person with no phone number, so the priority strategy moves on to push and email.
+      // person would hear Twilio's application error. No sender asks for a call without a place (a password reset
+      // always goes by email), but one that did is refused like a person with no phone number, and the priority
+      // strategy moves on to the next channel.
       if (notification.getPlaceId() == null) {
          throw new DispatchUnsupportedByUserException("A call needs a place, and this notification has none.");
       }
