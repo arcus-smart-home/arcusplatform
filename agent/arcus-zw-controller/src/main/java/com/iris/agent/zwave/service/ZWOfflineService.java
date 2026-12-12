@@ -15,12 +15,18 @@
  */
 package com.iris.agent.zwave.service;
 
+import java.util.Collection;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.iris.agent.zwave.ZWConfig;
-import com.iris.agent.zwave.ZWNetwork;
 import com.iris.agent.zwave.ZWServices;
 import com.iris.agent.zwave.node.ZWNode;
 import com.iris.agent.zwave.util.ZWScheduler;
@@ -39,35 +45,61 @@ import com.iris.agent.zwave.util.ZWScheduler;
  * except for the controller. If the node hasn't communicated with the hub agent
  * for a period of time greater than the node's offline timeout, then mark the device 
  * offline if it is a wakeup device or place it in the offline check queue if it is 
- * not a wakeup device.
+ * not a wakeup device. That time is measured on a monotonic clock, so a change of
+ * the hub's time doesn't count as silence.
  * 
  * 3. Adjust timings based on the size of the queue.
  * 
  * 4. Iterate through the offline check queue and issue a BASIC GET command to
  * each node.
  * 
- * 5. Schedule next cycle.
+ * 5. Schedule next cycle. Nothing else starts a cycle, so this happens even when
+ * the cycle fails, and a node that fails is skipped rather than ending the cycle.
  * 
  * @author Erik Larson
  */
 public class ZWOfflineService {
+   private static final Logger logger = LoggerFactory.getLogger(ZWOfflineService.class);
+
+   interface Scheduler {
+      void schedule(Runnable task, long delayMs);
+   }
 
    // Queue of nodes that need to be messaged to check for online status.
    private final Queue<ZWNode> offlineCheckQueue = new ConcurrentLinkedQueue<>();
    
+   private final Supplier<Collection<ZWNode>> nodes;
+   private final IntConsumer basicGet;
+   private final Scheduler scheduler;
+   // Monotonic: silences are timed on it (ZWNode.getLastHeard)
+   private final LongSupplier clock;
+
    // The minimum time that a device must be silent before being checked.
    private long minimumOfflineTimeout = ZWConfig.getMinimumOfflineTimeoutInSecs() * 1000l;
 
+   public ZWOfflineService() {
+      this(() -> ZWServices.INSTANCE.getNetwork().getNodes(),
+            nodeId -> ZWServices.INSTANCE.getNetwork().requestBasicGet(nodeId),
+            (task, delayMs) -> ZWScheduler.INSTANCE.startProcess(task, delayMs, TimeUnit.MILLISECONDS),
+            ZWNode::monotonicMillis);
+   }
+
+   ZWOfflineService(Supplier<Collection<ZWNode>> nodes, IntConsumer basicGet, Scheduler scheduler, LongSupplier clock) {
+      this.nodes = nodes;
+      this.basicGet = basicGet;
+      this.scheduler = scheduler;
+      this.clock = clock;
+   }
+
    /**
     * Starts the offline checking process. This should only be called as the hub
-    * agent is starting. All nodes will be initialized so that their last call 
+    * agent is starting. All nodes will be initialized so that their last heard 
     * value is equal to the current time if the device was last known to be online. 
     */
    public void start() {
-      ZWScheduler.INSTANCE.startProcess(new ZWOfflineTask(), ZWConfig.getBaseOfflineCheckPeriodInSecs());
-      ZWNetwork zwNet = ZWServices.INSTANCE.getNetwork();
-      long currentTime = System.currentTimeMillis();
-      zwNet.getNodes().forEach(n -> n.setLastCall(n.isOnline() ? currentTime : 0l));
+      scheduler.schedule(new ZWOfflineTask(), ZWConfig.getBaseOfflineCheckPeriodInSecs() * 1000l);
+      long currentTime = clock.getAsLong();
+      nodes.get().forEach(n -> n.setLastHeard(n.isOnline() ? currentTime : 0l));
    }
    
    /**
@@ -98,22 +130,33 @@ public class ZWOfflineService {
 
       @Override
       public void run() {
+         long nextCheckDelayInMillis = ZWConfig.getBaseOfflineCheckPeriodInSecs() * 1000l;
+         try {
+            nextCheckDelayInMillis = check();
+         } catch (Exception e) {
+            logger.error("Z-Wave offline check failed", e);
+         } finally {
+            // Part Five, Schedule next check; this task is the only thing that keeps it going
+            scheduler.schedule(new ZWOfflineTask(), nextCheckDelayInMillis);
+         }
+      }
+
+      private long check() {
          // Part One, Iterate Through offlineCheckQueue
          offlineCheckQueue.forEach(n -> {
             n.setStrikes(n.getStrikes() + 1);
          });
          
          // Part Two, Iterate Through Nodes
-         long currentTime = System.currentTimeMillis();
-         ZWNetwork zwNet = ZWServices.INSTANCE.getNetwork();
+         long currentTime = clock.getAsLong();
          clearOfflineCheckQueue();
-         zwNet.getNodes().forEach(n -> {
+         nodes.get().forEach(n -> {
             if (!n.isGateway()) {
                if (n.isOnline()) {
                   long offlineTimeout = Math.max(minimumOfflineTimeout, n.getOfflineTimeout() * 1000l);
-                  if ((currentTime - n.getLastCall()) > offlineTimeout) {
+                  if ((currentTime - n.getLastHeard()) > offlineTimeout) {
                      if (n.isWakeupDevice()) {
-                        n.setOnline(false);
+                        markOffline(n);
                      } else {
                         addToOfflineCheckQueue(n);
                      }
@@ -139,9 +182,13 @@ public class ZWOfflineService {
          // Part Four, Issue Basic Gets
          offlineCheckQueue.forEach((n) -> {
            if (n.getStrikes() > ZWConfig.getNumberOfStrikesBeforeDeviceGoesOffline()) {
-              n.setOnline(false);
+              markOffline(n);
            }
-           ZWServices.INSTANCE.getNetwork().requestBasicGet(n.getNodeId());
+           try {
+              basicGet.accept(n.getNodeId());
+           } catch (Exception e) {
+              logger.warn("Could not send an offline check to Z-Wave node {}", n.getNodeId(), e);
+           }
            try {
               Thread.sleep(messageSendingDelay);
            } catch (InterruptedException e) {
@@ -149,10 +196,21 @@ public class ZWOfflineService {
            }
          });
          
-         // Part Five, Schedule next check
-         ZWScheduler.INSTANCE.startProcess(new ZWOfflineTask(), nextCheckDelayInMillis, TimeUnit.MILLISECONDS);
-         
          // TODO: Send Offline/Online Events when changing state.
+         return nextCheckDelayInMillis;
+      }
+
+      /**
+       * Marks a node offline. Telling the platform happens on this thread, and
+       * a node removed meanwhile or a failed send must not stop the others. A
+       * node that fails stays online, so the next check tries it again.
+       */
+      private void markOffline(ZWNode n) {
+         try {
+            n.setOnline(false);
+         } catch (Exception e) {
+            logger.warn("Could not mark Z-Wave node {} offline", n.getNodeId(), e);
+         }
       }
    }
 }
