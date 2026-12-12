@@ -386,11 +386,11 @@ public class GuicedCassandraSessionDAO extends AbstractSessionDAO implements Ini
       			attributes.put((String)key, gson.toJson(value));
       		}
       		else {
-      			logger.error("Could not store un-serializable attribute in Session. Session {}: Key{}", ss.getId(), key);
+      			logger.error("Could not store un-serializable attribute in Session. Session {}: Key {}", Redaction.fingerprint(String.valueOf(ss.getId())), key);
       		}
       	}
       	else {
-      		logger.error("Session attributes with non-string keys are not supported. Session {}: Key {}", ss.getId(), key);
+      		logger.error("Session attributes with non-string keys are not supported. Session {}: Key {}", Redaction.fingerprint(String.valueOf(ss.getId())), key);
       	}
       }
 
