@@ -1478,6 +1478,21 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertStopPairingRequestSent(hub.getAddress());
    }
 
+   @Test
+   public void testFactoryResetAnsweredAfterTheSearchEndedLeavesIdleAlone() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      factoryReset();
+      SendAndExpect request = popRequest();
+      stopSearching();
+      assertIdle();
+
+      request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
+
+      // HUB_UNPAIRING was set before the answer was checked, so Idle went on showing it
+      assertIdle();
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
+   }
+
    //////////
    // Helpers
    //////////
