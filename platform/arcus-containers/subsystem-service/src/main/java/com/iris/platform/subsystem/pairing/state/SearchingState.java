@@ -149,7 +149,14 @@ public class SearchingState extends PairingState {
 			// here would only cut off a device that is joining.
 			return name();
 		}
-		// at NORMAL in a mode it may not have reported, or unpairing, which a search has no use for
+		if(isHubInOthersUnpairing(context)) {
+			// Someone else's unpairing, a device removal say, which stopping would make fail. It is left to
+			// end as it is when it starts during the search: the end shows up as a change to NORMAL, which
+			// onHubPairingIdle follows, and a search that ends first goes to Idle, which leaves it alone too.
+			return name();
+		}
+		// at NORMAL in a mode it may not have reported, or in the subsystem's own unpairing, which a search
+		// has no use for
 		return hubNotPairing(context, true);
 	}
 
@@ -158,9 +165,10 @@ public class SearchingState extends PairingState {
 		if(!isHubOutOfPairing(context)) {
 			return name();
 		}
-		// A NORMAL or an UNPAIRING left to the end of the wait. A NORMAL is handled as it would have been
-		// straight away. An UNPAIRING after a reconnect would have been asked for the rest of the search
-		// then; here a search that has already asked the hub again ends instead, which stops it too.
+		// A NORMAL or the subsystem's own UNPAIRING left to the end of the wait. A NORMAL is handled as it
+		// would have been straight away. An UNPAIRING after a reconnect would have been asked for the rest
+		// of the search then; here a search that has already asked the hub again ends instead, which stops
+		// it too. Someone else's unpairing is left to end, as it is after a reconnect.
 		return hubNotPairing(context, PairingUtils.isHubModeUnknown(context) || !PairingUtils.isHubPairingResent(context));
 	}
 
@@ -170,16 +178,17 @@ public class SearchingState extends PairingState {
 		// client was told it failed. Marked, so that neither the hub leaving its window later nor the end of
 		// an S2 PIN wait that holds off the NORMAL below asks it again.
 		PairingUtils.setHubPairingResent(context);
-		// A NORMAL or UNPAIRING that came while the request was pending was left to its answer, and there
-		// won't be one. An unpairing hub is stopped by Idle.
+		// A NORMAL or the subsystem's own UNPAIRING that came while the request was pending was left to its
+		// answer, and there won't be one. An unpairing hub is stopped by Idle. Someone else's unpairing is
+		// left alone, and its end, a change to NORMAL, ends the search.
 		return isHubOutOfPairing(context) ? hubNotPairing(context, false) : name();
 	}
 
 	/**
 	 * The hub isn't pairing as far as the platform knows: it has left pairing mode, it has come back
-	 * online at NORMAL in a mode it may not have reported, or it is unpairing. With enough of the search
-	 * left and mayResume, it is asked to pair for the rest, otherwise the search ends, and Idle stops a
-	 * hub that is unpairing or whose mode isn't known.
+	 * online at NORMAL in a mode it may not have reported, or it is in the subsystem's own unpairing. With
+	 * enough of the search left and mayResume, it is asked to pair for the rest, otherwise the search
+	 * ends, and Idle stops a hub that is unpairing or whose mode isn't known.
 	 */
 	private String hubNotPairing(SubsystemContext<PairingSubsystemModel> context, boolean mayResume) {
 		if(!context.model().isPairingModeHUB() || PairingUtils.isMockPairing(context)) {
@@ -266,9 +275,14 @@ public class SearchingState extends PairingState {
 		return PairingUtils.getHubModel(context).map(HubModel::isStatePAIRING).orElse(false);
 	}
 
-	/** At NORMAL or unpairing, so not pairing, and not offline either. */
+	/**
+	 * At NORMAL or in the subsystem's own unpairing, so not pairing, and not offline either. Someone
+	 * else's unpairing is left to end, which shows up as a change to NORMAL.
+	 */
 	private static boolean isHubOutOfPairing(SubsystemContext<PairingSubsystemModel> context) {
-		return PairingUtils.getHubModel(context).map((hub) -> HubModel.isStateNORMAL(hub) || HubModel.isStateUNPAIRING(hub)).orElse(false);
+		return
+				PairingUtils.getHubModel(context).map((hub) -> HubModel.isStateNORMAL(hub) || HubModel.isStateUNPAIRING(hub)).orElse(false) &&
+				!isHubInOthersUnpairing(context);
 	}
 
 	@Override

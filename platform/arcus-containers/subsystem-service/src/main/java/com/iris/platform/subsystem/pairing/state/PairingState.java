@@ -219,6 +219,9 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 					return;
 				}
 				try {
+					// The hub's unpairing window is the reset's from now on, even one someone else opened, which
+					// a hub already unpairing keeps for this. A refusal leaves that window theirs.
+					PairingUtils.clearHubUnpairingForOther(context);
 					context.model().setPairingMode(PairingSubsystemCapability.PAIRINGMODE_HUB_UNPAIRING);
 					PairingStateMachine.get( context ).onHubUnpairing();
 					context.sendResponse(request, generateSuccessResponse.apply(context));
@@ -269,7 +272,8 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 
 	/**
 	 * Stops whatever pairing or unpairing the hub may be doing: the mode it reports, both when its mode
-	 * isn't known, and the one a request still on its way would put it in.
+	 * isn't known, and the one a request still on its way would put it in. An unpairing window someone
+	 * else opened, such as a device removal, is left to the hub's own timer.
 	 */
 	protected void stopHubPairingIfNeeded(SubsystemContext<PairingSubsystemModel> context, Optional<HubPairingInfo> pending) {
 		Optional<Model> hubRef = PairingUtils.getHubModel(context);
@@ -281,16 +285,39 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		if(HubModel.isStateDOWN(hub)) {
 			return;
 		}
-		boolean unknown = HubModel.isStateNORMAL(hub) && PairingUtils.isHubModeUnknown(context);
-		boolean unpairingAsked = pending.map((p) -> p.getPending() == PairingStateName.FactoryResetSteps).orElse(false);
+		boolean unpairingAsked = pending.map(PairingState::asksForUnpairing).orElse(false);
 		boolean pairingAsked = pending.isPresent() && !unpairingAsked;
-		if(HubModel.isStatePAIRING(hub) || unknown || pairingAsked) {
+		if(mayBePairing(context, hub) || pairingAsked) {
 			stopHubPairing(context, hub.getAddress());
 		}
-		if(HubModel.isStateUNPAIRING(hub) || unknown || unpairingAsked) {
+		if(mayBeUnpairingForUs(context, hub) || unpairingAsked) {
 			stopHubUnpairing(context, hub.getAddress());
 		}
 		PairingUtils.clearHubModeUnknown(context);
+	}
+
+	private static boolean asksForUnpairing(HubPairingInfo request) {
+		return request.getPending() == PairingStateName.FactoryResetSteps;
+	}
+
+	private static boolean isModeUnknown(SubsystemContext<PairingSubsystemModel> context, Model hub) {
+		return HubModel.isStateNORMAL(hub) && PairingUtils.isHubModeUnknown(context);
+	}
+
+	private static boolean mayBePairing(SubsystemContext<PairingSubsystemModel> context, Model hub) {
+		return HubModel.isStatePAIRING(hub) || isModeUnknown(context, hub);
+	}
+
+	/** Unpairing, or maybe unpairing, in a window that isn't known to be someone else's. */
+	private static boolean mayBeUnpairingForUs(SubsystemContext<PairingSubsystemModel> context, Model hub) {
+		return (HubModel.isStateUNPAIRING(hub) || isModeUnknown(context, hub)) && !PairingUtils.isHubUnpairingForOther(context);
+	}
+
+	/** Unpairing in a window someone else opened, such as a device removal, which is theirs to end. */
+	protected static boolean isHubInOthersUnpairing(SubsystemContext<PairingSubsystemModel> context) {
+		return
+				PairingUtils.getHubModel(context).map(HubModel::isStateUNPAIRING).orElse(false) &&
+				PairingUtils.isHubUnpairingForOther(context);
 	}
 	
 	protected void stopHubPairing(SubsystemContext<PairingSubsystemModel> context, Address hubAddress) {
@@ -504,7 +531,8 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 	 * Invoked when the hub comes back online, in the mode it reports or at NORMAL with its mode unknown.
 	 * The steps screens leave it be. A Search from them stops a hub that is unpairing or whose mode is
 	 * unknown before asking it to pair, the reset steps stop an unpairing hub on their way out, and when
-	 * either ends on its timer Idle stops whatever the hub may be doing.
+	 * either ends on its timer Idle stops whatever the hub may be doing, other than an unpairing window
+	 * someone else opened.
 	 */
 	public String onHubReconnected(SubsystemContext<PairingSubsystemModel> context) {
 		context.logger().debug("Hub came back online");
