@@ -20,6 +20,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -28,8 +29,13 @@ import org.junit.Test;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.iris.messages.address.Address;
+import com.iris.messages.capability.AlarmIncidentCapability;
+import com.iris.messages.capability.AlarmSubsystemCapability;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.CareSubsystemCapability;
+import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.HubAdvancedCapability;
+import com.iris.messages.capability.HubWiFiCapability;
 import com.iris.messages.capability.HubZigbeeCapability;
 import com.iris.messages.capability.HubZwaveCapability;
 import com.iris.messages.capability.MobileDeviceCapability;
@@ -37,6 +43,8 @@ import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.capability.PairingSubsystemCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
+import com.iris.messages.capability.RuleCapability;
+import com.iris.messages.capability.SubsystemCapability;
 import com.iris.messages.capability.WiFiCapability;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.service.ApiKeyService;
@@ -290,6 +298,49 @@ public class MessageBodySecretsTest {
       assertHidden(WiFiCapability.ConnectRequest.builder().withSsid("home-net").withSecurity("WPA2").withKey(WIFI_KEY).build(), WIFI_KEY);
       assertHidden(HubZigbeeCapability.PairingLinkKeyRequest.builder().withEuid("00:11").withLinkkey(LINK_KEY).withTimeout(30L).build(), LINK_KEY);
       assertHidden(HubZigbeeCapability.FormNetworkRequest.builder().withPanId(4660).withNwkkey(NETWORK_KEY).build(), NETWORK_KEY);
+   }
+
+   @Test
+   public void testHistoryEntryKeysPrint() {
+      List<Map<String, Object>> entries = ImmutableList.<Map<String, Object>>of(ImmutableMap.<String, Object>of(
+            "key", "device.contact.opened", "subjectName", "Front Door", "shortMessage", "Opened"));
+      for(MessageBody body : ImmutableList.of(
+            DeviceCapability.ListHistoryEntriesResponse.builder().withResults(entries).withNextToken("page-2").build(),
+            AlarmIncidentCapability.ListHistoryEntriesResponse.builder().withResults(entries).build(),
+            AlarmIncidentCapability.HistoryAddedEvent.builder().withEvents(entries).build(),
+            PersonCapability.ListHistoryEntriesResponse.builder().withResults(entries).build(),
+            PlaceCapability.ListHistoryEntriesResponse.builder().withResults(entries).build(),
+            PlaceCapability.ListDashboardEntriesResponse.builder().withResults(entries).build(),
+            RuleCapability.ListHistoryEntriesResponse.builder().withResults(entries).build(),
+            SubsystemCapability.ListHistoryEntriesResponse.builder().withResults(entries).build(),
+            CareSubsystemCapability.ListDetailedActivityResponse.builder().withResults(entries).build())) {
+         assertShown(body, "key=device.contact.opened", "Front Door");
+      }
+   }
+
+   @Test
+   public void testIncidentTrackerKeysPrint() {
+      List<Map<String, Object>> tracker = ImmutableList.<Map<String, Object>>of(ImmutableMap.<String, Object>of(
+            "key", "security.alert", "state", "ALERT", "message", "Alarm"));
+      Map<String, Object> incident = ImmutableMap.<String, Object>of(AlarmIncidentCapability.ATTR_TRACKER, tracker);
+
+      assertShown(MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, incident), "key=security.alert");
+      assertShown(AlarmSubsystemCapability.ListIncidentsResponse.builder().withIncidents(ImmutableList.of(incident)).build(), "key=security.alert");
+   }
+
+   @Test
+   public void testApiKeyListPrints() {
+      MessageBody body = ApiKeyService.ListKeysResponse
+            .builder()
+            .withKeys(ImmutableList.<Map<String, String>>of(ImmutableMap.of("id", "key-id", "label", "Home Assistant", "keyPrefix", "arcus_sk_1a2b3c4d")))
+            .build();
+      assertShown(body, "key-id", "Home Assistant", "arcus_sk_1a2b3c4d");
+   }
+
+   @Test
+   public void testWifiKeysAreStillRedacted() {
+      assertHidden(HubWiFiCapability.WiFiConnectRequest.builder().withSsid("home-net").withSecurity("WPA2").withKey(WIFI_KEY).build(), WIFI_KEY);
+      assertHidden(WiFiCapability.ConnectRequest.builder().withSsid("home-net").withSecurity("WPA2").withKey(WIFI_KEY).build(), WIFI_KEY);
    }
 
    @Test

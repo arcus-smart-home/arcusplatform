@@ -117,6 +117,66 @@ public class RedactionTest {
    }
 
    @Test
+   public void testHistoryEntryKeysPrint() {
+      Map<String, Object> entry = ImmutableMap.<String, Object>of(
+            "key", "device.contact.opened", "subjectName", "Front Door", "shortMessage", "Opened");
+      Map<String, Object> response = ImmutableMap.<String, Object>of("results", ImmutableList.of(entry), "nextToken", "page-2");
+      assertSame(response, Redaction.attributesForLog("dev:ListHistoryEntriesResponse", response));
+      assertSame(response, Redaction.attributesForLog("subcare:ListDetailedActivityResponse", response));
+
+      Map<String, Object> added = ImmutableMap.<String, Object>of("events", ImmutableList.of(entry));
+      assertSame(added, Redaction.attributesForLog("incident:HistoryAdded", added));
+
+      // the same shape in another message is still hidden
+      String printed = String.valueOf(Redaction.attributesForLog("dev:Example", response));
+      assertFalse(printed, printed.contains("device.contact.opened"));
+   }
+
+   @Test
+   public void testTrackerEventKeysPrintInAnyMessage() {
+      Map<String, Object> incident = ImmutableMap.<String, Object>of(
+            "incident:tracker", ImmutableList.of(ImmutableMap.of("key", "security.alert", "state", "ALERT")));
+      assertSame(incident, Redaction.attributesForLog("base:ValueChange", incident));
+
+      // nested in a list of incidents
+      Map<String, Object> incidents = ImmutableMap.<String, Object>of("incidents", ImmutableList.of(incident));
+      assertSame(incidents, Redaction.attributesForLog("subalarm:ListIncidentsResponse", incidents));
+
+      // a key outside the tracker is still hidden
+      Map<String, Object> other = ImmutableMap.<String, Object>of(
+            "incident:tracker", ImmutableList.of(), "key", "hunter2");
+      assertEquals(ImmutableMap.of("incident:tracker", ImmutableList.of(), "key", Redaction.REDACTED),
+            Redaction.attributesForLog("base:ValueChange", other));
+   }
+
+   @Test
+   public void testApiKeyListPrintsButSecretsInsideItDont() {
+      Map<String, Object> key = ImmutableMap.<String, Object>of(
+            "id", "6f1c", "label", "Home Assistant", "keyPrefix", "arcus_sk_1a2b3c4d", "expired", false);
+      Map<String, Object> response = ImmutableMap.<String, Object>of("keys", ImmutableList.of(key));
+      assertSame(response, Redaction.attributesForLog("apikey:ListKeysResponse", response));
+
+      // names inside the list are still checked
+      Map<String, Object> withSecret = ImmutableMap.<String, Object>of("keys", ImmutableList.of(
+            ImmutableMap.of("label", "Home Assistant", "secret", "hunter2")));
+      String printed = String.valueOf(Redaction.attributesForLog("apikey:ListKeysResponse", withSecret));
+      assertFalse(printed, printed.contains("hunter2"));
+      assertTrue(printed, printed.contains("Home Assistant"));
+
+      // the new key is never printed
+      assertEquals(Redaction.REDACTED, Redaction.attributesForLog("apikey:CreateResponse",
+            ImmutableMap.<String, Object>of("id", "6f1c", "key", "arcus_sk_1a2b3c4d5e6f")));
+   }
+
+   @Test
+   public void testWifiKeyIsStillHidden() {
+      for(String type : Arrays.asList("hubwifi:WiFiConnect", "wifi:Connect")) {
+         Map<String, Object> connect = ImmutableMap.<String, Object>of("ssid", "home-net", "key", "hunter2");
+         assertEquals(type, ImmutableMap.of("ssid", "home-net", "key", Redaction.REDACTED), Redaction.attributesForLog(type, connect));
+      }
+   }
+
+   @Test
    public void testFingerprint() {
       String id = "3f2a6c1e-8b7d-4e5f-9a0b-1c2d3e4f5a6b";
       String fingerprint = Redaction.fingerprint(id);

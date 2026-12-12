@@ -29,6 +29,7 @@ import java.util.Set;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Sets;
 
 /**
  * Decides which parts of a message are secret, so that printing it for a log leaves them out.
@@ -41,7 +42,9 @@ import com.google.common.collect.ImmutableSet;
  *   <li>its message type is one whose every attribute is secret (an S2 PIN or DSK, a new API key, a new session id);</li>
  *   <li>it is a notification parameter: they are free-form template input that carries reset tokens,
  *       verification tokens and invitation codes, so their values are hidden whatever they are called;</li>
- *   <li>or its name says it is secret ({@link #isSecretName(String)}), at any depth in nested maps and lists.</li>
+ *   <li>or its name says it is secret ({@link #isSecretName(String)}), at any depth in nested maps and lists,
+ *       unless the message type, or an attribute it is inside, is known to use that name for something
+ *       else: a status code, the kind of a history entry or tracker event, or the list of a place's API keys.</li>
  * </ul>
  * A hidden value prints as {@value #REDACTED}. Nulls and booleans print as they are, since they can't
  * hold a secret and show whether one was sent.
@@ -86,15 +89,36 @@ public final class Redaction {
          "errorcode", "statecode", "zipcode", "productcode", "modelcode", "degradedcode", "accountingcode", "eascodes",
          "numpins", "numpinssupported", "placeswithpin"
    );
-   // A "code" that is a status or error code rather than an invitation code.
+   private static final Set<String> CODE = ImmutableSet.of("code");
+   private static final Set<String> KEY = ImmutableSet.of("key");
+   // Names that aren't secret anywhere in these messages: a "code" that is a status or error code
+   // rather than an invitation code; the "key" of a history entry, which names the kind of entry;
+   // and the list of a place's API keys, whose entries hold each key's id, label, display prefix,
+   // permissions and times, but never the key or its hash.
    private static final Map<String, Set<String>> NOT_SECRET_BY_TYPE = ImmutableMap.<String, Set<String>>builder()
          .put(ErrorEvent.MESSAGE_TYPE, ImmutableSet.of(ErrorEvent.CODE_ATTR))
-         .put("hubadv:Attention", ImmutableSet.of("code"))
-         .put("subpairing:PairingFailed", ImmutableSet.of("code"))
-         .put("note:IvrNotificationRefused", ImmutableSet.of("code"))
-         .put("sess:Log", ImmutableSet.of("code"))
-         .put("nwssamecode:GetSameCodeResponse", ImmutableSet.of("code"))
+         .put("hubadv:Attention", CODE)
+         .put("subpairing:PairingFailed", CODE)
+         .put("note:IvrNotificationRefused", CODE)
+         .put("sess:Log", CODE)
+         .put("nwssamecode:GetSameCodeResponse", CODE)
+         .put("dev:ListHistoryEntriesResponse", KEY)
+         .put("incident:ListHistoryEntriesResponse", KEY)
+         .put("incident:HistoryAdded", KEY)
+         .put("person:ListHistoryEntriesResponse", KEY)
+         .put("place:ListHistoryEntriesResponse", KEY)
+         .put("place:ListDashboardEntriesResponse", KEY)
+         .put("rule:ListHistoryEntriesResponse", KEY)
+         .put("subs:ListHistoryEntriesResponse", KEY)
+         .put("subcare:ListDetailedActivityResponse", KEY)
+         .put("apikey:ListKeysResponse", ImmutableSet.of("keys"))
          .build();
+   // Names that aren't secret anywhere inside these attributes, in any message: an alarm incident's
+   // tracker events have a "key" that names the kind of event. Incidents are sent in value changes,
+   // attribute responses and incident lists, so this goes by the attribute rather than the message.
+   private static final Map<String, Set<String>> NOT_SECRET_INSIDE = ImmutableMap.<String, Set<String>>of(
+         "incident:tracker", KEY
+   );
 
    // Messages nest a few levels at most; anything deeper is hidden rather than walked.
    private static final int MAX_DEPTH = 8;
@@ -188,14 +212,11 @@ public final class Redaction {
          String name = entry.getKey();
          Object value = entry.getValue();
          Object print;
-         if(notSecret.contains(name)) {
-            print = value;
-         }
-         else if(notification && MSG_PARAMS.equals(name)) {
+         if(notification && MSG_PARAMS.equals(name)) {
             print = maskValues(value);
          }
          else {
-            print = forLog(name, value, 0);
+            print = forLog(name, value, notSecret, 0);
          }
          printed = put(printed, attributes, index++, name, print, value);
       }
@@ -218,14 +239,23 @@ public final class Redaction {
       return masked;
    }
 
-   private static Object forLog(String name, Object value, int depth) {
-      if(isSecretName(name)) {
+   /**
+    * {@code value} as it should print under {@code name}. {@code notSecret} holds the names that the
+    * message type, or an attribute this one is inside, says aren't secret; what is nested below an
+    * allowed name is still checked.
+    */
+   private static Object forLog(String name, Object value, Set<String> notSecret, int depth) {
+      if(!notSecret.contains(name) && isSecretName(name)) {
          return mask(value);
       }
-      return nestedForLog(value, depth + 1);
+      Set<String> inside = NOT_SECRET_INSIDE.get(name);
+      if(inside != null) {
+         notSecret = notSecret.isEmpty() ? inside : Sets.union(notSecret, inside);
+      }
+      return nestedForLog(value, notSecret, depth + 1);
    }
 
-   private static Object nestedForLog(Object value, int depth) {
+   private static Object nestedForLog(Object value, Set<String> notSecret, int depth) {
       if(!(value instanceof Map) && !(value instanceof Collection)) {
          return value;
       }
@@ -237,7 +267,7 @@ public final class Redaction {
          Map<Object, Object> printed = null;
          int index = 0;
          for(Map.Entry<?, ?> entry : map.entrySet()) {
-            Object print = forLog(String.valueOf(entry.getKey()), entry.getValue(), depth);
+            Object print = forLog(String.valueOf(entry.getKey()), entry.getValue(), notSecret, depth);
             printed = put(printed, map, index++, entry.getKey(), print, entry.getValue());
          }
          return printed != null ? printed : value;
@@ -246,7 +276,7 @@ public final class Redaction {
       List<Object> printed = null;
       int index = 0;
       for(Object element : elements) {
-         Object print = nestedForLog(element, depth + 1);
+         Object print = nestedForLog(element, notSecret, depth + 1);
          if(printed == null && print != element) {
             printed = new ArrayList<>(elements.size());
             for(Object earlier : elements) {
