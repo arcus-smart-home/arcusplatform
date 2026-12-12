@@ -1451,6 +1451,22 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertStartPairingRequestSent(hub.getAddress(), popRequest());
    }
 
+   @Test
+   public void testHubReconnectsAreCountedOnlyWhileARequestIsPending() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+
+      // handled when it comes, so not counted, which would save the subsystem for nothing
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertEquals(0, PairingUtils.hubReconnects(context));
+
+      // left to the answer of the request on its way
+      search();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertEquals(1, PairingUtils.hubReconnects(context));
+   }
+
    //////////
    // An older request's answer arriving after a newer request was sent
    //////////
