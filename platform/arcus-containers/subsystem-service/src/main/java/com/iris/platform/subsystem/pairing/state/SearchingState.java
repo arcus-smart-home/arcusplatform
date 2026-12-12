@@ -206,12 +206,12 @@ public class SearchingState extends PairingState {
 		if(!hub.isPresent()) {
 			return;
 		}
-		boolean stopFirst = PairingUtils.isHubModeUnknown(context);
-		if(stopFirst) {
+		boolean modeUnknownWhenSent = PairingUtils.isHubModeUnknown(context);
+		if(modeUnknownWhenSent) {
 			stopHubPairing(context, hub.get().getAddress());
 		}
 		long timeoutMs = PairingDuration.clamp(remainingMs, "the rest of the search");
-		context.logger().info("Asking hub [{}] to pair for the [{}] ms left of the search, stopping it first [{}]", hub.get().getAddress(), timeoutMs, stopFirst);
+		context.logger().info("Asking hub [{}] to pair for the [{}] ms left of the search, stopping it first [{}]", hub.get().getAddress(), timeoutMs, modeUnknownWhenSent);
 		MessageBody request = PairingUtils.hubPairingRequest(context, timeoutMs);
 		long version = PairingUtils.setSearchingPending(context);
 		PairingUtils.setHubPairingResent(context);
@@ -224,6 +224,12 @@ public class SearchingState extends PairingState {
 				}
 				PairingStateMachine.get(context).onHubPairing();
 				PairingUtils.clearPendingPairingStateIf(context, version);
+				if(!modeUnknownWhenSent && PairingUtils.isHubModeUnknown(context)) {
+					// It came back online while this was on its way, which was left to this answer. As in
+					// startHubPairing, its mode isn't known: the answer may be from before the connection
+					// dropped, and a hub that restarted since isn't pairing.
+					PairingStateMachine.get(context).onHubReconnected();
+				}
 			}
 
 			@Override
