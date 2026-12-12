@@ -44,9 +44,11 @@ import org.slf4j.LoggerFactory;
 public class ClusterModule extends AbstractIrisModule {
    private static final Logger logger = LoggerFactory.getLogger(ClusterModule.class);
 
-   // Not null: a switch on a null String throws before reaching its default.
+   // Where each instance claims its member id: zookeeper, which the deployment
+   // runs, or cassandra. Not null: a switch on a null String throws before
+   // reaching its default.
    @Inject(optional = true) @Named("cluster.service.dao")
-   private String clusterServiceDao = "default";
+   private String clusterServiceDao = "zookeeper";
 
    @Override
    protected void configure() {
@@ -55,15 +57,22 @@ public class ClusterModule extends AbstractIrisModule {
       bind(ClusterService.class).asEagerSingleton();
 
       switch (clusterServiceDao) {
-         default:
-            logger.warn("unknown cluster dao {}: using default instead", clusterServiceDao);
-            // fall through
-         case "default":
-         case "cassandra":
-            bind(ClusterServiceDao.class).to(CassandraClusterServiceDao.class);
-            break;
          case "zookeeper":
             logger.info("using zookeeper for cluster registration");
+            bind(ClusterServiceDao.class).to(ZookeeperClusterServiceDao.class);
+            break;
+         case "cassandra":
+            logger.info("using cassandra for cluster registration");
+            bind(ClusterServiceDao.class).to(CassandraClusterServiceDao.class);
+            break;
+         default:
+            // Any other value used to mean Cassandra, the old default. The two
+            // backends don't see each other's claims, so an instance on a
+            // backend nobody chose can take a member id another instance
+            // holds and consume the same partitions. Stop startup instead.
+            // Binding one keeps the error from being buried under a missing
+            // binding.
+            addError("cluster.service.dao is '%s': set it to zookeeper or cassandra", clusterServiceDao);
             bind(ClusterServiceDao.class).to(ZookeeperClusterServiceDao.class);
             break;
       }

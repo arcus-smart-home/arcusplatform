@@ -32,6 +32,11 @@ dependencies {
    implementation libraries.opencsv
    implementation libraries.webauthn
    implementation libraries.httpClient5
+   // Fixed versions for webauthn's version ranges (see gradle/dependencies.gradle)
+   runtimeOnly libraries.upokecenterCbor
+   runtimeOnly libraries.jacksonDataformatCbor
+   runtimeOnly libraries.jacksonDatatypeJdk8
+   runtimeOnly libraries.jacksonDatatypeJsr310
 
    testImplementation project(':platform:arcus-test')
    testImplementation libraries.httpClient

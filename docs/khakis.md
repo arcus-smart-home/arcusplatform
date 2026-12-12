@@ -18,10 +18,10 @@ Khakis provides Dockerized infrastructure services (ZooKeeper, Kafka, Cassandra)
 ./gradlew :khakis:stopPlatform
 ```
 
-Anything that runs on the host rather than in a linked container, including the schema step of `startPlatform`, reaches the infrastructure by its default host names: Cassandra at `cassandra.eyeris`, Kafka at `kafka.eyeris` (also the address the broker advertises) and `kafkaops.eyeris`. Point them at the published ports with an `/etc/hosts` entry:
+Anything that runs on the host rather than in a linked container, including the schema step of `startPlatform`, reaches the infrastructure by its default host names: Cassandra at `cassandra.eyeris`, Kafka at `kafka.eyeris` (also the address the broker advertises) and `kafkaops.eyeris`, and ZooKeeper, where the services claim their cluster membership, at `zookeeper.eyeris:2181`. Point them at the published ports with an `/etc/hosts` entry:
 
 ```
-127.0.0.1 cassandra.eyeris kafka.eyeris kafkaops.eyeris
+127.0.0.1 cassandra.eyeris kafka.eyeris kafkaops.eyeris zookeeper.eyeris
 ```
 
 The schema step also needs the keys one of its changesets re-encrypts stored secrets with, and stops at that changeset without them. Set `IRIS_AES_SECRET`, `IRIS_AES_IV` and `QUESTIONS_AES_SECRET` in the environment, with the values the platform services will use.
