@@ -148,6 +148,14 @@ ext.libraries << [
 		webauthn: "com.yubico:webauthn-server-core:2.10.1",
 		// webauthn-server-core asks for httpclient5 [5.0.0,6), which otherwise resolves to a prerelease
 		httpClient5: "org.apache.httpcomponents.client5:httpclient5:5.6.5",
+		// webauthn-server-core also asks for cbor [4.5.1,5) and for these Jackson
+		// modules at [2.13.2.1,3). Nothing else fixes their versions, so Gradle
+		// fetches maven-metadata.xml from Maven Central to pick one, and CI fails
+		// when that answers 429. Keep the Jackson ones on jacksonCore's version.
+		upokecenterCbor: "com.upokecenter:cbor:4.5.6",
+		jacksonDataformatCbor: "com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:2.23.0",
+		jacksonDatatypeJdk8: "com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.23.0",
+		jacksonDatatypeJsr310: "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.23.0",
 		google_guava_testlib: "com.google.guava:guava-testlib:33.8.0-jre",
 		gson: "com.google.code.gson:gson:2.15.0",
 		commons_lang: "org.apache.commons:commons-lang3:3.22.0",
