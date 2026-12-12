@@ -458,18 +458,21 @@ public class ZBOtaServiceTest {
       queryNextImage(device);
       waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
 
+      progress.clear();
+
       // The old server is cancelled when the new update is asked for, not
       // when its image arrives
       ota.startFirmwareUpdate(IEEE, server.url(), null);
       assertNull(serverOn(device));
-      waitFor(() -> progress.contains(ZigBeeOtaServerStatus.OTA_CANCELLED));
+      assertEquals(ZigBeeOtaServerStatus.OTA_CANCELLED, first.getServerStatus());
 
-      progress.clear();
       runQueued();
       assertNotNull(serverOn(device));
       assertNotSame(first, serverOn(device));
-      // Once from the library and once from the service
+      // Once from the library and once from the service, and nothing from
+      // the old server, whose update was replaced, not failed
       waitFor(() -> progress.size() >= 2);
+      Thread.sleep(100);
       assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_WAITING, ZigBeeOtaServerStatus.OTA_WAITING), progress);
    }
 
