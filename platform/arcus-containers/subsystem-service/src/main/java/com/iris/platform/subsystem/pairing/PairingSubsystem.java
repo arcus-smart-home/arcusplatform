@@ -134,6 +134,7 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 			if(HubCapability.STATE_DOWN.equals(previous)) {
 				// A hub reports its mode when it connects, so this is a hub that came back online still
 				// pairing or unpairing. Whatever asked for that may have ended while it was offline.
+				PairingUtils.countHubReconnect(context);
 				PairingStateMachine.get(context).onHubReconnected();
 			}
 			else if(HubCapability.STATE_UNPAIRING.equals(state)) {
@@ -149,6 +150,7 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 				// online that it had timed out, and that hub may still be in a pairing mode it doesn't
 				// report again. So its mode is taken as unknown.
 				PairingUtils.setHubModeUnknown(context);
+				PairingUtils.countHubReconnect(context);
 				PairingStateMachine.get(context).onHubReconnected();
 			}
 			else if(HubCapability.STATE_PAIRING.equals(previous) || HubCapability.STATE_UNPAIRING.equals(previous)) {

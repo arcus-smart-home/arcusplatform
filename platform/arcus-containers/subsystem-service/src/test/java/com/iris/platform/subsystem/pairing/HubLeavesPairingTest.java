@@ -1271,6 +1271,59 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
+   // The hub coming back again while a request sent after it came back is on its way
+   //////////
+
+   @Test
+   public void testSecondReconnectWhileARenewalIsPendingIsLookedAtOnceAnswered() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      // stopped and asked for the rest, with its mode unknown
+      assertStopPairingRequestSent(hub.getAddress());
+      SendAndExpect renewal = popRequest();
+      assertTrue(PairingUtils.isHubModeUnknown(context));
+
+      clearRequests();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      long remaining = remainingMs();
+      renewal.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+
+      // the answer may be from before the second drop
+      assertSearchingHubNotFound(productAddress);
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
+   @Test
+   public void testSecondReconnectWhileASearchFromTheStepsIsPendingIsLookedAtOnceAnswered() throws Exception {
+      expectLoadProductAndReturn(productZigbee()).anyTimes();
+      expectCurrentProductAndReturn(productZigbee()).anyTimes();
+      replay();
+      Model hub = stagePairingStepsHub();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      search(productAddress, ImmutableMap.of());
+      assertStopPairingRequestSent(hub.getAddress());
+      SendAndExpect request = popRequest();
+
+      clearRequests();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertNoRequests();
+
+      request.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+
+      assertSearchingHubNotFound(productAddress);
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStartPairingRequestSent(hub.getAddress(), popRequest());
+   }
+
+   //////////
    // An older request's answer arriving after a newer request was sent
    //////////
 

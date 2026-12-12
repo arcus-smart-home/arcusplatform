@@ -109,6 +109,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		Model hub = assertHubExistAndNotOffline(context);
 		
 		boolean modeUnknownWhenSent = PairingUtils.isHubModeUnknown(context);
+		long reconnectsWhenSent = PairingUtils.hubReconnects(context);
 		if(HubModel.isStateUNPAIRING(hub)) {
 			stopHubUnpairing(context, hub.getAddress());
 		}
@@ -152,8 +153,9 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 					PairingStateMachine.get( context ).onHubPairing(version);
 					context.sendResponse(request, generateSuccessResponse.apply(context));
 					PairingUtils.clearPendingPairingStateIf(context, version);
-					if(!modeUnknownWhenSent && PairingUtils.isHubModeUnknown(context)) {
-						// it came back online while this was on its way, so it may have kept an older window
+					if(PairingUtils.hubReconnects(context) != reconnectsWhenSent) {
+						// It came back online while this was on its way, which was left to this answer. The answer
+						// may be from before its connection dropped, so it may have kept an older window.
 						PairingStateMachine.get( context ).onHubReconnected();
 					}
 				}
