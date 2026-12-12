@@ -1220,6 +1220,55 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
+   // An older request's answer arriving after a newer request was sent
+   //////////
+
+   @Test
+   public void testOlderSearchAnsweredDoesNotHideTheNewerOnesRefusal() throws Exception {
+      Model hub = stageSearchFromTheSteps();
+      search(productAddress, ImmutableMap.of());
+      SendAndExpect first = popRequest();
+      search(productAddress, ImmutableMap.of());
+      SendAndExpect second = popRequest();
+
+      first.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+      // the newer one's answer is still to come
+      assertTrue(PairingUtils.getHubPairingInfo(context).isPresent());
+
+      second.getAction().onResponse(context, errorFromHub(hub));
+      assertEquals(ErrorEvent.MESSAGE_TYPE, responses.getValues().get(responses.getValues().size() - 1).getMessageType());
+      assertTrue(PairingUtils.isHubPairingResent(context));
+
+      // so the hub isn't asked again when its window closes
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertIdle();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testOlderStartPairingAnsweredFromIdleLeavesItToTheNewerSearch() throws Exception {
+      Model hub = addModel(ModelFixtures.createHubAttributes());
+      expectLoadProductAndReturn(productZigbee()).anyTimes();
+      expectCurrentProductAndReturn(productZigbee()).anyTimes();
+      replay();
+      start();
+      startPairing();
+      SendAndExpect first = popRequest();
+      search(productAddress, ImmutableMap.of());
+      SendAndExpect second = popRequest();
+
+      first.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertIdlePendingSearching();
+
+      second.getAction().onResponse(context, errorFromHub(hub));
+
+      // as for any refused request from Idle, the hub is stopped
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+   }
+
+   //////////
    // Helpers
    //////////
 

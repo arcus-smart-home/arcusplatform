@@ -149,7 +149,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 					return;
 				}
 				try {
-					PairingStateMachine.get( context ).onHubPairing();
+					PairingStateMachine.get( context ).onHubPairing(version);
 					context.sendResponse(request, generateSuccessResponse.apply(context));
 					PairingUtils.clearPendingPairingStateIf(context, version);
 					if(!modeUnknownWhenSent && PairingUtils.isHubModeUnknown(context)) {
@@ -223,7 +223,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 					// a hub already unpairing keeps for this. A refusal leaves that window theirs.
 					PairingUtils.clearHubUnpairingForOther(context);
 					context.model().setPairingMode(PairingSubsystemCapability.PAIRINGMODE_HUB_UNPAIRING);
-					PairingStateMachine.get( context ).onHubUnpairing();
+					PairingStateMachine.get( context ).onHubUnpairing(version);
 					context.sendResponse(request, generateSuccessResponse.apply(context));
 					PairingUtils.clearPendingPairingStateIf(context, version);
 				}
@@ -478,7 +478,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		return name();
 	}
 	
-	public String onHubPairing(SubsystemContext<PairingSubsystemModel> context) {
+	public String onHubPairing(SubsystemContext<PairingSubsystemModel> context, long version) {
 		context.logger().debug("Hub is now in pairing mode");
 		Optional<HubPairingInfo> infoRef = PairingUtils.getHubPairingInfo(context);
 		if(!infoRef.isPresent()) {
@@ -487,6 +487,11 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		}
 		
 		HubPairingInfo info = infoRef.get();
+		if(info.getVersion() != version) {
+			// as for a failure, only the latest request's answer counts, and the newer one's is still to come
+			context.logger().debug("Ignoring hub pairing mode change because it answers an older request than the pending one");
+			return name();
+		}
 		if(info.getPending() == PairingStateName.FactoryResetSteps) {
 			context.logger().debug("Ignoring hub pairing mode change because an unpairing change is currently requested");
 			return name();
@@ -498,7 +503,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		return info.getPending().name();
 	}
 	
-	public String onHubUnpairing(SubsystemContext<PairingSubsystemModel> context) {
+	public String onHubUnpairing(SubsystemContext<PairingSubsystemModel> context, long version) {
 		context.logger().debug("Hub is now in unpairing mode");
 		Optional<HubPairingInfo> infoRef = PairingUtils.getHubPairingInfo(context);
 		if(!infoRef.isPresent()) {
@@ -507,6 +512,10 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		}
 		
 		HubPairingInfo info = infoRef.get();
+		if(info.getVersion() != version) {
+			context.logger().debug("Ignoring hub unpairing mode change because it answers an older request than the pending one");
+			return name();
+		}
 		if(info.getPending() != PairingStateName.FactoryResetSteps) {
 			context.logger().debug("Ignoring hub unpairing mode change because a pairing change is currently requested");
 			return name();
