@@ -71,7 +71,6 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    private final PreparedStatement removeGrant;
    private final PreparedStatement removeGrantFromPlace;
    private final PreparedStatement removeForPlace;
-   private final PreparedStatement removeForEntity;
 
    @Inject
    public AuthorizationGrantDAOImpl(CqlSession session) {
@@ -83,7 +82,6 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
       removeGrant = prepareRemoveGrant();
       removeGrantFromPlace = prepareRemoveGrantFromPlace();
       removeForPlace = prepareRemoveGrantForPlace();
-      removeForEntity = prepareRemoveGrantForEntity();
    }
 
    @Override
@@ -156,14 +154,19 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    @Override
    public void removeGrantsForEntity(UUID entityId) {
       try(Context ctxt = removeGrantsForEntityTimer.time()) {
+         // Row by row, for the grants read here, in both tables.  Deleting the whole partition would
+         // also take a grant written since the read out of authorization_grant, but leave its row in
+         // authorization_grant_by_place: a grant the place sees and the person doesn't.  This way a
+         // grant written since the read is left whole in both tables.
          List<AuthorizationGrant> grants = findForEntity(entityId);
-         Statement<?> statement = deleteFrom("authorization_grant_by_place")
-               .whereColumn("placeId").in(grants.stream().map(g -> literal(g.getPlaceId())).collect(Collectors.toList()))
-               .whereColumn("entityId").isEqualTo(literal(entityId))
-               .build();
+         if(grants.isEmpty()) {
+            return;
+         }
          BatchStatementBuilder batch = BatchStatement.builder(DefaultBatchType.LOGGED);
-         batch.addStatement((BatchableStatement<?>) statement);
-         batch.addStatement((BatchableStatement<?>) removeForEntity.bind(entityId));
+         for(AuthorizationGrant grant : grants) {
+            batch.addStatement(removeGrant.bind(entityId, grant.getPlaceId()));
+            batch.addStatement(removeGrantFromPlace.bind(entityId, grant.getPlaceId()));
+         }
          session.execute(batch.build());
       }
    }
@@ -172,6 +175,11 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    public void removeForPlace(UUID placeId) {
       try(Context ctxt = removeForPlaceTimer.time()) {
          List<AuthorizationGrant> grants = findForPlace(placeId);
+         if(grants.isEmpty()) {
+            // driver 4 renders an empty IN as "IN" with no list, which Cassandra rejects
+            session.execute(removeForPlace.bind(placeId));
+            return;
+         }
          Statement<?> statement = deleteFrom(AUTHORIZATION_GRANT_TABLE)
                .whereColumn(Cols.ENTITY_ID).in(grants.stream().map(g -> literal(g.getEntityId())).collect(Collectors.toList()))
                .whereColumn(Cols.PLACE_ID).isEqualTo(literal(placeId))
@@ -240,12 +248,6 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    private PreparedStatement prepareRemoveGrantForPlace() {
    	return CassandraQueryBuilder.delete(AUTHORIZATION_GRANT_BY_PLACE_TABLE)
    					.addWhereColumnEquals(Cols.PLACE_ID)
-   					.prepare(session);
-   }
-
-   private PreparedStatement prepareRemoveGrantForEntity() {
-   	return CassandraQueryBuilder.delete(AUTHORIZATION_GRANT_TABLE)
-   					.addWhereColumnEquals(Cols.ENTITY_ID)
    					.prepare(session);
    }
 

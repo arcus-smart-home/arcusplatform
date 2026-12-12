@@ -34,6 +34,7 @@ import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Person;
+import com.iris.platform.services.PersonGrantSweep;
 import com.iris.population.PlacePopulationCacheManager;
 import com.iris.security.authz.AuthorizationGrant;
 
@@ -69,8 +70,10 @@ public class DeleteLoginHandler implements ContextualRequestMessageHandler<Perso
       List<AuthorizationGrant> grants = authGrantDao.findForEntity(context.getId());
       validate(context, grants, msg.getActor());
       preferencesDao.deleteForPerson(context.getId());
-      authGrantDao.removeGrantsForEntity(context.getId());
       personDao.delete(context);
+      // after the delete, as PersonDeleter does, so the sweep also takes a grant written since the read above.
+      // A failed sweep doesn't fail the request: it is logged and counted, and the events still go out.
+      PersonGrantSweep.afterPersonDeleted(authGrantDao, context.getId());
       emitDeleted(context, grants);
       return PersonCapability.DeleteLoginResponse.instance();
    }
