@@ -179,12 +179,21 @@ public class SearchingState extends PairingState {
 		// client was told it failed. Marked, so that neither the hub leaving its window later nor the end of
 		// an S2 PIN wait that holds off the NORMAL below asks it again.
 		PairingUtils.setHubPairingResent(context);
+		if(isHubInOthersUnpairing(context)) {
+			// Someone else's unpairing is left alone, and its end, a change to NORMAL, ends the search. A pairing
+			// request that got no answer may still reach the hub after that, when nothing would stop it, so it
+			// is stopped now. An unpairing hub drops the STOP.
+			if(!asksForUnpairing(request)) {
+				stopHubPairing(context, PairingUtils.getHubModel(context).get().getAddress());
+			}
+			return name();
+		}
 		if(!isHubOutOfPairing(context)) {
 			return name();
 		}
 		// A NORMAL or the subsystem's own UNPAIRING that came while the request was pending was left to its
 		// answer, and there won't be one. An unpairing hub is stopped by Idle, and so is what the request
-		// asked for. Someone else's unpairing is left alone, and its end, a change to NORMAL, ends the search.
+		// asked for.
 		String next = hubNotPairing(context, false);
 		if(!name().equals(next)) {
 			stopFailedRequest(context, request);

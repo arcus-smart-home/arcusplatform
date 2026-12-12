@@ -1376,6 +1376,28 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertEquals(0, requestsSent(UnpairingRequestRequest.NAME, UnpairingRequestRequest.ACTIONTYPE_STOP_UNPAIRING));
    }
 
+   @Test
+   public void testSearchNeverAnsweredDuringADeviceRemovalIsStopped() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      search();
+      popRequest();
+      // a device removal starts while the Search is on its way
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      pendingExpires();
+
+      // the search waits for the removal to end, but the START_PAIRING may reach the hub after that
+      assertPairingState(PairingStateName.Searching);
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+
+      clearRequests();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
    //////////
    // The hub coming back again while a request sent after it came back is on its way
    //////////
