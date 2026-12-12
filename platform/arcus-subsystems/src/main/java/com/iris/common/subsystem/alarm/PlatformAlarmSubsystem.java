@@ -663,20 +663,27 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			// currently only security supports prealert
 			Date entranceDelay = context.getVariable(SecurityAlarm.NAME + ":" + AlarmCapability.ALERTSTATE_PREALERT).as(Date.class);
 			if(entranceDelay != null) {
+				List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
 				try {
-					List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
 					incident = incidentService.addPreAlert(context, alert, entranceDelay, AlarmUtil.eventsToTriggers(triggers, 0));
-					if(incident != null) {
-						context.model().setCurrentIncident(incident.getRepresentation());
-						TriggerInfo info = getTriggerInfo(context);
-						incidentService.updateIncidentHistory(context, AlarmUtil.eventsToTriggers(triggers, info.getPreAlertIndex(alert)));
-						info.setPreAlertIndex(alert, triggers.size());
-						setTriggerInfo(context, info);
-					}
 				}
 				catch(Exception e) {
 					// keep the countdown going, the incident is created if the alarm goes off
 					context.logger().error("Unable to create the pre-alert incident for alarm [{}] at place [{}]", alert, context.getPlaceId(), e);
+				}
+				if(incident != null) {
+					context.model().setCurrentIncident(incident.getRepresentation());
+					TriggerInfo info = getTriggerInfo(context);
+					try {
+						incidentService.updateIncidentHistory(context, AlarmUtil.eventsToTriggers(triggers, info.getPreAlertIndex(alert)));
+					}
+					catch(Exception e) {
+						context.logger().error("Unable to add the triggers for alarm [{}] to the history of incident [{}] at place [{}]", alert, incident, context.getPlaceId(), e);
+					}
+					// set even if that failed: the incident exists, and without the index later
+					// triggers during the entry delay would not be recorded on it
+					info.setPreAlertIndex(alert, triggers.size());
+					setTriggerInfo(context, info);
 				}
 			}
 		}
