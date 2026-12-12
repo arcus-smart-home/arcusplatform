@@ -16,6 +16,7 @@
 package com.iris.notification.dispatch;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
@@ -50,8 +51,13 @@ import ch.qos.logback.core.read.ListAppender;
  * A phone call that will never be placed is logged at ERROR and counted, whichever way it ends.
  */
 public class IvrFinalFailureTest {
+   private static final String DISPATCH_EXCEPTIONS = "dispatch.ivr.dispatchexception";
+
    private final Logger logger = (Logger) LoggerFactory.getLogger(IvrFinalFailure.class);
    private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
+   private final Logger priorityLogger = (Logger) LoggerFactory.getLogger(PriorityDispatchStrategy.class);
+   private final Logger methodLogger = (Logger) LoggerFactory.getLogger(MethodDispatchStrategy.class);
+   private final ListAppender<ILoggingEvent> strategyLogged = new ListAppender<>();
    private final List<Notification> retried = new CopyOnWriteArrayList<>();
    private final RetryProcessor retries = new RetryProcessor() {
       @Override
@@ -66,20 +72,27 @@ public class IvrFinalFailureTest {
    private NotificationAuditor audit;
    private long failures;
    private long criticalFailures;
+   private long dispatchExceptions;
 
    @Before
    public void setUp() {
       logged.start();
       logger.addAppender(logged);
+      strategyLogged.start();
+      priorityLogger.addAppender(strategyLogged);
+      methodLogger.addAppender(strategyLogged);
       audit = EasyMock.createNiceMock(NotificationAuditor.class);
       EasyMock.replay(audit);
       failures = counter(IvrFinalFailure.COUNTER);
       criticalFailures = counter(IvrFinalFailure.CRITICAL_COUNTER);
+      dispatchExceptions = counter(DISPATCH_EXCEPTIONS);
    }
 
    @After
    public void tearDown() {
       logger.detachAppender(logged);
+      priorityLogger.detachAppender(strategyLogged);
+      methodLogger.detachAppender(strategyLogged);
    }
 
    private static long counter(String name) {
@@ -96,6 +109,15 @@ public class IvrFinalFailureTest {
       assertEquals(criticalFailures + newCriticalFailures, counter(IvrFinalFailure.CRITICAL_COUNTER));
       List<ILoggingEvent> errors = logged.list.stream().filter(e -> e.getLevel() == Level.ERROR).collect(Collectors.toList());
       assertEquals(String.valueOf(logged.list), newFailures, errors.size());
+   }
+
+   // the provider has already logged an unclear call at ERROR, so the strategy only notes it, and it is not a
+   // failed dispatch
+   private void assertNotedAtWarnOnly() {
+      assertEquals(dispatchExceptions, counter(DISPATCH_EXCEPTIONS));
+      assertEquals(String.valueOf(strategyLogged.list), 1, strategyLogged.list.size());
+      assertEquals(Level.WARN, strategyLogged.list.get(0).getLevel());
+      assertNull("no stack trace", strategyLogged.list.get(0).getThrowableProxy());
    }
 
    private CriticalPriorityDispatchStrategy critical(NotificationProvider provider) {
@@ -185,6 +207,7 @@ public class IvrFinalFailureTest {
             .dispatch(call(NotificationPriority.HIGH));
 
       assertRecorded(0, 0);
+      assertNotedAtWarnOnly();
       assertEquals(1, retried.size());
       assertEquals(NotificationMethod.PUSH, retried.get(0).getMethod());
    }
@@ -202,6 +225,7 @@ public class IvrFinalFailureTest {
 
       assertEquals(0, retried.size());
       assertRecorded(0, 0);
+      assertNotedAtWarnOnly();
       EasyMock.verify(sentOnly);
    }
 
