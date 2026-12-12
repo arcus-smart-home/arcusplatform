@@ -248,7 +248,7 @@ public class SearchingState extends PairingState {
 					onError(context, new ErrorEventException(response.getValue()));
 					return;
 				}
-				PairingStateMachine.get(context).onHubPairing();
+				PairingStateMachine.get(context).onHubPairing(version);
 				PairingUtils.clearPendingPairingStateIf(context, version);
 				if(!modeUnknownWhenSent && PairingUtils.isHubModeUnknown(context)) {
 					// It came back online while this was on its way, which was left to this answer. As in

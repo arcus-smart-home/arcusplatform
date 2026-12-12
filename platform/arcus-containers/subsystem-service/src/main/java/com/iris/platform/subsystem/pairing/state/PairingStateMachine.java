@@ -99,19 +99,21 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	}
 
 	/**
-	 * Invoked when the hub enters pairing mode *via* request from the PairingSubsystem.
+	 * Invoked when the hub enters pairing mode *via* request from the PairingSubsystem, with the
+	 * version of the pending change that request set.
 	 * This will not be used for generic pairing / unpairing changes from legacy systems.
 	 */
-	public void onHubPairing() {
-		transition(current().onHubPairing(context()));
+	public void onHubPairing(long version) {
+		transition(current().onHubPairing(context(), version));
 	}
 	
 	/**
-	 * Invoked when the hub enters unpairing mode *via* request from the PairingSubsystem.
+	 * Invoked when the hub enters unpairing mode *via* request from the PairingSubsystem, with the
+	 * version of the pending change that request set.
 	 * This will not be used for generic pairing / unpairing changes from legacy systems.
 	 */
-	public void onHubUnpairing() {
-		transition(current().onHubUnpairing(context()));
+	public void onHubUnpairing(long version) {
+		transition(current().onHubUnpairing(context(), version));
 	}
 	
 	/**
