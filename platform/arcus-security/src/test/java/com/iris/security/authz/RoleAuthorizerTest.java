@@ -33,6 +33,7 @@ import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
@@ -85,6 +86,32 @@ public class RoleAuthorizerTest {
       PlatformMessage message = request(NotificationCapability.NotifyRequest.NAME, ImmutableMap.of(), Address.platformService(NotificationCapability.NAMESPACE));
       assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
       assertDenied("supportrequest", message, "activePlace=" + placeId, "requestedPlace=null");
+   }
+
+   @Test
+   public void testDeviceFirmwareUpdateDenied() {
+      metrics.onUnauthorizedFirmwareUpdate();
+      EasyMock.replay(metrics);
+
+      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME, firmwareUpdate(), Address.platformDriverAddress(UUID.randomUUID()));
+      assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
+      assertDenied("firmwareupdate", message, "activePlace=" + placeId);
+      // the URL is the client's, so it stays out of the log
+      assertFalse(appender.list.get(0).getFormattedMessage().contains("example.com"));
+   }
+
+   @Test
+   public void testInstancedDeviceFirmwareUpdateDenied() {
+      metrics.onUnauthorizedFirmwareUpdate();
+      EasyMock.replay(metrics);
+
+      PlatformMessage message = request(DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x", firmwareUpdate(), Address.platformDriverAddress(UUID.randomUUID()));
+      assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
+      assertDenied("firmwareupdate", message, "activePlace=" + placeId);
+   }
+
+   private static Map<String, Object> firmwareUpdate() {
+      return DeviceOtaCapability.FirmwareUpdateRequest.builder().withUrl("https://example.com/firmware.ota").build().getAttributes();
    }
 
    @Test

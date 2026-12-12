@@ -21,6 +21,7 @@ import java.util.Map;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.iris.messages.PlatformMessage;
+import com.iris.security.authz.AuthzUtil;
 
 @Singleton
 public class PermissionExtractorRegistry {
@@ -34,7 +35,8 @@ public class PermissionExtractorRegistry {
    }
 
    public PermissionExtractor getPermissionExtractor(PlatformMessage message) {
-      PermissionExtractor extractor = extractors.get(message.getMessageType());
+      // by the named type, so base:SetAttributes:x, which a driver handles as base:SetAttributes, needs the same permissions
+      PermissionExtractor extractor = extractors.get(AuthzUtil.namedType(message.getMessageType()));
       return extractor == null ? fallbackExtractor : extractor;
    }
 }

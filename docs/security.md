@@ -74,7 +74,8 @@ Clients may only send requests. `IrisNettyMessageUtil` answers a frame with `isR
 
 Scope checks, using only the session's grants:
 
-- Certain messages (e.g., `IssueInvoiceRefundRequest`, population changes) are always denied to clients (reserved for internal support)
+- Certain messages (e.g., `IssueInvoiceRefundRequest`, population changes) are always denied to clients (reserved for internal support). So is a device firmware update (`devota:FirmwareUpdate`), counted under `bridge.authz.unauthorized.firmwareupdate`: the device installs whatever its URL serves, and only the place monitor subsystem sends one, with a URL from the firmware catalog
+- The refused and owner-only messages, and risky operations, are matched by their named type, so an instanced type such as `devota:FirmwareUpdate:x` gets the same answer. A driver handles an instanced type with the named type's handler when it has none for the instance
 - Account-mutating messages (billing, place deletion) require `accountOwner=true`, on the addressed account when the destination is an account
 - "Self" methods (add mobile device, delete login, invitations) require the message actor to match the destination
 - Place, account and mobile device destinations require a grant on that place or account, or for a mobile device to be the actor's own
@@ -85,7 +86,7 @@ Scope checks, using only the session's grants:
 
 Fine-grained Shiro permission checking:
 
-1. Extracts required permissions from the message via `PermissionExtractorRegistry`
+1. Extracts required permissions from the message via `PermissionExtractorRegistry`, chosen by the named type, so `base:SetAttributes:x` needs write permission for each attribute like `base:SetAttributes`
 2. Checks instance-specific permissions first (per-device overrides), then wildcard permissions
 
 It doesn't look at where the destination belongs, so it isn't enough by itself: a key with `*:*:*` on one place would pass for any object.
@@ -94,7 +95,7 @@ It doesn't look at where the destination belongs, so it isn't enough by itself: 
 
 | Destination | Checked by |
 |---|---|
-| Devices | `MessageHandler`; remove, force remove, lost, upgrade and history have their own handlers, which each compare the device's place |
+| Devices | `MessageHandler`; remove, force remove, lost, upgrade and history have their own handlers, which each compare the device's place. `MessageHandler` takes `devota:FirmwareUpdate` only from the place monitor subsystem of the device's place, so a scheduled command or any other relay can't send one either (`drivers.refused.firmwareupdate`). It also refuses an instanced type unless the driver declares that capability instance, since the driver would otherwise handle it as the named type, which the checks above compared exactly (`drivers.refused.instance`) |
 | Device adds (`platform:AddDeviceRequest`, `hubadv:GetDeviceInfoResponse`) | `DeviceServiceHandler.addDevice`: a client may only add mock devices, a hub only a device that names it as its hub, and both must send a place header. `DeviceService.create`: with a place header, a device already at the protocol address, a hub the request names, and the new device all have to be at that place, and the device gets the place's account |
 | Subsystems | `SubsystemExecutorResolver` |
 | Alarm incidents | Looked up by place, `ListIncidentHistoryEntriesHandler` |
@@ -138,7 +139,7 @@ Alarm and device control aren't on this list, deliberately.
 
 The mobile apps send name, phone and email together on every contact save, so `email.change` or `phone.change` refuses the whole save even if that field didn't change. The web client only sends what changed. `phone.change` also stops anyone adding or correcting a number, and the alarm call tree only lists people who have one.
 
-Whatever this setting says, the scheduler never sends these operations or anything addressed to a hub. `FireCommand` returns an error, and a timer logs a warning and moves on to the next fire time.
+Whatever this setting says, the scheduler never sends these operations, a device firmware update or anything addressed to a hub. It refuses to store a firmware update at all. `FireCommand` returns an error, and a timer logs a warning and moves on to the next fire time.
 
 ### Runtime Authorization Context
 

@@ -59,6 +59,7 @@ import com.iris.messages.service.SchedulerService.ScheduleWeeklyCommandRequest;
 import com.iris.messages.service.SchedulerService.UpdateWeeklyCommandRequest;
 import com.iris.messages.type.TimeOfDayCommand;
 import com.iris.platform.model.ModelEntity;
+import com.iris.security.authz.AuthzUtil;
 import com.iris.security.authz.RiskyOperation;
 import com.iris.platform.scheduler.SchedulerModelDao;
 import com.iris.population.PlacePopulationCacheManager;
@@ -530,10 +531,12 @@ class PlatformSchedulerCapabilityDispatcher extends BaseModelHandler implements 
 
    }
 
-   // schedules run device, rule, scene and subsystem commands, never hub methods or risky operations
+   // schedules run device, rule, scene and subsystem commands, never hub methods, risky operations
+   // or device firmware updates. A firmware update isn't stored any more; this catches older ones
    private void assertSchedulable(PlatformMessage message) {
       Address target = message.getDestination();
-      if(target.isHubAddress() || HubCapability.NAMESPACE.equals(target.getGroup()) || RiskyOperation.isRisky(message)) {
+      if(target.isHubAddress() || HubCapability.NAMESPACE.equals(target.getGroup()) || RiskyOperation.isRisky(message) ||
+            AuthzUtil.isDeviceFirmwareUpdate(message.getMessageType())) {
          throw new ErrorEventException(Errors.invalidRequest("This command can't be scheduled"));
       }
    }
