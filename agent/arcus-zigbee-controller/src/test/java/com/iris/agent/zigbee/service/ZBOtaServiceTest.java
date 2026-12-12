@@ -60,7 +60,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.junit.After;
 import org.junit.Rule;
@@ -590,6 +592,47 @@ public class ZBOtaServiceTest {
    }
 
    @Test(timeout = 30000)
+   public void anUpdateAskedForAgainWithoutANetworkStillReplacesTheServerAttached() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      AtomicReference<ZigBeeNetworkManager> nwkMgr = new AtomicReference<>(network.manager);
+      ZBOtaService ota = queuedService(nwkMgr::get);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+      progress.clear();
+
+      // The ZigBee driver is gone, so the new update fails at once
+      nwkMgr.set(null);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+
+      assertNull(serverOn(device));
+      assertEquals(ZigBeeOtaServerStatus.OTA_CANCELLED, first.getServerStatus());
+      assertTrue(queued.isEmpty());
+      // Only the new update's failure, as for any replaced server
+      Thread.sleep(100);
+      assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED), progress);
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateAskedForAgainWithoutANetworkStillDropsTheDownloadQueued() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      AtomicReference<ZigBeeNetworkManager> nwkMgr = new AtomicReference<>(untouchedNetworkManager());
+      ZBOtaService ota = queuedService(nwkMgr::get);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+
+      nwkMgr.set(null);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      assertEquals(0, server.requests());
+      assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED), progress);
+   }
+
+   @Test(timeout = 30000)
    public void anUpdateWhoseServerTheEndpointRefusesIsReportedFailed() throws Exception {
       server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
       Network network = new Network();
@@ -677,6 +720,10 @@ public class ZBOtaServiceTest {
 
    // Its downloads wait in queued until runQueued
    private ZBOtaService queuedService(ZigBeeNetworkManager nwkMgr) {
+      return queuedService(() -> nwkMgr);
+   }
+
+   private ZBOtaService queuedService(Supplier<ZigBeeNetworkManager> nwkMgr) {
       Executor byHand = queued::add;
       return service(nwkMgr, byHand, 5000, FIVE_MINUTES_MS);
    }
@@ -684,7 +731,12 @@ public class ZBOtaServiceTest {
    // Reports its progress to progress
    private ZBOtaService service(ZigBeeNetworkManager nwkMgr, Executor executor, int readTimeoutMs,
          long downloadTimeoutMs) {
-      ZBOtaService ota = new ZBOtaService(() -> nwkMgr, executor, watchdog,
+      return service(() -> nwkMgr, executor, readTimeoutMs, downloadTimeoutMs);
+   }
+
+   private ZBOtaService service(Supplier<ZigBeeNetworkManager> nwkMgr, Executor executor, int readTimeoutMs,
+         long downloadTimeoutMs) {
+      ZBOtaService ota = new ZBOtaService(nwkMgr, executor, watchdog,
             () -> new ZBOtaService.Limits(5000, readTimeoutMs, downloadTimeoutMs, MAX_BYTES));
       ota.setProgressCallback((ieeeAddr, status, percent) -> progress.add(status));
       return ota;
