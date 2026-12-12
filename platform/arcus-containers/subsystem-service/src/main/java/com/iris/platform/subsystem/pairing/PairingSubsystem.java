@@ -136,6 +136,11 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 				// pairing or unpairing. Whatever asked for that may have ended while it was offline.
 				PairingStateMachine.get(context).onHubReconnected();
 			}
+			else if(HubCapability.STATE_UNPAIRING.equals(state)) {
+				// A device removal or a client's own UnpairingRequest unpairs the hub too, and that window
+				// isn't the subsystem's to stop. Noted, for when the hub comes back online in it.
+				PairingUtils.onHubStartedUnpairing(context);
+			}
 			break;
 		case HubCapability.STATE_NORMAL:
 			if(HubCapability.STATE_DOWN.equals(previous)) {

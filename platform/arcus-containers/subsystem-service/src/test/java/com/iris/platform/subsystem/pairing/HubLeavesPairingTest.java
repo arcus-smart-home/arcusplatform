@@ -1048,6 +1048,178 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
+   // Unpairing windows someone else opened: removing a device (dev:Remove) asks the hub to unpair,
+   // and so can a client such as Oculus
+   //////////
+
+   @Test
+   public void testHubUnpairingForADeviceRemovalIsNotStoppedWhenItComesBack() throws Exception {
+      Model hub = addModel(ModelFixtures.createHubAttributes());
+      replay();
+      start();
+
+      // the removal asks the hub to unpair while the subsystem is Idle
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      assertNoRequests();
+
+      // a blip, or a hub-bridge restart, during the removal
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      // stopping it would make the removal fail; the hub's own timer ends it
+      assertPairingState(PairingStateName.Idle);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubUnpairingForADeviceRemovalAfterTheResetStepsIsNotStoppedWhenItComesBack() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      factoryReset();
+      SendAndExpect request = popRequest();
+      assertStartUnpairingRequestSent(hub.getAddress(), request);
+      // the reset's own window
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
+      assertFactoryResetZWave(productAddress);
+      assertFalse(PairingUtils.isHubUnpairingForOther(context));
+
+      // the reset steps end and stop it
+      sendTimeout();
+      commit();
+      assertIdle();
+      assertStopUnpairingRequestSent(hub.getAddress());
+      popRequest();
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      // then a device is removed, and the hub drops during the removal
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      clearRequests();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testFactoryResetDuringADeviceRemovalTakesOverTheWindow() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      // a device removal cuts off the search's window
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      assertSearchingHubNotFound(productAddress);
+
+      // the hub, already unpairing, keeps that window for the reset, and the reset steps are shown in it
+      factoryReset();
+      SendAndExpect request = popRequest();
+      assertStartUnpairingRequestSent(hub.getAddress(), request);
+      request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
+      assertFactoryResetZWave(productAddress);
+      assertFalse(PairingUtils.isHubUnpairingForOther(context));
+
+      // so a hub that comes back in it after the steps ended offline is stopped, as for any reset
+      hubState(hub, HubCapability.STATE_DOWN);
+      sendTimeout();
+      commit();
+      assertIdle();
+      clearRequests();
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertStopUnpairingRequestSent(hub.getAddress());
+   }
+
+   @Test
+   public void testFactoryResetRefusedDuringADeviceRemovalLeavesItTheirs() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      factoryReset();
+      SendAndExpect request = popRequest();
+
+      request.getAction().onResponse(context, errorFromHub(hub));
+
+      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      // nor does the refusal end the search, as the hub is still in the removal's window
+      assertSearchingHubNotFound(productAddress);
+      clearRequests();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubUnpairingForADeviceRemovalDuringASearchIsLeftToEnd() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      // a device removal cuts off the search's window, as before
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      // not stopped and restarted for the search
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      // when the removal ends the hub is asked for the rest of the search
+      long remaining = remainingMs();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
+   @Test
+   public void testSearchEndingDuringADeviceRemovalLeavesItAlone() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      stopSearching();
+
+      // going to Idle stopped it before
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testResetStepsEndingDuringADeviceRemovalLeaveItAlone() throws Exception {
+      expectLoadProductAndReturn(productZigbee()).anyTimes();
+      expectCurrentProductAndReturn(productZigbee()).anyTimes();
+      replay();
+      // a ZigBee device's reset steps, which don't unpair the hub
+      Model hub = stageFactoryResetHub();
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      sendTimeout();
+      commit();
+
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubMarkedOnlineAfterADeviceRemovalIsOnlyStoppedPairing() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      hubState(hub, HubCapability.STATE_DOWN);
+      stopSearching();
+      assertIdle();
+      assertNoRequests();
+
+      // HubRegistry's heartbeat path: the mode is unknown, but no unpairing since was the subsystem's
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   //////////
    // Helpers
    //////////
 

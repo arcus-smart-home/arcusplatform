@@ -54,7 +54,8 @@ public class FactoryResetStepsState extends PairingState {
 	@Override
 	public void onExit(SubsystemContext<PairingSubsystemModel> context) {
 		Optional<Model> hubRef = PairingUtils.getHubModel(context);
-		if(hubRef.isPresent() && HubModel.isStateUNPAIRING(hubRef.get())) {
+		// a window someone else opened, such as a device removal, is theirs to end
+		if(hubRef.isPresent() && HubModel.isStateUNPAIRING(hubRef.get()) && !PairingUtils.isHubUnpairingForOther(context)) {
 			MessageBody stopUnpairingRequest =
 					HubCapability.UnpairingRequestRequest
 						.builder()

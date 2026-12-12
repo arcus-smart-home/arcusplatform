@@ -61,6 +61,7 @@ public enum PairingUtils {
 		hubModeUnknown,
 		hubPairingResent,
 		hubPairingRequest,
+		hubUnpairingForOther,
 		;
 		
 		public LooselyTypedReference get(SubsystemContext<?> context) {
@@ -265,6 +266,41 @@ public enum PairingUtils {
 
 	public static void clearHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
 		Variable.hubModeUnknown.clear(context);
+	}
+
+	/**
+	 * Whether the latest unpairing window the hub was seen to open belongs to someone else. The pairing
+	 * subsystem isn't the only thing that unpairs the hub: removing a device (dev:Remove) sends it
+	 * hub:UnpairingRequest START_UNPAIRING, and so can a client such as Oculus. The subsystem leaves such
+	 * a window to the hub's own timer, which hub-bridge holds to PairingDuration.MAX_MS, rather than stop
+	 * it when the hub comes back online in it or when pairing ends. Kept with the other variables so that
+	 * it survives a restart: the deploy that drops hubs may restart this service too.
+	 */
+	public static boolean isHubUnpairingForOther(SubsystemContext<PairingSubsystemModel> context) {
+		return Variable.hubUnpairingForOther.isSet(context);
+	}
+
+	/**
+	 * Called when the hub starts unpairing while online. It is the subsystem's own window if a
+	 * FactoryReset asked for it, whose answer is still awaited or has moved to the reset steps in
+	 * HUB_UNPAIRING mode, and someone else's otherwise.
+	 */
+	public static void onHubStartedUnpairing(SubsystemContext<PairingSubsystemModel> context) {
+		boolean asked =
+				context.model().isPairingModeHUB_UNPAIRING() ||
+				getHubPairingInfo(context).map((info) -> info.getPending() == PairingStateName.FactoryResetSteps).orElse(false);
+		if(asked) {
+			Variable.hubUnpairingForOther.clear(context);
+		}
+		else {
+			context.logger().debug("Hub started unpairing for something other than the pairing subsystem, leaving that window to the hub");
+			Variable.hubUnpairingForOther.set(context);
+		}
+	}
+
+	/** Called when the hub accepts the subsystem's FactoryReset, which makes its unpairing window the subsystem's. */
+	public static void clearHubUnpairingForOther(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubUnpairingForOther.clear(context);
 	}
 
 	/**
