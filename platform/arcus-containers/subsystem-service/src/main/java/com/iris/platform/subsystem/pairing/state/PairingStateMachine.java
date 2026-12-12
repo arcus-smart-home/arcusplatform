@@ -139,7 +139,7 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	public void onHubRequestExpired() {
 		Optional<HubPairingInfo> expired = PairingUtils.clearExpiredPendingPairingState(context());
 		if(expired.isPresent()) {
-			transition(current().onHubPairingFailed(context(), expired.get(), "The hub did not answer"));
+			onHubPairingFailed(expired.get(), "The hub did not answer");
 		}
 	}
 
@@ -156,6 +156,7 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	 * change the request had set, already cleared.
 	 */
 	public void onHubPairingFailed(HubPairingInfo request, String error) {
+		PairingUtils.onHubRequestFailed(context(), request);
 		transition(current().onHubPairingFailed(context(), request, error));
 	}
 	
