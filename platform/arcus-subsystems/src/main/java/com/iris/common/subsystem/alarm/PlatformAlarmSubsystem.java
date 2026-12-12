@@ -274,9 +274,16 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		} else if(info.isPreAlert(alarm)) {
 			List<IncidentTrigger> triggers = AlarmUtil.eventsToTriggers(newValue, info.getPreAlertIndex(alarm));
 			if(!triggers.isEmpty()) {
-				incidentService.updateIncidentHistory(context, triggers);
-				info.setPreAlertIndex(alarm, newValue.size());
-				setTriggerInfo(context, info);
+				try {
+					incidentService.updateIncidentHistory(context, triggers);
+					info.setPreAlertIndex(alarm, newValue.size());
+					setTriggerInfo(context, info);
+				}
+				catch(Exception e) {
+					// the index isn't advanced, so these triggers are written again with the next
+					// trigger during the entry delay, or when the alarm goes off
+					context.logger().error("Unable to add triggers for alarm [{}] to the history of the pre-alert incident at place [{}]", alarm, context.getPlaceId(), e);
+				}
 			}
 		}
 	}	
@@ -674,15 +681,18 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 				if(incident != null) {
 					context.model().setCurrentIncident(incident.getRepresentation());
 					TriggerInfo info = getTriggerInfo(context);
+					// marked even if the history write below fails, so later triggers during the
+					// entry delay are still recorded on the incident
+					info.setPreAlertIncident(alert);
 					try {
 						incidentService.updateIncidentHistory(context, AlarmUtil.eventsToTriggers(triggers, info.getPreAlertIndex(alert)));
+						info.setPreAlertIndex(alert, triggers.size());
 					}
 					catch(Exception e) {
+						// the index isn't advanced, so these triggers are written again with the next
+						// trigger during the entry delay, or when the alarm goes off
 						context.logger().error("Unable to add the triggers for alarm [{}] to the history of incident [{}] at place [{}]", alert, incident, context.getPlaceId(), e);
 					}
-					// set even if that failed: the incident exists, and without the index later
-					// triggers during the entry delay would not be recorded on it
-					info.setPreAlertIndex(alert, triggers.size());
 					setTriggerInfo(context, info);
 				}
 			}
@@ -859,13 +869,33 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		private int panic = 0;
 		private int water = 0;
 		private int securityPreAlert = 0;
+		// the pre-alert incident exists; securityPreAlert only counts the triggers written to its
+		// history, which stays 0 if writing the first ones failed. Saved and reset with the rest of
+		// this, so a new incident or a completed one starts without it
+		private boolean securityPreAlertIncident = false;
 		
 		public boolean isSignalled(String alarmType) {
 			return getIndex(alarmType) > 0;
 		}
 
 		public boolean isPreAlert(String alarmType) {
-			return getPreAlertIndex(alarmType) > 0;
+			switch(alarmType) {
+			case AlarmSubsystemCapability.ACTIVEALERTS_SECURITY:
+				// the index check covers trigger info saved before the flag existed
+				return securityPreAlertIncident || securityPreAlert > 0;
+			default:
+				return false;
+			}
+		}
+
+		public void setPreAlertIncident(String alarmType) {
+			switch(alarmType) {
+			case AlarmSubsystemCapability.ACTIVEALERTS_SECURITY:
+				securityPreAlertIncident = true;
+				break;
+			default:
+				break;
+			}
 		}
 
 		public int getPreAlertIndex(String alarmType) {
