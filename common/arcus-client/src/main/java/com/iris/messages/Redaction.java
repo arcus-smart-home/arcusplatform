@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -125,6 +126,9 @@ public final class Redaction {
 
    // 4 bytes of SHA-256: enough to tell the sessions in a log apart, far too few to recover the id
    private static final int FINGERPRINT_BYTES = 4;
+   private static final Pattern UUID_DASHED =
+         Pattern.compile("\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
+   private static final Pattern UUID_UNDASHED = Pattern.compile("\\p{XDigit}{32}");
 
    private Redaction() {
    }
@@ -167,9 +171,10 @@ public final class Redaction {
 
    /**
     * A short label for a session id, so that log lines about one session can be matched without
-    * printing the id: the first 8 hex digits of its SHA-256, or null for null. It can't be turned back
-    * into the id, but only because a session id is random: don't use it for a value that can be guessed,
-    * such as a password or a PIN.
+    * printing the id: the first 8 hex digits of its SHA-256, or null for null. A UUID is hashed in its
+    * stored form, lower case with dashes, since the session DAO also accepts it in upper case or without
+    * dashes. It can't be turned back into the id, but only because a session id is random: don't use it
+    * for a value that can be guessed, such as a password or a PIN.
     */
    public static String fingerprint(String sessionId) {
       if(sessionId == null) {
@@ -177,7 +182,7 @@ public final class Redaction {
       }
       byte[] digest;
       try {
-         digest = MessageDigest.getInstance("SHA-256").digest(sessionId.getBytes(StandardCharsets.UTF_8));
+         digest = MessageDigest.getInstance("SHA-256").digest(normalizeUuid(sessionId).getBytes(StandardCharsets.UTF_8));
       }
       catch(NoSuchAlgorithmException e) {
          // every JVM provides SHA-256
@@ -188,6 +193,15 @@ public final class Redaction {
          sb.append(Character.forDigit((digest[i] >> 4) & 0xF, 16)).append(Character.forDigit(digest[i] & 0xF, 16));
       }
       return sb.toString();
+   }
+
+   /** A UUID, dashed or not and in either case, as lower case with dashes; anything else as it is. */
+   static String normalizeUuid(String id) {
+      if(!UUID_DASHED.matcher(id).matches() && !UUID_UNDASHED.matcher(id).matches()) {
+         return id;
+      }
+      String hex = id.replace("-", "").toLowerCase(Locale.ROOT);
+      return hex.substring(0, 8) + '-' + hex.substring(8, 12) + '-' + hex.substring(12, 16) + '-' + hex.substring(16, 20) + '-' + hex.substring(20);
    }
 
    /**

@@ -204,6 +204,20 @@ public class RedactionTest {
    }
 
    @Test
+   public void testFingerprintIsTheSameForEveryFormOfAUuid() {
+      String id = "3f2a6c1e-8b7d-4e5f-9a0b-1c2d3e4f5a6b";
+      String fingerprint = Redaction.fingerprint(id);
+      assertEquals(fingerprint, Redaction.fingerprint(id.toUpperCase()));
+      assertEquals(fingerprint, Redaction.fingerprint(id.replace("-", "")));
+      assertEquals(fingerprint, Redaction.fingerprint(id.replace("-", "").toUpperCase()));
+
+      // anything else is hashed as it is
+      assertEquals("Session-ABC", Redaction.normalizeUuid("Session-ABC"));
+      assertNotEquals(Redaction.fingerprint("session-abc"), Redaction.fingerprint("Session-ABC"));
+      assertEquals("3f2a6c1e-8b7d4e5f-9a0b-1c2d3e4f5a6b", Redaction.normalizeUuid("3f2a6c1e-8b7d4e5f-9a0b-1c2d3e4f5a6b"));
+   }
+
+   @Test
    public void testMaskSecretValues() {
       Map<String, String> params = ImmutableMap.of("token", "abc123", "deviceName", "Porch", "inviteCode", "XYZ");
       assertEquals(
