@@ -25,7 +25,10 @@ import static org.junit.Assert.fail;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -35,6 +38,7 @@ import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.Test;
 
+import com.google.common.base.Ticker;
 import com.google.inject.Guice;
 import com.google.inject.name.Names;
 import com.iris.messages.model.Person;
@@ -105,7 +109,28 @@ public class TwilioSenderTest {
       return () -> { throw new ApiException(cause.getMessage(), cause); };
    }
 
+   // each request gets the next answer
+   @SafeVarargs
+   private static Supplier<Response> inTurn(Supplier<Response>... answers) {
+      Iterator<Supplier<Response>> next = Arrays.asList(answers).iterator();
+      return () -> next.next().get();
+   }
+
+   private static final class FakeTicker extends Ticker {
+      private long nanos = 0;
+
+      @Override
+      public long read() {
+         return nanos;
+      }
+
+      void advance(Duration duration) {
+         nanos += duration.toNanos();
+      }
+   }
+
    private ScriptedTransport transport;
+   private final FakeTicker ticker = new FakeTicker();
 
    private TwilioSender sender(Supplier<Response> answer) {
       return sender(answer, "https://callback.invalid");
@@ -117,7 +142,7 @@ public class TwilioSenderTest {
 
    private TwilioSender sender(Supplier<Response> answer, String callbackUrl, String from) {
       transport = new ScriptedTransport(answer);
-      TwilioSender sender = new TwilioSender("ACtest", "authtest", transport);
+      TwilioSender sender = new TwilioSender("ACtest", "authtest", transport, ticker);
       Guice.createInjector(binder -> {
          binder.bindConstant().annotatedWith(Names.named("twilio.account.from")).to(from);
          binder.bindConstant().annotatedWith(Names.named("twilio.callback.serverurl")).to(callbackUrl);
@@ -323,6 +348,47 @@ public class TwilioSenderTest {
       assertEquals("+3912345678", TwilioSender.listedForm("+3912345678"));
       assertEquals("12345", TwilioSender.listedForm("12345"));
       assertNull(TwilioSender.listedForm(null));
+   }
+
+   private static Supplier<Response> created(String sid) {
+      return respond(201, "{\"sid\": \"" + sid + "\", \"status\": \"queued\"}");
+   }
+
+   // such as a second alarm at the same place calling the same person while the first call's answer was lost
+   @Test
+   public void aCallThisServiceCreatedIsNotTakenForAnUnclearOne() throws Exception {
+      TwilioSender sender = sender(inTurn(
+            created("CA00000000000000000000000000000000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000", "Fri, 11 Dec 2026 10:00:02 +0000")));
+
+      assertEquals("CA00000000000000000000000000000000", sender.sendIVR(notification(), recipient()));
+
+      assertNull(sender.findCall(recipient(), SENT_AT, FAILED_AT));
+      assertEquals("the other call in the window", "CA00000000000000000000000000000001", sender.findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   // two unclear calls to the same person, only one of which Twilio created, must not both take it
+   @Test
+   public void aCallIsTakenForOnlyOneUnclearCall() {
+      TwilioSender sender = sender(calls("Fri, 11 Dec 2026 10:00:01 +0000"));
+
+      assertEquals("CA00000000000000000000000000000000", sender.findCall(recipient(), SENT_AT, FAILED_AT));
+      assertNull(sender.findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   @Test
+   public void knownCallsAreForgottenAfterAFewMinutes() throws Exception {
+      TwilioSender sender = sender(inTurn(
+            created("CA00000000000000000000000000000000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000")));
+      sender.sendIVR(notification(), recipient());
+
+      ticker.advance(TwilioSender.KNOWN_CALL_RETENTION.minusSeconds(1));
+      assertNull(sender.findCall(recipient(), SENT_AT, FAILED_AT));
+      ticker.advance(Duration.ofSeconds(2));
+      assertEquals("CA00000000000000000000000000000000", sender.findCall(recipient(), SENT_AT, FAILED_AT));
    }
 
    @Test

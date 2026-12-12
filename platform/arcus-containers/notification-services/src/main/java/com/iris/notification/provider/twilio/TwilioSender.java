@@ -38,6 +38,10 @@ import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.util.Timeout;
 
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
@@ -75,6 +79,14 @@ public class TwilioSender {
     */
    static final Duration CREATED_AFTER_FAILURE_LIMIT = Duration.ofSeconds(2);
 
+   /**
+    * How long a call SID stays in {@link #knownCalls}: well past the wait before the call log check
+    * ({@code twilio.verifyDelayMs}, 15 seconds by default) plus the window it searches and the lookup itself.
+    */
+   static final Duration KNOWN_CALL_RETENTION = Duration.ofMinutes(5);
+   // far more calls than this service places in that time; past it the oldest SIDs go first
+   static final long KNOWN_CALL_LIMIT = 2000;
+
    @Inject @Named("twilio.account.from") private String twilioAccountFrom;
    @Inject @Named("twilio.callback.serverurl") private String twilioCallbackServerUrl;
    @Inject(optional = true) @Named("twilio.applicationSid") private String twilioApplicationSid;
@@ -87,15 +99,34 @@ public class TwilioSender {
    private final String twilioAccountAuth;
    private final HttpClient transport;
 
+   /**
+    * SIDs of the calls this service knows belong to a notification: those Twilio returned when it created them,
+    * and those the call log check has already taken for an unclear call. The check skips them, so it cannot take
+    * another notification's call, such as a second alarm at the same place calling the same person, for the one
+    * it is looking for. Notify requests are partitioned by place, so one instance normally places all of a
+    * place's calls.
+    */
+   private final Cache<String, Boolean> knownCalls;
+
    @Inject
    public TwilioSender(@Named("twilio.account.sid") String twilioAccountSid, @Named("twilio.account.auth") String twilioAccountAuth, TwilioHttpConfig httpConfig) {
       this(twilioAccountSid, twilioAccountAuth, newTransport(httpConfig.getConnectTimeoutMs(), httpConfig.getReadTimeoutMs()));
    }
 
    TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport) {
+      this(twilioAccountSid, twilioAccountAuth, transport, Ticker.systemTicker());
+   }
+
+   @VisibleForTesting
+   TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport, Ticker ticker) {
       this.twilioAccountSid = twilioAccountSid;
       this.twilioAccountAuth = twilioAccountAuth;
       this.transport = transport;
+      this.knownCalls = CacheBuilder.newBuilder()
+            .expireAfterWrite(KNOWN_CALL_RETENTION)
+            .maximumSize(KNOWN_CALL_LIMIT)
+            .ticker(ticker)
+            .build();
    }
 
    /**
@@ -185,13 +216,18 @@ public class TwilioSender {
       // a client of its own, so what it saw can only be this call's (the connection pool is shared)
       SingleAttemptHttpClient attempt = new SingleAttemptHttpClient(transport);
       Instant sentAt = Instant.now();
+      Call call;
       try {
-         Call call = creator.create(client(attempt));
-         return call.getSid();
+         call = creator.create(client(attempt));
       }
       catch(RuntimeException e) {
          throw failure(e, attempt, sentAt, Instant.now());
       }
+      String sid = call.getSid();
+      if(sid != null) {
+         knownCalls.put(sid, Boolean.TRUE);
+      }
+      return sid;
    }
 
    /**
@@ -204,10 +240,12 @@ public class TwilioSender {
     * the second the request was sent in and {@link #CREATED_AFTER_FAILURE_LIMIT} after it failed: a call
     * created before the request was sent cannot be the one it created, and one created well after the
     * failure belongs to another notification, such as a second alarm at the same place calling the same
-    * person moments later. A call to the same person from another notification created inside that window
-    * would still be taken for this one. A call Twilio dates after the window, or one still queued with no
-    * start time (which the start time filter leaves out), is not found, so the alarm call is placed again:
-    * a second call is better than a missed one.
+    * person moments later. Inside that window, a call this service created and got a SID back for, or one
+    * an earlier check already took, is another notification's and is skipped ({@link #knownCalls}); the call
+    * that is found is then taken, so no later check takes it too. A call to the same person created inside
+    * the window by another instance of this service would still be taken for this one. A call Twilio dates
+    * after the window, or one still queued with no start time (which the start time filter leaves out), is
+    * not found, so the alarm call is placed again: a second call is better than a missed one.
     *
     * <p>Arcus keeps a person's number as (555) 555-0100. Twilio accepts that form when a call is placed but
     * lists the call under +15555550100, so the numbers are searched for in that form ({@link #listedForm}).
@@ -226,11 +264,16 @@ public class TwilioSender {
             .firstPage(client(new SingleAttemptHttpClient(transport)));
       for(Call call : page.getRecords()) {
          ZonedDateTime created = call.getDateCreated();
-         if(created != null && !created.toInstant().isBefore(since) && !created.toInstant().isAfter(until)) {
+         if(created != null && !created.toInstant().isBefore(since) && !created.toInstant().isAfter(until) && take(call.getSid())) {
             return call.getSid();
          }
       }
       return null;
+   }
+
+   /** Takes a call for the unclear one being checked, unless this service already knows it as another's. */
+   private boolean take(String sid) {
+      return sid != null && knownCalls.asMap().putIfAbsent(sid, Boolean.TRUE) == null;
    }
 
    /**
