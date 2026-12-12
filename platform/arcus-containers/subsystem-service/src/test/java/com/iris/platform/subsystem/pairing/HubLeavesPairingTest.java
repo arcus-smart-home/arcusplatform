@@ -563,6 +563,28 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    @Test
+   public void testHubComingBackWhileARenewalIsPendingIsAskedAgainOnceAnswered() throws Exception {
+      Model hub = stageSearchFromTheSteps();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      SendAndExpect renewal = popRequest();
+      assertStartPairingRequestSent(hub.getAddress(), renewal);
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      // the answer decides
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      long remaining = remainingMs();
+      renewal.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+
+      // the answer may be from before the connection dropped, so the hub is stopped and asked again
+      assertSearchingHubNotFound(productAddress);
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
+   @Test
    public void testHubComingBackOnlineDuringTheStepsIsStoppedBeforeTheSearch() throws Exception {
       expectLoadProductAndReturn(productZigbee()).anyTimes();
       expectCurrentProductAndReturn(productZigbee()).anyTimes();
