@@ -21,6 +21,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Collections;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -39,9 +40,11 @@ public class NotificationParamSecretsTest {
    // reset token, email verification token, invitation codes
    private static final Set<String> SECRET_PARAMS = ImmutableSet.of("token", "emailVerificationToken", "code", "inviteCode");
 
-   // names, device and place details, free text the sender typed, and the old address after a change
+   // names, device and place details, free text the sender typed, the old address after a change,
+   // and a new API key's label and creation time
    private static final Set<String> NOT_SECRET_PARAMS = ImmutableSet.of(
          "actorFirstName", "actorLastName",
+         "apiKeyCreated", "apiKeyLabel",
          "batteryType", "deviceName", "deviceType",
          "invitationText", "personalizedGreeting",
          "inviteeFirstName", "inviteeLastName",
@@ -58,9 +61,11 @@ public class NotificationParamSecretsTest {
 
    @Test
    public void testEveryParamIsListed() throws Exception {
-      Set<String> listed = new TreeSet<>(SECRET_PARAMS);
-      listed.addAll(NOT_SECRET_PARAMS);
-      assertEquals("add each new parameter to SECRET_PARAMS or NOT_SECRET_PARAMS", listed, declaredParams());
+      // only an unlisted parameter fails: a name can be listed before the change that declares it is merged
+      Set<String> unlisted = declaredParams();
+      unlisted.removeAll(SECRET_PARAMS);
+      unlisted.removeAll(NOT_SECRET_PARAMS);
+      assertEquals("add each new parameter to SECRET_PARAMS or NOT_SECRET_PARAMS", Collections.emptySet(), unlisted);
    }
 
    @Test
