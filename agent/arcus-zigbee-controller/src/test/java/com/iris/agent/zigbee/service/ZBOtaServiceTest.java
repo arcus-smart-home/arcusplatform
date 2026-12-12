@@ -463,6 +463,63 @@ public class ZBOtaServiceTest {
       assertTrue(logged.list.stream().allMatch(event -> event.getThrowableProxy() == null));
    }
 
+   @Test(timeout = 30000)
+   public void cancellingARunningDownloadFreesTheNextDevicesUpdate() throws Exception {
+      CountDownLatch stalled = new CountDownLatch(1);
+      try (TestServer stalling = stallingServer(stalled)) {
+         server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+         Network network = new Network();
+         ZigBeeEndpoint next = network.join(IEEE + 1);
+         ZBOtaService ota = service(network.manager, downloads, (int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
+
+         ota.startFirmwareUpdate(IEEE, stalling.url(), null);
+         assertTrue(stalled.await(5, TimeUnit.SECONDS));
+         ota.startFirmwareUpdate(IEEE + 1, server.url(), null);
+         ota.cancelFirmwareUpdate(IEEE);
+
+         waitFor(() -> serverOn(next) != null);
+         assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+      }
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateAskedForAgainDuringItsDownloadStopsIt() throws Exception {
+      CountDownLatch stalled = new CountDownLatch(1);
+      try (TestServer stalling = stallingServer(stalled)) {
+         server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+         Network network = new Network();
+         ZigBeeEndpoint device = network.join(IEEE);
+         ZBOtaService ota = service(network.manager, downloads, (int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
+
+         ota.startFirmwareUpdate(IEEE, stalling.url(), null);
+         assertTrue(stalled.await(5, TimeUnit.SECONDS));
+         ota.startFirmwareUpdate(IEEE, server.url(), null);
+
+         waitFor(() -> serverOn(device) != null);
+         assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+         assertEquals(1, stalling.requests());
+      }
+   }
+
+   @Test(timeout = 30000)
+   public void aResetStopsARunningDownload() throws Exception {
+      CountDownLatch stalled = new CountDownLatch(1);
+      try (TestServer stalling = stallingServer(stalled)) {
+         server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+         Network network = new Network();
+         ZigBeeEndpoint device = network.join(IEEE + 1);
+         ZBOtaService ota = service(network.manager, downloads, (int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
+
+         ota.startFirmwareUpdate(IEEE, stalling.url(), null);
+         assertTrue(stalled.await(5, TimeUnit.SECONDS));
+         ota.reset();
+         ota.startFirmwareUpdate(IEEE + 1, server.url(), null);
+
+         waitFor(() -> serverOn(device) != null);
+         assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+      }
+   }
+
    private ZBOtaService service(int readTimeoutMs, long downloadTimeoutMs) {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
       return new ZBOtaService(() -> nwkMgr, downloads, watchdog,
@@ -472,10 +529,26 @@ public class ZBOtaServiceTest {
    // Its downloads wait in queued until runQueued
    private ZBOtaService queuedService(ZigBeeNetworkManager nwkMgr) {
       Executor byHand = queued::add;
-      ZBOtaService ota = new ZBOtaService(() -> nwkMgr, byHand, watchdog,
-            () -> new ZBOtaService.Limits(5000, 5000, FIVE_MINUTES_MS, MAX_BYTES));
+      return service(nwkMgr, byHand, 5000, FIVE_MINUTES_MS);
+   }
+
+   // Reports its progress to progress
+   private ZBOtaService service(ZigBeeNetworkManager nwkMgr, Executor executor, int readTimeoutMs,
+         long downloadTimeoutMs) {
+      ZBOtaService ota = new ZBOtaService(() -> nwkMgr, executor, watchdog,
+            () -> new ZBOtaService.Limits(5000, readTimeoutMs, downloadTimeoutMs, MAX_BYTES));
       ota.setProgressCallback((ieeeAddr, status, percent) -> progress.add(status));
       return ota;
+   }
+
+   // Trickles in its headers, which only a disconnect ends, once it has
+   // counted down requested
+   private static TestServer stallingServer(CountDownLatch requested) throws IOException {
+      return new TestServer(out -> {
+         requested.countDown();
+         out.write(ascii("HTTP/1.0 200 OK\r\nX-Stall: "));
+         trickle(out, 'x');
+      });
    }
 
    private void runQueued() {

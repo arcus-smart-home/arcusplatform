@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -90,8 +92,8 @@ public class ZBOtaService {
    // The update each device is waiting on, from its request until its server
    // is attached. Cancelling or resetting takes it away, and a download whose
    // update is no longer the one waiting, because it was cancelled or asked
-   // for again, is dropped.
-   private final Map<Long, Object> pending = new ConcurrentHashMap<>();
+   // for again, is stopped, or dropped if it hasn't started.
+   private final Map<Long, Update> pending = new ConcurrentHashMap<>();
    // Held to ask for, attach, detach and cancel an update, so a cancel finds
    // it either still pending or attached, and a server is on its endpoint
    // while it's in activeServers
@@ -114,6 +116,49 @@ public class ZBOtaService {
       Attached(ZclOtaUpgradeServer server, ZigBeeEndpoint endpoint) {
          this.server = server;
          this.endpoint = endpoint;
+      }
+   }
+
+   /**
+    * One requested update, from its request until its server is attached.
+    * Cancelling, replacing or resetting it stops it. From then on the
+    * watchdog disconnects its download every second until the download
+    * ends, as it does one past its deadline, since a disconnect does nothing
+    * before the download has a socket. So the download thread is free for
+    * the next update within a second or so, not at the deadline.
+    */
+   private static final class Update {
+      private HttpURLConnection download;
+      private ScheduledFuture<?> cutOff;
+      private boolean stopped;
+
+      // Gives the update its download, or returns false if it's stopped
+      synchronized boolean downloading(HttpURLConnection conn) {
+         if (stopped) {
+            return false;
+         }
+         download = conn;
+         return true;
+      }
+
+      // Its download has ended, so there's nothing left to cut off
+      synchronized void downloaded() {
+         download = null;
+         if (cutOff != null) {
+            cutOff.cancel(false);
+         }
+      }
+
+      synchronized boolean isStopped() {
+         return stopped;
+      }
+
+      synchronized void stop(ScheduledExecutorService watchdog) {
+         stopped = true;
+         if (download != null && cutOff == null) {
+            HttpURLConnection conn = download;
+            cutOff = watchdog.scheduleWithFixedDelay(() -> cutOff(conn), 0, 1000, TimeUnit.MILLISECONDS);
+         }
       }
    }
 
@@ -194,18 +239,22 @@ public class ZBOtaService {
          return;
       }
 
-      // Asking again replaces the device's update, as it does one whose
-      // download is still to come: a server attached for an earlier request
-      // is cancelled and taken off its endpoint now, so the device isn't
-      // offered the old image while the new one downloads
-      Object update = new Object();
+      // Asking again replaces the device's update: an earlier request's
+      // download is stopped, or dropped if it hasn't started, and a server
+      // attached for one is cancelled and taken off its endpoint now, so the
+      // device isn't offered the old image while the new one downloads
+      Update update = new Update();
+      Update earlier;
       Attached replaced;
       synchronized (attachLock) {
-         pending.put(ieeeAddr, update);
+         earlier = pending.put(ieeeAddr, update);
          replaced = activeServers.remove(ieeeAddr);
          if (replaced != null) {
             retire(replaced);
          }
+      }
+      if (earlier != null) {
+         earlier.stop(watchdog);
       }
       if (replaced != null) {
          logger.info("Replaced the OTA server attached for IEEE={} with the new update",
@@ -214,7 +263,7 @@ public class ZBOtaService {
       downloads.execute(() -> update(ieeeAddr, url, update, nwkMgr));
    }
 
-   private void update(long ieeeAddr, String url, Object update, ZigBeeNetworkManager nwkMgr) {
+   private void update(long ieeeAddr, String url, Update update, ZigBeeNetworkManager nwkMgr) {
       try {
          if (pending.get(ieeeAddr) != update) {
             logger.info("Dropping OTA firmware update for IEEE={}: cancelled before its download",
@@ -222,7 +271,7 @@ public class ZBOtaService {
             return;
          }
 
-         byte[] firmwareData = downloadFirmware(url, ieeeAddr);
+         byte[] firmwareData = downloadFirmware(url, ieeeAddr, update);
          if (firmwareData == null) {
             failed(ieeeAddr, update);
             return;
@@ -255,24 +304,25 @@ public class ZBOtaService {
    }
 
    // Reports the failure, unless the update was cancelled or replaced meanwhile
-   private void failed(long ieeeAddr, Object update) {
+   private void failed(long ieeeAddr, Update update) {
       if (pending.remove(ieeeAddr, update)) {
          reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
       }
    }
 
    public void cancelFirmwareUpdate(long ieeeAddr) {
-      boolean wasPending;
+      Update update;
       Attached attached;
       synchronized (attachLock) {
-         wasPending = pending.remove(ieeeAddr) != null;
+         update = pending.remove(ieeeAddr);
          attached = activeServers.remove(ieeeAddr);
          if (attached != null) {
             retire(attached);
          }
       }
-      if (wasPending) {
+      if (update != null) {
          logger.info("Cancelling OTA firmware download for IEEE={}", String.format("%016X", ieeeAddr));
+         update.stop(watchdog);
       }
       if (attached != null) {
          logger.info("Cancelling OTA firmware update for IEEE={}", String.format("%016X", ieeeAddr));
@@ -280,11 +330,14 @@ public class ZBOtaService {
    }
 
    public void reset() {
+      List<Update> updates;
       synchronized (attachLock) {
+         updates = new ArrayList<>(pending.values());
          pending.clear();
          activeServers.values().forEach(this::retire);
          activeServers.clear();
       }
+      updates.forEach(update -> update.stop(watchdog));
       logger.info("Cleared all active OTA servers and pending downloads");
    }
 
@@ -420,9 +473,14 @@ public class ZBOtaService {
     * name or connects it has no socket yet, and a disconnect does nothing,
     * hence the repeats. Once the body is coming the deadline is also checked
     * after each read, which keeps a disconnect that only cut the body short
-    * from passing for the end of it.
+    * from passing for the end of it. Stopping the download's update ends it
+    * the same way, see Update.
     */
    byte[] downloadFirmware(String url, long ieeeAddr) {
+      return downloadFirmware(url, ieeeAddr, new Update());
+   }
+
+   private byte[] downloadFirmware(String url, long ieeeAddr, Update update) {
       logger.info("Downloading OTA firmware from {} for IEEE={}", url, String.format("%016X", ieeeAddr));
       HttpURLConnection conn = null;
       try {
@@ -437,6 +495,9 @@ public class ZBOtaService {
          conn = (HttpURLConnection) firmwareUrl.openConnection();
          conn.setConnectTimeout(limit.connectTimeoutMs);
          conn.setReadTimeout(limit.readTimeoutMs);
+         if (!update.downloading(conn)) {
+            throw new IOException("its update was cancelled or replaced");
+         }
          HttpURLConnection download = conn;
          ScheduledFuture<?> cutOff = watchdog.scheduleWithFixedDelay(() -> cutOff(download),
                limit.downloadTimeoutMs, 1000, TimeUnit.MILLISECONDS);
@@ -450,6 +511,9 @@ public class ZBOtaService {
             byte[] buffer = new byte[8192];
             while (true) {
                int bytesRead = in.read(buffer);
+               if (update.isStopped()) {
+                  throw new IOException("its update was cancelled or replaced");
+               }
                if (System.nanoTime() - deadline > 0) {
                   throw new IOException("download took longer than " + limit.downloadTimeoutMs + " ms");
                }
@@ -475,9 +539,15 @@ public class ZBOtaService {
             cutOff.cancel(false);
          }
       } catch (Exception ex) {
-         logger.error("Failed to download OTA firmware from {}: {}", url, ex.getMessage(), ex);
+         if (update.isStopped()) {
+            logger.info("Stopped downloading OTA firmware from {} for IEEE={}: its update was cancelled or replaced",
+                  url, String.format("%016X", ieeeAddr));
+         } else {
+            logger.error("Failed to download OTA firmware from {}: {}", url, ex.getMessage(), ex);
+         }
          return null;
       } finally {
+         update.downloaded();
          if (conn != null) {
             conn.disconnect();
          }
