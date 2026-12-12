@@ -47,6 +47,7 @@ public class NotificationDispatcher implements Dispatcher {
 
     @WarmUp
     public void warmup() {
+        IvrFinalFailure.registerMetrics();
         methodDispatchStrategy = new MethodDispatchStrategy(audit, retryProcessor, retryManager, providerRegistry);
         priorityDispatchStrategy = new PriorityDispatchStrategy(audit, retryProcessor, retryManager, providerRegistry);
         criticalPriorityDispatchStrategy = new CriticalPriorityDispatchStrategy(audit, retryProcessor, retryManager, providerRegistry);
@@ -58,6 +59,8 @@ public class NotificationDispatcher implements Dispatcher {
         // Task has expired; log failure and exit
         if (retryManager.hasExpired(notification)) {
             audit.log(notification, AuditEventState.FAILED);
+            IvrFinalFailure.record(notification,
+                  notification.getDeliveryAttempts() > retryManager.maxAllowableRetriesForNotification(notification) ? "out of retries" : "its time to live ran out");
             return;
         }
 

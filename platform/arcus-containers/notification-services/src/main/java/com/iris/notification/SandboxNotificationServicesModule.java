@@ -26,6 +26,7 @@ import com.iris.core.dao.cassandra.CassandraDAOModule;
 import com.iris.core.messaging.MessagesModule;
 import com.iris.core.messaging.kafka.KafkaModule;
 import com.iris.core.template.TemplateModule;
+import com.iris.notification.audit.BestEffortNotificationAuditor;
 import com.iris.notification.dispatch.Dispatcher;
 import com.iris.notification.dispatch.NotificationDispatcher;
 import com.iris.notification.message.NotificationMessageRenderer;
@@ -42,7 +43,6 @@ import com.iris.notification.retry.RetryProcessor;
 import com.iris.notification.retry.ScheduledRetryProcessor;
 import com.iris.notification.upstream.IrisUpstreamNotificationResponder;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
-import com.iris.platform.notification.audit.CassandraAuditor;
 import com.iris.platform.notification.audit.NotificationAuditor;
 import com.iris.platform.rule.RuleDaoModule;
 import com.iris.util.ThreadPoolBuilder;
@@ -63,7 +63,7 @@ public class SandboxNotificationServicesModule extends AbstractIrisModule {
 	protected void configure() {
 	   bind(NotificationServiceConfig.class);
       bind(Dispatcher.class).to(NotificationDispatcher.class);
-      bind(NotificationAuditor.class).to(CassandraAuditor.class);
+      bind(NotificationAuditor.class).to(BestEffortNotificationAuditor.class);
       bind(RetryManager.class).to(BackoffRetryManager.class);
       bind(RetryProcessor.class).to(ScheduledRetryProcessor.class);
       bind(NotificationMessageRenderer.class).to(TemplateMessageRenderer.class);

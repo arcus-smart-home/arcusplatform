@@ -30,9 +30,11 @@ import com.google.inject.spi.Element;
 import com.google.inject.spi.Elements;
 import com.google.inject.spi.LinkedKeyBinding;
 import com.google.inject.spi.Message;
+import com.iris.notification.audit.BestEffortNotificationAuditor;
 import com.iris.notification.provider.EmailProvider;
 import com.iris.notification.provider.MailgunEmailProvider;
 import com.iris.notification.provider.NoopEmailProvider;
+import com.iris.platform.notification.audit.NotificationAuditor;
 
 public class NotificationModuleTest {
 
@@ -68,6 +70,14 @@ public class NotificationModuleTest {
       }
    }
 
+   // a failed audit write used to stop the delivery it was recording
+   @Test
+   public void auditWritesCannotStopDelivery() {
+      assertEquals(Key.get(BestEffortNotificationAuditor.class), target(configure(null), NotificationAuditor.class));
+      assertEquals(Key.get(BestEffortNotificationAuditor.class),
+            target(Elements.getElements(new SandboxNotificationServicesModule(null, null, null, null, null)), NotificationAuditor.class));
+   }
+
    // Injects the setting into the module the way Bootstrap does, then records what it configures.
    private static List<Element> configure(String emailSender) {
       NotificationModule module = new NotificationModule();
@@ -87,10 +97,14 @@ public class NotificationModuleTest {
    }
 
    private static Key<?> emailProviderTarget(List<Element> elements) {
+      return target(elements, EmailProvider.class);
+   }
+
+   private static Key<?> target(List<Element> elements, Class<?> type) {
       return elements.stream()
             .filter(LinkedKeyBinding.class::isInstance)
             .map(e -> (LinkedKeyBinding<?>) e)
-            .filter(b -> b.getKey().equals(Key.get(EmailProvider.class)))
+            .filter(b -> b.getKey().equals(Key.get(type)))
             .map(LinkedKeyBinding::getLinkedKey)
             .findFirst()
             .orElse(null);

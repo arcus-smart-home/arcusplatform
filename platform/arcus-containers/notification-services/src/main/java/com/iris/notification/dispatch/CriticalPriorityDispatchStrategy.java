@@ -41,15 +41,13 @@ public class CriticalPriorityDispatchStrategy extends AbstractDispatcher {
    	  // all types and then attempt to dispatch each
         if (notification.getMethod() == null) {
 
-      	  // ... clone the notification and set delivery methods
+      	  // Push and email are handed to the retry processor to be dispatched on threads of their own, so
+      	  // they neither wait for Twilio to answer the call nor depend on it succeeding.
+      	  retryProcessor.split(notification, NotificationMethod.PUSH, null);
+      	  retryProcessor.split(notification, NotificationMethod.EMAIL, null);
+
       	  Notification ivrNotification = notification.copy(NotificationMethod.IVR);
       	  dispatch(ivrNotification);
-
-      	  Notification pushNotification = notification.copy(NotificationMethod.PUSH);
-      	  dispatch(pushNotification);
-
-      	  Notification emailNotification = notification.copy(NotificationMethod.EMAIL);
-      	  dispatch(emailNotification);
 
         } else {
 
@@ -63,19 +61,24 @@ public class CriticalPriorityDispatchStrategy extends AbstractDispatcher {
 	      	   // will be tried anyway.
 	           logger.error("Failed to dispatch notification: {}:", notification, e);
 	            instrumentFailedDispatch(notification.getMethod(), e);
-	            audit.log(notification, AuditEventState.FAILED, e);
+	            fail(notification, AuditEventState.FAILED, e);
 	        }
 	        catch (DispatchException e) {
 	            // Technical problem delivering the notification;
 	           logger.error("Failed to dispatch notification: {}:", notification, e);
 	            instrumentFailedDispatch(notification.getMethod(), e);
-	            retryProcessor.retry(notification, e);
+	            if (e.isRetryable()) {
+	               retryProcessor.retry(notification, e);
+	            } else if (!e.isPossiblyDelivered()) {
+	               fail(notification, AuditEventState.FAILED, e);
+	            }
+	            // else it may have been delivered, and the other methods were already sent on their own
 	        }
 	        catch (RuntimeException e) {
 	            logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
 	            // Something unexpectedly catastrophic happened; terminal state
 	            instrumentFailedDispatch(notification.getMethod(), e);
-	            audit.log(notification, AuditEventState.FAILED, e);
+	            fail(notification, AuditEventState.FAILED, e);
 	        }
         }
     }
