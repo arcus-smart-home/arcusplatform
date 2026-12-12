@@ -213,20 +213,21 @@ public enum PairingUtils {
 	}
 	
 	/**
-	 * Clears the pending change if it is still the one with this version, and says whether it was. A
+	 * Clears the pending change if it is still the one with this version, and returns it if it was. A
 	 * request's failure counts only then: an older request's would undo what a newer one asked for, and
 	 * one already cleared has been answered, has expired or was let go of when pairing ended.
 	 */
-	public static boolean clearPendingPairingStateIf(SubsystemContext<PairingSubsystemModel> context, long version) {
+	public static Optional<HubPairingInfo> clearPendingPairingStateIf(SubsystemContext<PairingSubsystemModel> context, long version) {
 		LooselyTypedReference ref = Variable.pendingPairingState.get(context);
 		if(ref.isNull()) {
-			return false; // already cleared
+			return Optional.empty(); // already cleared
 		}
-		if(ref.as(HubPairingInfo.class).getVersion() != version) {
-			return false; // its been replaced
+		HubPairingInfo info = ref.as(HubPairingInfo.class);
+		if(info.getVersion() != version) {
+			return Optional.empty(); // its been replaced
 		}
 		clearPendingPairingState(context);
-		return true;
+		return Optional.of(info);
 	}
 
 	public static void clearPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
@@ -235,18 +236,19 @@ public enum PairingUtils {
 	}
 
 	/**
-	 * Called when the pending change asked of the hub expires, and says whether there was one. The
+	 * Called when the pending change asked of the hub expires, and returns it if there was one. The
 	 * timer is set and cleared with it, so one that is still here never had an answer. Its request's
 	 * own timeout may never arrive: a restart loses it, and at the moment a timeout for a request sent
 	 * to a hub doesn't reach the subsystem at all.
 	 */
-	public static boolean clearExpiredPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
+	public static Optional<HubPairingInfo> clearExpiredPendingPairingState(SubsystemContext<PairingSubsystemModel> context) {
 		if(!Variable.pendingPairingState.isSet(context)) {
-			return false;
+			return Optional.empty();
 		}
-		context.logger().debug("The hub did not answer the pending change [{}] in time", Variable.pendingPairingState.get(context).as(HubPairingInfo.class));
+		HubPairingInfo info = Variable.pendingPairingState.get(context).as(HubPairingInfo.class);
+		context.logger().debug("The hub did not answer the pending change [{}] in time", info);
 		clearPendingPairingState(context);
-		return true;
+		return Optional.of(info);
 	}
 
 	/**

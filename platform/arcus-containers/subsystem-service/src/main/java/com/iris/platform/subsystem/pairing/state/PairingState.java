@@ -181,11 +181,13 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 	/**
 	 * A request to the hub was refused or not answered. Only the latest one counts: an older request's
 	 * failure would undo what a newer one asked for, as a search not asking the hub again does. It is
-	 * cleared first, so the state sees that nothing is waiting on the hub.
+	 * cleared first, so the state sees that nothing is waiting on the hub, and passed on, since one that
+	 * got no answer may still reach the hub.
 	 */
 	static void failed(SubsystemContext<PairingSubsystemModel> context, long version, String error) {
-		if(PairingUtils.clearPendingPairingStateIf(context, version)) {
-			PairingStateMachine.get( context ).onHubPairingFailed(error);
+		Optional<HubPairingInfo> request = PairingUtils.clearPendingPairingStateIf(context, version);
+		if(request.isPresent()) {
+			PairingStateMachine.get( context ).onHubPairingFailed(request.get(), error);
 		}
 		else {
 			context.logger().debug("Ignoring a failed request to the hub that is no longer the pending one: [{}]", error);
@@ -294,6 +296,27 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 			stopHubUnpairing(context, hub.getAddress());
 		}
 		PairingUtils.clearHubModeUnknown(context);
+	}
+
+	/**
+	 * On the way to Idle after a request failed, stops what that request asked of the hub, since one that
+	 * got no answer may still reach it. Only what Idle won't stop on entering, which is the mode the hub
+	 * reports, or both when its mode isn't known. A STOP after a refusal does nothing.
+	 */
+	protected void stopFailedRequest(SubsystemContext<PairingSubsystemModel> context, HubPairingInfo request) {
+		Optional<Model> hubRef = PairingUtils.getHubModel(context);
+		if(!hubRef.isPresent() || HubModel.isStateDOWN(hubRef.get())) {
+			return;
+		}
+		Model hub = hubRef.get();
+		if(asksForUnpairing(request)) {
+			if(!mayBeUnpairingForUs(context, hub)) {
+				stopHubUnpairing(context, hub.getAddress());
+			}
+		}
+		else if(!mayBePairing(context, hub)) {
+			stopHubPairing(context, hub.getAddress());
+		}
 	}
 
 	private static boolean asksForUnpairing(HubPairingInfo request) {
@@ -553,7 +576,11 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		return name();
 	}
 
-	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
+	/**
+	 * Invoked when the latest request to the hub was refused or not answered, with the pending change it
+	 * had set, which is already cleared.
+	 */
+	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, HubPairingInfo request, String error) {
 		context.logger().debug("Hub is no longer in pairing mode");
 		return name();
 	}

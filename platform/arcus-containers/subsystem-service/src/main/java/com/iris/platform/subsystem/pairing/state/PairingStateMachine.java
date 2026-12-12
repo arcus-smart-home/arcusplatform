@@ -25,6 +25,7 @@ import com.iris.common.subsystem.SubsystemContext;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.model.subs.PairingSubsystemModel;
+import com.iris.platform.subsystem.pairing.HubPairingInfo;
 import com.iris.platform.subsystem.pairing.PairingUtils;
 import com.iris.platform.subsystem.state.StateMachine;
 import com.iris.prodcat.ProductCatalogEntry;
@@ -136,8 +137,9 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	 * Invoked when the change asked of the hub expires without an answer, which is then treated as a failure.
 	 */
 	public void onHubRequestExpired() {
-		if(PairingUtils.clearExpiredPendingPairingState(context())) {
-			transition(current().onHubPairingFailed(context(), "The hub did not answer"));
+		Optional<HubPairingInfo> expired = PairingUtils.clearExpiredPendingPairingState(context());
+		if(expired.isPresent()) {
+			transition(current().onHubPairingFailed(context(), expired.get(), "The hub did not answer"));
 		}
 	}
 
@@ -150,10 +152,11 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	}
 	
 	/**
-	 * Invoked when there is an error putting the hub into pairing or unpairing mode.
+	 * Invoked when there is an error putting the hub into pairing or unpairing mode, with the pending
+	 * change the request had set, already cleared.
 	 */
-	public void onHubPairingFailed(String error) {
-		transition(current().onHubPairingFailed(context(), error));
+	public void onHubPairingFailed(HubPairingInfo request, String error) {
+		transition(current().onHubPairingFailed(context(), request, error));
 	}
 	
 	public void onCloudPairingSucceeded() {

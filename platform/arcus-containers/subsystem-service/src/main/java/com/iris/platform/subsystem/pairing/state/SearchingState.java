@@ -38,6 +38,7 @@ import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.service.BridgeService;
 import com.iris.platform.pairing.PairingDuration;
 import com.iris.platform.subsystem.pairing.BridgePairingInfo;
+import com.iris.platform.subsystem.pairing.HubPairingInfo;
 import com.iris.platform.subsystem.pairing.PairingUtils;
 import com.iris.platform.subsystem.pairing.ProductLoaderForPairing.ProductCacheInfo;
 import com.iris.platform.subsystem.pairing.S2PinPairing;
@@ -173,15 +174,22 @@ public class SearchingState extends PairingState {
 	}
 
 	@Override
-	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
+	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, HubPairingInfo request, String error) {
 		// The hub isn't asked again for this search: it refused or didn't answer the latest request, and the
 		// client was told it failed. Marked, so that neither the hub leaving its window later nor the end of
 		// an S2 PIN wait that holds off the NORMAL below asks it again.
 		PairingUtils.setHubPairingResent(context);
+		if(!isHubOutOfPairing(context)) {
+			return name();
+		}
 		// A NORMAL or the subsystem's own UNPAIRING that came while the request was pending was left to its
-		// answer, and there won't be one. An unpairing hub is stopped by Idle. Someone else's unpairing is
-		// left alone, and its end, a change to NORMAL, ends the search.
-		return isHubOutOfPairing(context) ? hubNotPairing(context, false) : name();
+		// answer, and there won't be one. An unpairing hub is stopped by Idle, and so is what the request
+		// asked for. Someone else's unpairing is left alone, and its end, a change to NORMAL, ends the search.
+		String next = hubNotPairing(context, false);
+		if(!name().equals(next)) {
+			stopFailedRequest(context, request);
+		}
+		return next;
 	}
 
 	/**
