@@ -75,15 +75,18 @@ import ch.qos.logback.core.read.ListAppender;
 
 import com.iris.agent.zigbee.util.ZBScheduler;
 import com.zsmartsystems.zigbee.IeeeAddress;
+import com.zsmartsystems.zigbee.ZigBeeCommand;
 import com.zsmartsystems.zigbee.ZigBeeEndpoint;
 import com.zsmartsystems.zigbee.ZigBeeNetworkManager;
 import com.zsmartsystems.zigbee.ZigBeeNode;
 import com.zsmartsystems.zigbee.app.otaserver.ZclOtaUpgradeServer;
 import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaServerStatus;
 import com.zsmartsystems.zigbee.internal.NotificationService;
+import com.zsmartsystems.zigbee.transaction.ZigBeeTransactionMatcher;
 import com.zsmartsystems.zigbee.zcl.ZclCommand;
 import com.zsmartsystems.zigbee.zcl.ZclStatus;
 import com.zsmartsystems.zigbee.zcl.clusters.ZclOtaUpgradeCluster;
+import com.zsmartsystems.zigbee.zcl.clusters.general.ReadAttributesCommand;
 import com.zsmartsystems.zigbee.zcl.clusters.otaupgrade.QueryNextImageCommand;
 import com.zsmartsystems.zigbee.zcl.clusters.otaupgrade.UpgradeEndCommand;
 
@@ -103,7 +106,7 @@ public class ZBOtaServiceTest {
    private final List<Runnable> queued = new ArrayList<>();
    private final List<ZigBeeOtaServerStatus> progress = new CopyOnWriteArrayList<>();
    // Runs the OTA library's status callbacks, for the tests with a network
-   private final NotificationService notifications = new NotificationService();
+   private final HeldNotifications notifications = new HeldNotifications();
    private final Logger otaLogger = (Logger) LoggerFactory.getLogger(ZBOtaService.class);
    private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
    private TestServer server;
@@ -477,6 +480,69 @@ public class ZBOtaServiceTest {
    }
 
    @Test(timeout = 30000)
+   public void aFailureQueuedByAServerThatIsReplacedIsNotReported() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      ZBOtaService ota = queuedService(network.manager);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+
+      // The device rejects the image, and the library's report of the
+      // failure is still queued when the new update is asked for
+      notifications.hold();
+      rejectImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED);
+      progress.clear();
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      assertTrue(notifications.release() > 0);
+
+      // Not FAILED for the new update, whose download hasn't even run
+      assertTrue(progress.isEmpty());
+      assertEquals(1, queued.size());
+      runQueued();
+      assertNotNull(serverOn(device));
+      assertNotSame(first, serverOn(device));
+      assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+   }
+
+   @Test(timeout = 30000)
+   public void aTransferCompleteQueuedByAServerThatIsReplacedIsNotReportedOrCompleted() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      ZBOtaService ota = queuedService(network.manager);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+
+      // The device takes the whole image, and the library's report of that
+      // is still queued when the new update is asked for. With auto upgrade
+      // set, the library completes the upgrade itself, which starts by
+      // asking the device for its upgrade status; the device doesn't answer,
+      // so the library fails it
+      notifications.hold();
+      acceptImage(device);
+      waitFor(() -> network.upgradeStatusReads() == 1
+            && first.getServerStatus() == ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED);
+      progress.clear();
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      assertTrue(notifications.release() > 0);
+
+      // Not COMPLETE for the new update, and the old server isn't told to
+      // complete a second time
+      Thread.sleep(200);
+      assertTrue(progress.isEmpty());
+      assertEquals(1, network.upgradeStatusReads());
+      assertEquals(1, queued.size());
+   }
+
+   @Test(timeout = 30000)
    public void anUpdateWhoseServerTheEndpointRefusesIsReportedFailed() throws Exception {
       server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
       Network network = new Network();
@@ -624,6 +690,11 @@ public class ZBOtaServiceTest {
       sendFrom(device, new UpgradeEndCommand(ZclStatus.INVALID_IMAGE, 0x1234, 1, 2));
    }
 
+   // The device ends the transfer saying it has the whole image
+   private static void acceptImage(ZigBeeEndpoint device) {
+      sendFrom(device, new UpgradeEndCommand(ZclStatus.SUCCESS, 0x1234, 1, 2));
+   }
+
    private static void sendFrom(ZigBeeEndpoint device, ZclCommand command) {
       command.setSourceAddress(device.getEndpointAddress());
       command.setTransactionId(1);
@@ -637,13 +708,31 @@ public class ZBOtaServiceTest {
    private final class Network {
       final ZigBeeNetworkManager manager = createNiceMock(ZigBeeNetworkManager.class);
       private final Map<IeeeAddress, ZigBeeNode> nodes = new ConcurrentHashMap<>();
+      private final List<ZigBeeCommand> sent = new CopyOnWriteArrayList<>();
       private int nextNetworkAddress = 0x1000;
 
       Network() {
          expect(manager.getNotificationService()).andReturn(notifications).anyTimes();
          expect(manager.getNode(anyObject(IeeeAddress.class)))
                .andAnswer(() -> nodes.get((IeeeAddress) getCurrentArguments()[0])).anyTimes();
+         // No answer comes back
+         expect(manager.sendTransaction(anyObject(ZigBeeCommand.class), anyObject(ZigBeeTransactionMatcher.class)))
+               .andAnswer(() -> {
+                  sent.add((ZigBeeCommand) getCurrentArguments()[0]);
+                  return null;
+               }).anyTimes();
          replay(manager);
+      }
+
+      // How often a device was asked for its OTA upgrade status, which is
+      // how the OTA server starts completing an upgrade
+      long upgradeStatusReads() {
+         return sent.stream()
+               .filter(command -> command instanceof ReadAttributesCommand
+                     && Integer.valueOf(OTA_CLUSTER).equals(command.getClusterId())
+                     && ((ReadAttributesCommand) command).getIdentifiers()
+                           .contains(ZclOtaUpgradeCluster.ATTR_IMAGEUPGRADESTATUS))
+               .count();
       }
 
       // Adds a device with the OTA cluster on endpoint 1, and returns that endpoint
@@ -694,6 +783,50 @@ public class ZBOtaServiceTest {
          out.write(b);
          out.flush();
          Thread.sleep(50);
+      }
+   }
+
+   /**
+    * Can hold the OTA library's status reports to its listeners, as a busy
+    * notification thread would, and then run them.
+    */
+   private static final class HeldNotifications extends NotificationService {
+      private final List<Runnable> held = new ArrayList<>();
+      private boolean holding;
+
+      synchronized void hold() {
+         holding = true;
+      }
+
+      // Runs the reports held, on this thread, and returns how many
+      int release() {
+         List<Runnable> reports;
+         synchronized (this) {
+            holding = false;
+            reports = new ArrayList<>(held);
+            held.clear();
+         }
+         reports.forEach(Runnable::run);
+         return reports.size();
+      }
+
+      @Override
+      public void execute(Runnable task) {
+         synchronized (this) {
+            if (holding && isStatusReport(task)) {
+               held.add(task);
+               return;
+            }
+         }
+         super.execute(task);
+      }
+
+      // The task the OTA server queues for each listener when its status
+      // changes, the one that carries the status
+      private static boolean isStatusReport(Runnable task) {
+         return task.getClass().getEnclosingClass() == ZclOtaUpgradeServer.class
+               && Arrays.stream(task.getClass().getDeclaredFields())
+                     .anyMatch(field -> field.getType() == ZigBeeOtaServerStatus.class);
       }
    }
 

@@ -115,24 +115,45 @@ public class ZBOtaService {
       final ZclOtaUpgradeServer server;
       final ZigBeeEndpoint endpoint;
 
+      // Set, holding attachLock, once it's out of activeServers: its update
+      // ended, or was replaced, cancelled or reset. The OTA library hands
+      // each status to a thread pool, so one already queued can still
+      // arrive after that, even once the listener is removed. From then on
+      // it reports nothing and isn't told to complete, so the device's next
+      // update isn't reported failed or complete by a server that's gone.
+      private boolean retired;
+      // Set with retired when a cancel or reset cancelled its transfer,
+      // whose cancellation is still reported, as before
+      private boolean reportsCancel;
+
       Attached(long ieeeAddr, ZclOtaUpgradeServer server, ZigBeeEndpoint endpoint) {
          this.ieeeAddr = ieeeAddr;
          this.server = server;
          this.endpoint = endpoint;
       }
 
+      // attachLock is held throughout, so a server can't be retired between
+      // the check and its report
       @Override
       public void otaStatusUpdate(ZigBeeOtaServerStatus status, int percent) {
-         logger.info("OTA status for IEEE={}: {} ({}%)",
-               String.format("%016X", ieeeAddr), status, percent);
-         reportProgress(ieeeAddr, status, percent);
+         synchronized (attachLock) {
+            if (retired && !(reportsCancel && status == ZigBeeOtaServerStatus.OTA_CANCELLED)) {
+               logger.debug("Ignoring OTA status {} for IEEE={} from a server no longer attached",
+                     status, String.format("%016X", ieeeAddr));
+               return;
+            }
 
-         if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
-            server.completeUpgrade();
-         }
+            logger.info("OTA status for IEEE={}: {} ({}%)",
+                  String.format("%016X", ieeeAddr), status, percent);
+            reportProgress(ieeeAddr, status, percent);
 
-         if (isTerminalStatus(status)) {
-            ended(this);
+            if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
+               server.completeUpgrade();
+            }
+
+            if (isTerminalStatus(status)) {
+               ended(this);
+            }
          }
       }
    }
@@ -271,8 +292,7 @@ public class ZBOtaService {
             // Nothing more is reported for it, cancelled included: the
             // device's update is now the new one, as when a download is
             // replaced, whose failure isn't reported either
-            replaced.server.removeListener(replaced);
-            retire(replaced);
+            retire(replaced, false);
          }
       }
       if (earlier != null) {
@@ -339,7 +359,7 @@ public class ZBOtaService {
          update = pending.remove(ieeeAddr);
          attached = activeServers.remove(ieeeAddr);
          if (attached != null) {
-            retire(attached);
+            retire(attached, true);
          }
       }
       if (update != null) {
@@ -356,7 +376,7 @@ public class ZBOtaService {
       synchronized (attachLock) {
          updates = new ArrayList<>(pending.values());
          pending.clear();
-         activeServers.values().forEach(this::retire);
+         activeServers.values().forEach(attached -> retire(attached, true));
          activeServers.clear();
       }
       updates.forEach(update -> update.stop(watchdog));
@@ -434,23 +454,27 @@ public class ZBOtaService {
 
    /**
     * Stops a server taken out of activeServers and takes it off its
-    * endpoint. One still serving the device is cancelled, which reports the
-    * update cancelled unless its listener is gone; one whose update ended
-    * has nothing to cancel. Called holding attachLock.
+    * endpoint. One still serving the device is cancelled; the OTA library
+    * then reports a transfer under way as cancelled, which is passed on only
+    * if reportCancel is set. One whose update ended has nothing to cancel.
+    * Called holding attachLock.
     */
-   private void retire(Attached attached) {
+   private void retire(Attached attached, boolean reportCancel) {
       if (!isTerminalStatus(attached.server.getServerStatus())) {
+         attached.reportsCancel = reportCancel;
          attached.server.cancelUpgrade();
       }
       detach(attached);
    }
 
    /**
-    * Takes a server off its endpoint, unless it's off already. That shuts it
-    * down: it stops answering the device and its timer thread ends. Called
-    * holding attachLock.
+    * Retires a server taken out of activeServers, so it reports nothing
+    * more, see Attached, and takes it off its endpoint, unless it's off
+    * already. That shuts it down: it stops answering the device and its
+    * timer thread ends. Called holding attachLock.
     */
    private void detach(Attached attached) {
+      attached.retired = true;
       if (attached.endpoint.getApplication(OTA_CLUSTER_ID) == attached.server) {
          attached.endpoint.removeApplication(OTA_CLUSTER_ID);
       }
