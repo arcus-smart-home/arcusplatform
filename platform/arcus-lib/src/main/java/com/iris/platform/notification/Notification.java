@@ -134,7 +134,7 @@ public class Notification {
               + ", messageKey=" + messageKey
               + ", messageParams=" + (messageParams == null ? null : messageParams.keySet())
               + ", customMessage=" + redacted(customMessage)
-              + ", deliveryEndpoint=" + (isPushToken(method) ? tail(deliveryEndpoint) : redacted(deliveryEndpoint))
+              + ", deliveryEndpoint=" + (isPushToken(method) ? pushTokenTail(deliveryEndpoint) : redacted(deliveryEndpoint))
               + ", emailRecipient=" + redacted(emailRecipient)
               + ", deliveryAttempts=" + deliveryAttempts
               + ", txTimestamp=" + txTimestamp
@@ -159,7 +159,7 @@ public class Notification {
               messageKey, Redaction.maskSecretValues(messageParams), customMessage, txTimestamp, timeToLive, emailRecipient);
         audit.rxTimestamp = rxTimestamp;
         audit.deliveryAttempts = deliveryAttempts;
-        audit.deliveryEndpoint = isPushToken(method) ? tail(deliveryEndpoint) : deliveryEndpoint;
+        audit.deliveryEndpoint = isPushToken(method) ? pushTokenTail(deliveryEndpoint) : deliveryEndpoint;
         return JSON.toJson(audit);
     }
 
@@ -167,7 +167,11 @@ public class Notification {
         return method == NotificationMethod.GCM || method == NotificationMethod.APNS;
     }
 
-    private static String tail(String token) {
+    /**
+     * A push token as the audit and the log show it: its last few characters, enough to match it to a
+     * mobile device, or {@value Redaction#REDACTED} when it is too short to show any of it.
+     */
+    public static String pushTokenTail(String token) {
         if (token == null || token.length() <= 2 * PUSH_TOKEN_TAIL) {
             return token == null ? null : Redaction.REDACTED;
         }
