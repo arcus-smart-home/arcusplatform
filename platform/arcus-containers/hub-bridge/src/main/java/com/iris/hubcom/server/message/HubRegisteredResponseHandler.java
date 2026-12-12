@@ -16,6 +16,10 @@
 package com.iris.hubcom.server.message;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
@@ -23,6 +27,7 @@ import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.server.session.Session;
 import com.iris.core.dao.HubDAO;
 import com.iris.hubcom.server.session.HubSession;
+import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
@@ -31,10 +36,13 @@ import com.iris.messages.model.Model;
 import com.iris.messages.model.hub.HubModel;
 import com.iris.platform.partition.Partitioner;
 import com.iris.population.PlacePopulationCacheManager;
+import com.iris.util.LogThrottle;
 
 @Singleton
 public class HubRegisteredResponseHandler extends DirectMessageHandler {
+   private static final Logger log = LoggerFactory.getLogger(HubRegisteredResponseHandler.class);
 
+   private final LogThrottle warnings = new LogThrottle(1, TimeUnit.HOURS);
    private final HubDAO hubDao;
    private final Partitioner partitioner;
 
@@ -57,9 +65,22 @@ public class HubRegisteredResponseHandler extends DirectMessageHandler {
 
    @Override
    protected void doHandle(Session session, PlatformMessage msg) {
-      Model m = hubDao.findHubModel(msg.getSource().getHubId());      
+      HubSession hubSession = (HubSession) session;
+      String hubId = hubSession.getHubId();
+      // The message filter only lets through an answer to a registration hub-bridge sent or forwarded
+      // on this session, and marks the session REGISTERED as it does. Checked again here, since this
+      // authorizes the hub without the checks HubConnectedHandler makes.
+      if(hubSession.getState() != State.REGISTERED) {
+         warnings.warn(log, hubId + " unsolicited", "Ignoring a registration answer from hub [{}], which wasn't sent a registration", hubId);
+         return;
+      }
+      Model m = hubDao.findHubModel(hubId);
+      String placeId = m == null ? null : HubModel.getPlace(m);
+      if(placeId == null) {
+         warnings.warn(log, hubId + " no place", "Ignoring a registration answer from hub [{}], which isn't registered at a place", hubId);
+         return;
+      }
       authorized(session, m, msg.getCorrelationId());
-      String placeId = HubModel.getPlace(m);
       sendHubAdded(m, msg.getCorrelationId(), getPlacePopulationCacheManager().getPopulationByPlaceId(UUID.fromString(placeId)));
       ((HubSession) session).setPartition(partitioner.getPartitionForPlaceId(placeId));
    }

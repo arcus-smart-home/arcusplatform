@@ -15,10 +15,13 @@
  */
 package com.iris.hubcom.bus;
 
+import java.util.concurrent.TimeUnit;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.inject.Inject;
+import com.google.inject.name.Named;
 import com.iris.bridge.bus.PlatformBusListener;
 import com.iris.bridge.server.netty.BridgeMdcUtil;
 import com.iris.bridge.server.session.ClientToken;
@@ -26,15 +29,32 @@ import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.hubcom.authz.HubMessageFilter;
 import com.iris.hubcom.server.session.HubSession;
+import com.iris.hubcom.server.session.HubSession.RevokeCause;
+import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
 import com.iris.io.Serializer;
 import com.iris.io.json.JSON;
 import com.iris.messages.HubMessage;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.address.Address;
+import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
+import com.iris.messages.services.PlatformConstants;
 import com.iris.util.MdcContext.MdcContextReference;
 
 public class HubPlatformBusListener implements PlatformBusListener {
    private final static Logger logger = LoggerFactory.getLogger(HubPlatformBusListener.class);
+   // WebSocket close status for a normal closure
+   static final int CLOSE_DEREGISTERED = 1000;
+   // where HubDeleteHandler sends a deleted hub's deregistration from
+   private static final Address HUB_SERVICE = Address.platformService(PlatformConstants.SERVICE_HUB);
+
+   // How long a deleted hub's socket stays open after it is sent its deregistration. The agent factory
+   // resets on it and then restarts, which closes the socket. Closing it here first would make the
+   // agent reconnect at once (its backoff starts at zero after a working connection), still holding
+   // its account and place, before the reset: it would then find no row and be recorded as orphaned.
+   @Inject(optional = true) @Named("hub.deregister.close.delay.ms")
+   long deregisterCloseDelayMs = TimeUnit.MINUTES.toMillis(3);
 
    private final HubMessageFilter filter;
    private final SessionRegistry sessionRegistry;
@@ -69,10 +89,40 @@ public class HubPlatformBusListener implements PlatformBusListener {
             return;
          }
 
+         HubSession hubSession = (HubSession) session;
+         // registering the hub at a place (AbstractRegisterHubHandler): its answer authorizes it, and
+         // the filter only lets through an answer to a registration that was sent. An authorized hub,
+         // or one that has answered already, is left as it is.
+         if (isRegistration(msg) && hubSession.startRegistration()) {
+            hubSession.setUnauthReason(UnauthorizedReason.REGISTERING);
+         }
+
          byte[] payload = platformSerializer.serialize(msg);
          byte[] message = hubSerializer.serialize(HubMessage.createPlatform(payload));
          session.sendMessage(message);
+
+         if (isDeletion(msg)) {
+            // The platform sends this when it deletes the hub, just after it removes the hub's row
+            // (HubDeleteHandler). The agent factory resets on it. Revoking the session means a hub that
+            // ignores it can't go on acting for its old place on this connection: nothing passes either
+            // way from now on. The socket is closed after a delay, to let a working hub finish its reset
+            // first (see deregisterCloseDelayMs).
+            logger.info("Revoking the session of hub [{}], which was deregistered; closing it in {} ms", hubSession.getHubId(), deregisterCloseDelayMs);
+            hubSession.revoke(RevokeCause.DEREGISTERED, CLOSE_DEREGISTERED, deregisterCloseDelayMs, TimeUnit.MILLISECONDS);
+         }
       }
+   }
+
+   private static boolean isRegistration(PlatformMessage msg) {
+      return MessageConstants.MSG_HUB_REGISTERED_REQUEST.equals(msg.getMessageType()) && HUB_SERVICE.equals(msg.getSource());
+   }
+
+   // only the hub service's event: a client at the hub's place can send a request of the same type
+   private static boolean isDeletion(PlatformMessage msg) {
+      return
+            HubAdvancedCapability.DeregisterEvent.NAME.equals(msg.getMessageType()) &&
+            !msg.isRequest() &&
+            HUB_SERVICE.equals(msg.getSource());
    }
 
 }

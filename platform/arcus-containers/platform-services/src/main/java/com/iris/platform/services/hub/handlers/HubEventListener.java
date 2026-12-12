@@ -37,6 +37,7 @@ import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.core.dao.DeviceDAO;
 import com.iris.core.dao.HubAttributesPersistenceFilter;
 import com.iris.core.dao.HubDAO;
+import com.iris.core.dao.PlatformOwnedHubAttributes;
 import com.iris.core.platform.AbstractPlatformMessageListener;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.core.platform.PlatformService;
@@ -306,7 +307,9 @@ public class HubEventListener
       }
 
       if(HubCapability.REGISTRATIONSTATE_REGISTERED.equals(value.getAttributes().get(HubCapability.ATTR_REGISTRATIONSTATE))) {
-         // if the hub has just been registered, then its partition changes and we need to stop tracking here
+         // The registration handlers send this once they've saved the account and place: the hub's
+         // partition changes, so this stops tracking it here. A hub can send one too. Nothing in it is
+         // saved, so the only effect is that the hub isn't tracked here until hub-bridge's next heartbeat.
          hubRegistry.remove(hubId);
       }
       else {
@@ -489,12 +492,18 @@ public class HubEventListener
       updateHubAttributes(hub, value);
    }
 
+   /**
+    * Saves what a hub reported about itself. The row is the one the message's source address names,
+    * which hub-bridge has checked against the hub's certificate; the body can't name another hub's
+    * row or change this one's ID, account, place or registration state.
+    */
    private void updateHubAttributes(Hub hub, MessageBody value) {
-      Map<String, Object> changed = hubTransformer.merge(hub, value.getAttributes());
+      Map<String, Object> reported = PlatformOwnedHubAttributes.strip(hub.getId(), hub, value.getAttributes());
+      Map<String, Object> changed = hubTransformer.merge(hub, reported);
       if(!changed.isEmpty()) {
          hubDao.save(hub);
       }
-      Map<String, Object> attrs = filter.filter(value.getAttributes());
+      Map<String, Object> attrs = filter.filter(reported);
       if(!attrs.isEmpty()) {
          hubDao.updateAttributes(hub.getId(), attrs);
       }

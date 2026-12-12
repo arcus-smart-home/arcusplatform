@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -42,6 +43,7 @@ import com.iris.device.model.CapabilityDefinition;
 import com.iris.messages.model.ChildId;
 import com.iris.messages.model.CompositeId;
 import com.iris.model.Version;
+import com.iris.util.LogThrottle;
 
 public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTransformer<B> {
 
@@ -50,6 +52,11 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
    private static final TypeLiteral<List<UUID>> listOfUUIDS = new TypeLiteral<List<UUID>>() {};
    private static final TypeLiteral<Map<String,UUID>> mapOfUUIDs = new TypeLiteral<Map<String,UUID>>() {};
 
+   // The attributes come from hubs and clients too, which choose their names and how many there are
+   // in a message. So each name is warned about once an hour, cleaned, and at most this many warnings
+   // a minute go out per transformer; the rest go to debug.
+   static final int MAX_WARNINGS_PER_MINUTE = 10;
+   private final LogThrottle warnings = new LogThrottle(1, TimeUnit.HOURS, MAX_WARNINGS_PER_MINUTE);
    private final CapabilityRegistry capabilityRegistry;
    private final Set<String> capabilitiesToTransform;
    private final Class<B> clazz;
@@ -130,7 +137,8 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
          Map<String, Object> oldAttributes = new HashMap<>();
          for(Map.Entry<String, Object> entry : newAttributes.entrySet()) {
             if(!Utils.isNamespaced(entry.getKey())) {
-               log.warn("Ignoring unnamespaces attribute {}", entry.getKey());
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "unnamespaced " + name, "Ignoring unnamespaced attribute {}", name);
                continue;
             }
             String capName = Utils.getNamespace(entry.getKey());
@@ -139,12 +147,14 @@ public class ReflectiveBeanAttributesTransformer<B> implements BeanAttributesTra
             }
             CapabilityDefinition capDef = capabilityRegistry.getCapabilityDefinitionByNamespace(capName);
             if(capDef == null) {
-               log.warn("Unable to find capability definition for {}, attribute {} will be ignored", capName, entry.getKey());
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "capability " + name, "Unable to find capability definition for {}, attribute {} will be ignored", LogThrottle.clean(capName), name);
                continue;
             }
             AttributeDefinition attrDef = capDef.getAttributes().get(entry.getKey());
             if(attrDef == null) {
-               log.warn("No attribute definition found for {}, within capability definition {}", entry.getKey(), capName);
+               String name = LogThrottle.clean(entry.getKey());
+               warnings.warn(log, "attribute " + name, "No attribute definition found for {}, within capability definition {}", name, LogThrottle.clean(capName));
                continue;
             }
             oldAttributes.put(entry.getKey(), getValue(bean, attrDef));

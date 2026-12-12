@@ -50,12 +50,13 @@ public class HubSessionFactory implements SessionFactory {
       HubClientToken token = ((HubClient) client).getToken();
       HubSession session = new HubSession(parent, channel, bridgeMetrics, token) {
 
-         /* (non-Javadoc)
-          * @see com.iris.hubcom.server.session.HubSession#setState(com.iris.hubcom.server.session.HubSession.State)
-          */
          @Override
-         public void setState(State state) {
-            super.setState(state);
+         protected void stateChanged(State state) {
+            // called outside the session's lock, so a change made just before a revoke can get here
+            // after it; a revoked session acts for no place, and is told nothing more
+            if(isRevoked()) {
+               return;
+            }
             fire(getMethod(state), this);
          }
 
@@ -64,7 +65,10 @@ public class HubSessionFactory implements SessionFactory {
           */
          @Override
          public void destroy() {
-            fire(HubSessionListener::onDisconnected, this);
+            // revoked and then closed, a session is destroyed twice; the listener hears of it once
+            if(firstDisconnect()) {
+               fire(HubSessionListener::onDisconnected, this);
+            }
             super.destroy();
          }
 

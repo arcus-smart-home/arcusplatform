@@ -16,10 +16,13 @@
 package com.iris.hubcom.authz;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Predicates;
 import com.iris.bootstrap.ServiceLocator;
@@ -44,6 +47,11 @@ import com.iris.protocol.ProtocolMessage;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.test.IrisTestCase;
 import com.iris.test.Modules;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 @Modules({MessagesModule.class, InMemoryMessageModule.class, SimplePartitionModule.class, HubAuthModule.class })
 public class TestDefaultHubMessageFilterImpl extends IrisTestCase {
@@ -150,6 +158,38 @@ public class TestDefaultHubMessageFilterImpl extends IrisTestCase {
                .create();
       assertFalse(authorizer.acceptFromHub(clientSession, msg));
       assertEquals(before + 1, counterValue("bridge.hub.authz.source.mismatch"));
+   }
+
+   @Test
+   public void testSourceMismatchWarnsOnceAnHourPerHubWithTheAddressCleaned() {
+      // a hub can reconnect as often as it likes, so this isn't once per session
+      Logger logger = (Logger) LoggerFactory.getLogger(DefaultHubMessageFilterImpl.class);
+      Level level = logger.getLevel();
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      logger.setLevel(Level.DEBUG);
+      PlatformMessage msg =
+            PlatformMessage
+               .buildMessage(MessageBody.pong(), Address.hubService("DEF-5678", "hub\r\n2026-12-10 WARN forged"), Address.platformService(HubCapability.NAMESPACE))
+               .create();
+      try {
+         for(int i = 0; i < 3; i++) {
+            HubSession session = new HubSession(null, null, new BridgeMetrics("test"), clientToken);
+            session.setState(State.AUTHORIZED);
+            assertFalse(authorizer.acceptFromHub(session, msg));
+         }
+      }
+      finally {
+         logger.detachAppender(appender);
+         logger.setLevel(level);
+      }
+
+      List<ILoggingEvent> warnings = appender.list.stream().filter((e) -> e.getLevel() == Level.WARN).collect(Collectors.toList());
+      assertEquals(1, warnings.size());
+      String message = warnings.get(0).getFormattedMessage();
+      assertFalse(message, message.contains("\r") || message.contains("\n"));
+      assertTrue(message, message.contains("forged"));
    }
 
    @Test

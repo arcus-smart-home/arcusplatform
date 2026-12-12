@@ -87,7 +87,12 @@ public class TestOnDeleteHandler extends IrisMockTestCase {
    public void testPlaceWithHubDeletesHub() throws Exception {
       EasyMock.expect(hubDao.findHubForPlace(hub.getPlace())).andReturn(hub);
       hubDao.delete(hub);
-      EasyMock.expectLastCall();
+      // the row goes before the hub is told: a hub that connects again before its factory reset
+      // mustn't find it
+      EasyMock.expectLastCall().andAnswer(() -> {
+         assertNull("not deregistered yet", bus.poll());
+         return null;
+      });
       replay();
 
       onDeleteHandler.handleStaticEvent(createDelete());

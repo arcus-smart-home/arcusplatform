@@ -241,6 +241,194 @@ public class TestHubEventListener extends IrisMockTestCase {
    }
 
    @Test
+   public void testReportCannotChangeAccountPlaceOrRegistrationState() throws Exception {
+      UUID account = hub.getAccount();
+      UUID place = hub.getPlace();
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      PlatformMessage report = PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_REPORT,
+                  ImmutableMap.of(
+                        HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+                        HubCapability.ATTR_PLACE, UUID.randomUUID().toString(),
+                        HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_UNREGISTERED,
+                        HubAdvancedCapability.ATTR_AGENTVER, "1.0.97"
+                  )
+            ),
+            Address.hubService(hubId, "hub")
+      );
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      replay();
+
+      listener.onMessage(report);
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals(account, saved.getValue().getAccount());
+      assertEquals(place, saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_REGISTERED, saved.getValue().getRegistrationState());
+      // what the hub does own is still saved
+      assertEquals("1.0.97", saved.getValue().getAgentver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeCannotChangeAccountOrPlace() throws Exception {
+      // nothing the hub may change is in it, so nothing is saved
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(
+                        HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+                        HubCapability.ATTR_PLACE, UUID.randomUUID().toString()
+                  )
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeCannotOrphanTheHub() throws Exception {
+      // ORPHANED would stop the hub being registered until its next connect
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_ORPHANED)
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testRegisteredValueChangeFromTheHubOnlyStopsTrackingIt() throws Exception {
+      // the registration handlers send this after saving the account and place; a hub can send one
+      // too, and nothing in it is saved
+      expectGetHubByIdAndReturn(hub);
+      EasyMock.expect(mockRegistry.remove(hubId)).andReturn(true);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(
+                        HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED,
+                        HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+                        HubCapability.ATTR_PLACE, UUID.randomUUID().toString(),
+                        HubAdvancedCapability.ATTR_AGENTVER, "1.0.97"
+                  )
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeNamingAnotherHubLeavesThatHubAlone() throws Exception {
+      // the row comes from the source address: only this hub's row is read, and nothing is written
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(HubCapability.ATTR_ID, "VIC-9999")
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeWithAnotherHubsBaseIdLeavesThatHubAlone() throws Exception {
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(Capability.ATTR_ID, "VIC-9999")
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeWithAnotherHubsIdUpdatesOnlyThisHub() throws Exception {
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      mockHubDao.updateAttributes(hubId, ImmutableMap.of(HubZwaveCapability.ATTR_FIRMWARE, "firmwares"));
+      EasyMock.expectLastCall();
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_VALUE_CHANGE,
+                  ImmutableMap.of(
+                        HubCapability.ATTR_ID, "VIC-9999",
+                        HubAdvancedCapability.ATTR_OSVER, "2.0.1.022",
+                        HubZwaveCapability.ATTR_FIRMWARE, "firmwares"
+                  )
+            ),
+            Address.hubService(hubId, "hub")
+      ));
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals("2.0.1.022", saved.getValue().getOsver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testReportRepeatingItsIdentityIsSaved() throws Exception {
+      // the agent's full report repeats its ID and the account and place it was registered to
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      Map<String, Object> attributes = new HashMap<>();
+      attributes.put(HubCapability.ATTR_ID, hubId);
+      attributes.put(HubCapability.ATTR_ACCOUNT, hub.getAccount().toString());
+      attributes.put(HubCapability.ATTR_PLACE, hub.getPlace().toString());
+      attributes.put(HubCapability.ATTR_MODEL, "IH300");
+      attributes.put(HubAdvancedCapability.ATTR_AGENTVER, "1.0.97");
+      attributes.put(HubZwaveCapability.ATTR_FIRMWARE, "firmwares");
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      mockHubDao.updateAttributes(hubId, ImmutableMap.of(HubZwaveCapability.ATTR_FIRMWARE, "firmwares"));
+      EasyMock.expectLastCall();
+      replay();
+
+      listener.onMessage(PlatformMessage.createBroadcast(MessageBody.buildMessage(Capability.EVENT_REPORT, attributes), Address.hubService(hubId, "hub")));
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals(hub.getAccount(), saved.getValue().getAccount());
+      assertEquals(hub.getPlace(), saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_REGISTERED, saved.getValue().getRegistrationState());
+      assertEquals("IH300", saved.getValue().getModel());
+      assertEquals("1.0.97", saved.getValue().getAgentver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
    public void testUntrackedValuesChanged() throws Exception {
       PlatformMessage valueChange = PlatformMessage.createBroadcast(
             MessageBody.buildMessage(
