@@ -138,6 +138,47 @@ public class HubAlarmSubsystemIncidentRetryTest extends HubAlarmSubsystemTestCas
    }
 
    @Test
+   public void testNewTriggersForAWaitingAlarmDoNotDelayAnotherAlarmsRetry() throws Exception {
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(PanicAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout"))
+         .andReturn(incidentAddress);
+      // WATER fails its first attempt and the attempt its next report makes
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(WaterAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout")).times(2);
+      expectUpdateIncident();
+      stageDisarmed(ImmutableSet.<String>of());
+      start();
+
+      IncidentTrigger firstLeak = trigger(WaterAlarm.NAME, IncidentTrigger.EVENT_LEAK, leak);
+      IncidentTrigger panic = trigger(PanicAlarm.NAME, IncidentTrigger.EVENT_KEYPAD, keypad);
+      reportAlerts(waterAlert(firstLeak), panicAlert(panic));
+      assertTrue(AlarmIncidentRetry.isPending(context, WaterAlarm.NAME));
+      assertTrue(AlarmIncidentRetry.isPending(context, PanicAlarm.NAME));
+      // 4 s pass, both retries are due in about 1 s
+      advanceIncidentRetryClock(AlarmIncidentRetry.INITIAL_DELAY_MS - 1000);
+      Date retry = context.getVariable(AlarmIncidentRetry.TO_RETRY).as(Date.class);
+
+      // WATER triggers again and that attempt fails too
+      Model leak2 = addLeakDetector(LeakH2OCapability.STATE_SAFE);
+      reportAlerts(waterAlert(firstLeak, trigger(WaterAlarm.NAME, IncidentTrigger.EVENT_LEAK, leak2)), panicAlert(panic));
+      assertEquals(2, AlarmIncidentRetry.getPendingAlarms(context).get(WaterAlarm.NAME).getFailures());
+      assertEquals("a failed attempt on a new trigger must not move the timer later", retry, context.getVariable(AlarmIncidentRetry.TO_RETRY).as(Date.class));
+
+      // PANIC is retried when it is due, WATER waits for its own backoff
+      subsystem.onEvent(timeout(AlarmIncidentRetry.TO_RETRY), context);
+      assertFalse(AlarmIncidentRetry.isPending(context, PanicAlarm.NAME));
+      assertTrue(AlarmIncidentRetry.isPending(context, WaterAlarm.NAME));
+      assertEquals(2, AlarmIncidentRetry.getPendingAlarms(context).get(WaterAlarm.NAME).getFailures());
+      assertEquals(
+            AlarmIncidentRetry.getPendingAlarms(context).get(WaterAlarm.NAME).getDue(),
+            context.getVariable(AlarmIncidentRetry.TO_RETRY).as(Date.class).getTime()
+      );
+      verify();
+   }
+
+   @Test
    public void testPrealertTimeoutStillAlertsWhenIncidentCreationFails() throws Exception {
       stagePreAlert(AlarmSubsystemCapability.SECURITYMODE_ON, contact);
       expectAddAlertAndFail(SecurityAlarm.NAME);

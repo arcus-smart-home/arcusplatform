@@ -54,6 +54,7 @@ public class PlatformAlarmSubsystemIncidentRetryTest extends PlatformAlarmSubsys
 
    private Model smoke1;
    private Model smoke2;
+   private Model smoke3;
    private Model co;
    private Model thermostat;
 
@@ -61,6 +62,7 @@ public class PlatformAlarmSubsystemIncidentRetryTest extends PlatformAlarmSubsys
    public void startSubsystem() throws Exception {
       smoke1 = addSmokeDevice(SmokeCapability.SMOKE_SAFE);
       smoke2 = addSmokeDevice(SmokeCapability.SMOKE_SAFE);
+      smoke3 = addSmokeDevice(SmokeCapability.SMOKE_SAFE);
       co = addCODevice(CarbonMonoxideCapability.CO_SAFE);
       thermostat = addModel(
             ModelFixtures
@@ -161,6 +163,132 @@ public class PlatformAlarmSubsystemIncidentRetryTest extends PlatformAlarmSubsys
       restarted.onEvent(timeout(AlarmIncidentRetry.TO_RETRY), context);
       assertEquals(incidentAddress.getRepresentation(), context.model().getCurrentIncident());
       assertNoRetryPending();
+      verify();
+   }
+
+   @Test
+   public void testFirstFailureOfAnotherAlarmDoesNotDelayARetryThatIsDue() {
+      // CO fails its first attempt and three retries, then succeeds
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(CarbonMonoxideAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout")).times(4)
+         .andReturn(incidentAddress);
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(SmokeAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout"))
+         .andReturn(incidentAddress);
+      incidentService.updateIncident(EasyMock.eq(context), EasyMock.<List<IncidentTrigger>>anyObject());
+      EasyMock.expectLastCall().times(2);
+      replay();
+
+      trigger(co);
+      fireRetry();
+      fireRetry();
+      fireRetry();
+      assertEquals(4, failures(CarbonMonoxideAlarm.NAME));
+      // CO's next retry is 30 s out; once 28 s have passed it is due in 2 s
+      advanceIncidentRetryClock(AlarmIncidentRetry.MAX_DELAY_MS - 2000);
+      Date coRetry = retryTime();
+      assertEquals(dueTime(CarbonMonoxideAlarm.NAME), coRetry.getTime());
+
+      trigger(smoke1);
+      assertRetryPending(SmokeAlarm.NAME);
+      assertEquals("another alarm's failure must not move the timer later", coRetry, retryTime());
+      // SMOKE backs off on its own count, not CO's
+      assertEquals(1, failures(SmokeAlarm.NAME));
+      assertTrue("SMOKE's first retry should be about 5 s out", dueTime(SmokeAlarm.NAME) - System.currentTimeMillis() <= AlarmIncidentRetry.INITIAL_DELAY_MS);
+
+      // the timer fires for CO, and SMOKE isn't due yet
+      fireRetry();
+      assertFalse(AlarmIncidentRetry.isPending(context, CarbonMonoxideAlarm.NAME));
+      assertRetryPending(SmokeAlarm.NAME);
+      assertEquals(1, failures(SmokeAlarm.NAME));
+      assertEquals("the timer moves on to SMOKE's first retry", dueTime(SmokeAlarm.NAME), retryTime().getTime());
+
+      fireRetry();
+      assertNoRetryPending();
+      verify();
+   }
+
+   @Test
+   public void testRepeatedTriggersOfAWaitingAlarmDoNotDelayAnotherAlarmsRetry() {
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(CarbonMonoxideAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout"))
+         .andReturn(incidentAddress);
+      // SMOKE fails its first attempt and the attempt each later trigger makes
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(SmokeAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout")).times(3);
+      expectUpdateIncident();
+      replay();
+
+      trigger(co);
+      // 4 s pass, CO's retry is due in about 1 s
+      advanceIncidentRetryClock(AlarmIncidentRetry.INITIAL_DELAY_MS - 1000);
+      Date coRetry = retryTime();
+
+      trigger(smoke1);
+      assertEquals(coRetry, retryTime());
+      trigger(smoke2);
+      assertEquals("a failed attempt on a new trigger must not move the timer later", coRetry, retryTime());
+      trigger(smoke3);
+      assertEquals("a failed attempt on a new trigger must not move the timer later", coRetry, retryTime());
+      assertEquals(3, failures(SmokeAlarm.NAME));
+
+      // CO is retried when it is due, SMOKE waits for its own backoff
+      fireRetry();
+      assertFalse(AlarmIncidentRetry.isPending(context, CarbonMonoxideAlarm.NAME));
+      assertRetryPending(SmokeAlarm.NAME);
+      assertEquals(3, failures(SmokeAlarm.NAME));
+      assertEquals(dueTime(SmokeAlarm.NAME), retryTime().getTime());
+      verify();
+   }
+
+   @Test
+   public void testRestartKeepsEachAlarmsBackoff() throws Exception {
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(CarbonMonoxideAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout")).anyTimes();
+      EasyMock
+         .expect(incidentService.addAlert(EasyMock.eq(context), EasyMock.eq(SmokeAlarm.NAME), EasyMock.<List<IncidentTrigger>>anyObject()))
+         .andThrow(new RuntimeException("Cassandra timeout")).anyTimes();
+      replay();
+
+      trigger(co);
+      fireRetry();
+      fireRetry();
+      trigger(smoke1);
+      assertEquals(3, failures(CarbonMonoxideAlarm.NAME));
+      assertEquals(1, failures(SmokeAlarm.NAME));
+      long coDue = dueTime(CarbonMonoxideAlarm.NAME);
+      long smokeDue = dueTime(SmokeAlarm.NAME);
+      assertTrue(smokeDue < coDue);
+
+      // a new instance only has what was saved with the subsystem, and the timer was lost
+      context.setVariable(AlarmIncidentRetry.TO_RETRY, null);
+      PlatformAlarmSubsystem restarted = new PlatformAlarmSubsystem(incidentService, true);
+      restarted.setDefinitionRegistry(ClasspathDefinitionRegistry.instance());
+      restarted.onEvent(SubsystemLifecycleEvent.started(context.model().getAddress()), context);
+      assertEquals(3, failures(CarbonMonoxideAlarm.NAME));
+      assertEquals(1, failures(SmokeAlarm.NAME));
+      assertEquals(coDue, dueTime(CarbonMonoxideAlarm.NAME));
+      assertEquals("the timer is set for the earliest attempt due", smokeDue, retryTime().getTime());
+      assertTimeoutSet(AlarmIncidentRetry.TO_RETRY);
+
+      // only SMOKE is due
+      restarted.onEvent(timeout(AlarmIncidentRetry.TO_RETRY), context);
+      commit();
+      assertEquals(2, failures(SmokeAlarm.NAME));
+      assertEquals(3, failures(CarbonMonoxideAlarm.NAME));
+      assertEquals(coDue, dueTime(CarbonMonoxideAlarm.NAME));
+
+      // CO carries on backing off from its own count before the restart: 20 s, then 30 s
+      advanceIncidentRetryClock(coDue - System.currentTimeMillis());
+      restarted.onEvent(new ScheduledEvent(model.getAddress(), dueTime(CarbonMonoxideAlarm.NAME)), context);
+      commit();
+      assertEquals(4, failures(CarbonMonoxideAlarm.NAME));
+      assertTrue("CO should back off to 30 s", dueTime(CarbonMonoxideAlarm.NAME) - System.currentTimeMillis() > AlarmIncidentRetry.getDelayMs(2));
       verify();
    }
 
@@ -342,6 +470,14 @@ public class PlatformAlarmSubsystemIncidentRetryTest extends PlatformAlarmSubsys
 
    private Date retryTime() {
       return context.getVariable(AlarmIncidentRetry.TO_RETRY).as(Date.class);
+   }
+
+   private int failures(String alarm) {
+      return AlarmIncidentRetry.getPendingAlarms(context).get(alarm).getFailures();
+   }
+
+   private long dueTime(String alarm) {
+      return AlarmIncidentRetry.getPendingAlarms(context).get(alarm).getDue();
    }
 
    private void assertRetryPending(String alarm) {

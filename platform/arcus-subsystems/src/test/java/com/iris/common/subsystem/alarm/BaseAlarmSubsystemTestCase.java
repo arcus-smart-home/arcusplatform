@@ -641,7 +641,24 @@ public abstract class BaseAlarmSubsystemTestCase<S extends BaseSubsystem<AlarmSu
 		EasyMock.expectLastCall();
 		return triggerCapture;
 	}
-	
+
+	/**
+	 * Moves the due time of every alarm waiting for its incident, and the retry timer, the given
+	 * number of milliseconds earlier, as if that much time had passed.
+	 */
+	protected void advanceIncidentRetryClock(long ms) {
+		Map<String, AlarmIncidentRetry.PendingAlarm> moved = new HashMap<>();
+		for(Map.Entry<String, AlarmIncidentRetry.PendingAlarm> e: AlarmIncidentRetry.getPendingAlarms(context).entrySet()) {
+			AlarmIncidentRetry.PendingAlarm pending = e.getValue();
+			moved.put(e.getKey(), new AlarmIncidentRetry.PendingAlarm(pending.getTriggers(), pending.getFailures(), pending.getDue() - ms));
+		}
+		context.setVariable(AlarmIncidentRetry.VAR_PENDING, moved);
+		Date timer = context.getVariable(AlarmIncidentRetry.TO_RETRY).as(Date.class);
+		if(timer != null) {
+			SubsystemUtils.setTimeout(new Date(timer.getTime() - ms), context, AlarmIncidentRetry.TO_RETRY);
+		}
+	}
+
 	protected void expectCancelIncidentAndReturnError(Throwable cause, String alert) {
 		expectCancelIncidentAndReturn(Futures.<Void>immediateFailedFuture(cause), stageAlarmIncident(alert));
 	}

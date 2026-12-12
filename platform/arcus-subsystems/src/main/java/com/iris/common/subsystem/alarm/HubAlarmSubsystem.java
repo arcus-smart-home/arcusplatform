@@ -386,7 +386,7 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
          addAlertOrRetryLater(context, SecurityAlarm.NAME);
       }
       if(AlarmIncidentRetry.isRetryTimeout(event, context)) {
-         retryPendingIncidents(context);
+         retryPendingIncidents(context, event);
       }
    }
 
@@ -989,13 +989,13 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
       }
    }
 
-   private void retryPendingIncidents(SubsystemContext<AlarmSubsystemModel> context) {
+   private void retryPendingIncidents(SubsystemContext<AlarmSubsystemModel> context, ScheduledEvent event) {
       if(context.model().isAlarmStateCLEARING() || !isEmpty(context.getVariable(VAR_CANCELINCIDENT).as(String.class))) {
          // the alarm is being cancelled, nothing left to create
          AlarmIncidentRetry.clear(context);
          return;
       }
-      AlarmIncidentRetry.retry(context, (alertType) -> {
+      AlarmIncidentRetry.retryDue(context, event, (alertType) -> {
          addAlert(context, alertType);
          // the triggers weren't recorded while the incident was missing
          updateAlertIfNewTriggersOrLog(context, alertType);

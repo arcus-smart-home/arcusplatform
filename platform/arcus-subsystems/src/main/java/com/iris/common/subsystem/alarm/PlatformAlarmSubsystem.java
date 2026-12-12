@@ -309,7 +309,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			tryCancel(context);
 		}
 		if(AlarmIncidentRetry.isRetryTimeout(event, context)) {
-			AlarmIncidentRetry.retry(context, (alarm) -> addAlertToIncident(context, alarm));
+			AlarmIncidentRetry.retryDue(context, event, (alarm) -> addAlertToIncident(context, alarm));
 		}
 		security.onTimeout(context, event);
 		AlarmSubsystemState.timeout(context, event);
