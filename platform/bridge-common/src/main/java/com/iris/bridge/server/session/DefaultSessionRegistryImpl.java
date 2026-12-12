@@ -33,6 +33,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.client.ClientFactory;
+import com.iris.messages.Redaction;
 import com.iris.metrics.IrisMetrics;
 
 @Singleton
@@ -97,7 +98,7 @@ public class DefaultSessionRegistryImpl implements SessionRegistry  {
       // remove its replacement.
       if(ct != null && sessionMap.remove(ct, session) && session instanceof DefaultSessionImpl) {
     	 Client curClient = session.getClient();
-         logger.debug("Session destroyed [{}], session id [{}]", ct, curClient!=null?curClient.getSessionId():"");
+         logger.debug("Session destroyed [{}], session [{}]", ct, curClient!=null?Redaction.fingerprint(curClient.getSessionId()):"");
          countDestroyed(session);
          fireListeners(session);   
          ((DefaultSessionImpl) session).destroy0(); 	         

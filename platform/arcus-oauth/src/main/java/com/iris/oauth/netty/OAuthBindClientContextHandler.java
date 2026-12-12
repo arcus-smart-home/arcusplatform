@@ -39,6 +39,7 @@ import com.iris.bridge.server.CookieConfig;
 import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.client.ClientFactory;
 import com.iris.bridge.server.netty.BridgeMdcUtil;
+import com.iris.messages.Redaction;
 import com.iris.oauth.OAuthConfig;
 import com.iris.oauth.auth.SessionAuthDelegate;
 
@@ -80,7 +81,8 @@ public class OAuthBindClientContextHandler extends ChannelInboundHandlerAdapter 
          if(config.bindEndpoints().contains(uri.getPath())) {
             try {
                String sessionId = extractSessionId((FullHttpRequest) msg);
-               logger.debug("Extracted Session Id in BindClientContext: {}", sessionId);
+               // the session id is the client's credential, so only its fingerprint is logged
+               logger.debug("Binding session [{}] in BindClientContext", Redaction.fingerprint(sessionId));
                Client.bind(ctx.channel(), registry.load(sessionId));
                BridgeMdcUtil.bindHttpContext(registry, ctx.channel(), (FullHttpRequest) msg);
             }
@@ -113,14 +115,12 @@ public class OAuthBindClientContextHandler extends ChannelInboundHandlerAdapter 
       }
 
       String sessionId = null;
-      logger.trace("Found cookies: value = {}", cookieHeader);
       Set<Cookie> cookies = ServerCookieDecoder.STRICT.decode(cookieHeader);
       for (Cookie cookie : cookies) {
          if (cookieConfig.getAuthCookieName().equals(cookie.name())) {
-            logger.trace("Found {} cookie: value = {}", cookieConfig.getAuthCookieName(), cookie.value());
             sessionId = cookie.value();
             if (StringUtils.isNotEmpty(sessionId)) {
-               logger.trace("Token {} found in {} cookie.", sessionId, cookieConfig.getAuthCookieName());
+               logger.trace("Session found in {} cookie.", cookieConfig.getAuthCookieName());
             } else {
                sessionId = null;
             }
