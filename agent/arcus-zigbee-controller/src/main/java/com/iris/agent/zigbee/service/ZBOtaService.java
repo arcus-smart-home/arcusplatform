@@ -271,17 +271,11 @@ public class ZBOtaService {
    public void startFirmwareUpdate(long ieeeAddr, String url, String md5) {
       logger.info("Starting OTA firmware update for IEEE={} from {}", String.format("%016X", ieeeAddr), url);
 
-      ZigBeeNetworkManager nwkMgr = networkManager.get();
-      if (nwkMgr == null) {
-         logger.error("Cannot start OTA: network manager not available");
-         reportProgress(ieeeAddr, ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED, 0);
-         return;
-      }
-
       // Asking again replaces the device's update: an earlier request's
       // download is stopped, or dropped if it hasn't started, and a server
       // attached for one is cancelled and taken off its endpoint now, so the
-      // device isn't offered the old image while the new one downloads
+      // device isn't offered the old image while the new one downloads. That
+      // holds even if the new one can't start.
       Update update = new Update();
       Update earlier;
       Attached replaced;
@@ -301,6 +295,13 @@ public class ZBOtaService {
       if (replaced != null) {
          logger.info("Replaced the OTA server attached for IEEE={} with the new update",
                String.format("%016X", ieeeAddr));
+      }
+
+      ZigBeeNetworkManager nwkMgr = networkManager.get();
+      if (nwkMgr == null) {
+         logger.error("Cannot start OTA: network manager not available");
+         failed(ieeeAddr, update);
+         return;
       }
       downloads.execute(() -> update(ieeeAddr, url, update, nwkMgr));
    }
