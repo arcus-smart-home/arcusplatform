@@ -20,12 +20,18 @@ package com.iris.agent.zigbee.service;
 
 import static org.easymock.EasyMock.anyObject;
 import static org.easymock.EasyMock.createMock;
+import static org.easymock.EasyMock.createNiceMock;
 import static org.easymock.EasyMock.expect;
+import static org.easymock.EasyMock.getCurrentArguments;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.Closeable;
@@ -45,6 +51,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -52,22 +60,39 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import com.iris.agent.zigbee.util.ZBScheduler;
 import com.zsmartsystems.zigbee.IeeeAddress;
+import com.zsmartsystems.zigbee.ZigBeeEndpoint;
 import com.zsmartsystems.zigbee.ZigBeeNetworkManager;
+import com.zsmartsystems.zigbee.ZigBeeNode;
+import com.zsmartsystems.zigbee.app.otaserver.ZclOtaUpgradeServer;
 import com.zsmartsystems.zigbee.app.otaserver.ZigBeeOtaServerStatus;
+import com.zsmartsystems.zigbee.internal.NotificationService;
+import com.zsmartsystems.zigbee.zcl.ZclCommand;
+import com.zsmartsystems.zigbee.zcl.ZclStatus;
+import com.zsmartsystems.zigbee.zcl.clusters.ZclOtaUpgradeCluster;
+import com.zsmartsystems.zigbee.zcl.clusters.otaupgrade.QueryNextImageCommand;
+import com.zsmartsystems.zigbee.zcl.clusters.otaupgrade.UpgradeEndCommand;
 
 public class ZBOtaServiceTest {
    private static final long IEEE = 0x00124B0001020304L;
    private static final byte[] IMAGE = "not really a ZigBee OTA image".getBytes(StandardCharsets.US_ASCII);
    private static final int MAX_BYTES = 1024;
    private static final long FIVE_MINUTES_MS = TimeUnit.MINUTES.toMillis(5);
+   private static final int OTA_CLUSTER = 0x0019;
 
    @Rule
    public TemporaryFolder tmp = new TemporaryFolder();
@@ -77,6 +102,10 @@ public class ZBOtaServiceTest {
    // Downloads waiting to run, for the tests that run them by hand
    private final List<Runnable> queued = new ArrayList<>();
    private final List<ZigBeeOtaServerStatus> progress = new CopyOnWriteArrayList<>();
+   // Runs the OTA library's status callbacks, for the tests with a network
+   private final NotificationService notifications = new NotificationService();
+   private final Logger otaLogger = (Logger) LoggerFactory.getLogger(ZBOtaService.class);
+   private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
    private TestServer server;
 
    @After
@@ -86,6 +115,8 @@ public class ZBOtaServiceTest {
       }
       downloads.shutdownNow();
       watchdog.shutdownNow();
+      notifications.shutdown(1000);
+      otaLogger.detachAppender(logged);
    }
 
    @Test(timeout = 30000)
@@ -323,6 +354,115 @@ public class ZBOtaServiceTest {
       verify(nwkMgr);
    }
 
+   @Test(timeout = 30000)
+   public void aSecondUpdateForADeviceIsAttachedAfterTheFirstEnded() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      ZBOtaService ota = queuedService(network.manager);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      assertNotNull(first);
+      // The device takes the image, then says it's no good, which fails the update
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+      rejectImage(device);
+      waitFor(() -> serverOn(device) == null);
+      assertTrue(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+
+      progress.clear();
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      ZclOtaUpgradeServer second = serverOn(device);
+      assertNotNull(second);
+      assertNotSame(first, second);
+      assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+      assertTrue(progress.contains(ZigBeeOtaServerStatus.OTA_WAITING));
+      // It was started, so it answers the device
+      queryNextImage(device);
+      waitFor(() -> second.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+   }
+
+   @Test(timeout = 30000)
+   public void aSecondUpdateForADeviceIsAttachedAfterTheFirstWasCancelled() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      ZBOtaService ota = queuedService(network.manager);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+      ota.cancelFirmwareUpdate(IEEE);
+      assertNull(serverOn(device));
+      waitFor(() -> progress.contains(ZigBeeOtaServerStatus.OTA_CANCELLED));
+
+      progress.clear();
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      ZclOtaUpgradeServer second = serverOn(device);
+      assertNotNull(second);
+      assertNotSame(first, second);
+      assertFalse(progress.contains(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED));
+      assertTrue(progress.contains(ZigBeeOtaServerStatus.OTA_WAITING));
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateAskedForAgainReplacesTheServerAlreadyAttached() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      ZBOtaService ota = queuedService(network.manager);
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+      ZclOtaUpgradeServer first = serverOn(device);
+      queryNextImage(device);
+      waitFor(() -> first.getServerStatus() == ZigBeeOtaServerStatus.OTA_TRANSFER_IN_PROGRESS);
+
+      // The old server is cancelled when the new update is asked for, not
+      // when its image arrives
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      assertNull(serverOn(device));
+      waitFor(() -> progress.contains(ZigBeeOtaServerStatus.OTA_CANCELLED));
+
+      progress.clear();
+      runQueued();
+      assertNotNull(serverOn(device));
+      assertNotSame(first, serverOn(device));
+      // Once from the library and once from the service
+      waitFor(() -> progress.size() >= 2);
+      assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_WAITING, ZigBeeOtaServerStatus.OTA_WAITING), progress);
+   }
+
+   @Test(timeout = 30000)
+   public void anUpdateWhoseServerTheEndpointRefusesIsReportedFailed() throws Exception {
+      server = new TestServer(out -> sendImage(out, otaImage(), otaImage().length));
+      Network network = new Network();
+      ZigBeeEndpoint device = network.join(IEEE);
+      // An OTA server this service didn't attach
+      ZclOtaUpgradeServer other = new ZclOtaUpgradeServer();
+      device.addApplication(other);
+      ZBOtaService ota = queuedService(network.manager);
+      logged.start();
+      otaLogger.addAppender(logged);
+
+      ota.startFirmwareUpdate(IEEE, server.url(), null);
+      runQueued();
+
+      assertEquals(Arrays.asList(ZigBeeOtaServerStatus.OTA_UPGRADE_FAILED), progress);
+      assertSame(other, serverOn(device));
+      assertTrue(logged.list.stream().anyMatch(event -> event.getLevel() == Level.ERROR
+            && event.getFormattedMessage().contains("refused its OTA server with INVALID_STATE")));
+      // Not the server's failure to start
+      assertTrue(logged.list.stream().allMatch(event -> event.getThrowableProxy() == null));
+   }
+
    private ZBOtaService service(int readTimeoutMs, long downloadTimeoutMs) {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
       return new ZBOtaService(() -> nwkMgr, downloads, watchdog,
@@ -349,6 +489,64 @@ public class ZBOtaServiceTest {
       ZigBeeNetworkManager nwkMgr = createMock(ZigBeeNetworkManager.class);
       replay(nwkMgr);
       return nwkMgr;
+   }
+
+   private static void waitFor(BooleanSupplier condition) throws InterruptedException {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!condition.getAsBoolean()) {
+         assertTrue("timed out waiting", System.nanoTime() - deadline < 0);
+         Thread.sleep(10);
+      }
+   }
+
+   // The OTA server attached to the device's endpoint, or null
+   private static ZclOtaUpgradeServer serverOn(ZigBeeEndpoint device) {
+      return (ZclOtaUpgradeServer) device.getApplication(OTA_CLUSTER);
+   }
+
+   // The device asks for an image newer than its own, and is offered the one
+   // its server has
+   private static void queryNextImage(ZigBeeEndpoint device) {
+      sendFrom(device, new QueryNextImageCommand(0, 0x1234, 1, 1, null));
+   }
+
+   // The device ends the transfer saying the image is no good
+   private static void rejectImage(ZigBeeEndpoint device) {
+      sendFrom(device, new UpgradeEndCommand(ZclStatus.INVALID_IMAGE, 0x1234, 1, 2));
+   }
+
+   private static void sendFrom(ZigBeeEndpoint device, ZclCommand command) {
+      command.setSourceAddress(device.getEndpointAddress());
+      command.setTransactionId(1);
+      device.commandReceived(command);
+   }
+
+   /**
+    * ZigBee devices on the OTA library's own classes, with a network that
+    * drops what's sent on it.
+    */
+   private final class Network {
+      final ZigBeeNetworkManager manager = createNiceMock(ZigBeeNetworkManager.class);
+      private final Map<IeeeAddress, ZigBeeNode> nodes = new ConcurrentHashMap<>();
+      private int nextNetworkAddress = 0x1000;
+
+      Network() {
+         expect(manager.getNotificationService()).andReturn(notifications).anyTimes();
+         expect(manager.getNode(anyObject(IeeeAddress.class)))
+               .andAnswer(() -> nodes.get((IeeeAddress) getCurrentArguments()[0])).anyTimes();
+         replay(manager);
+      }
+
+      // Adds a device with the OTA cluster on endpoint 1, and returns that endpoint
+      ZigBeeEndpoint join(long ieeeAddr) {
+         IeeeAddress address = new IeeeAddress(String.format("%016X", ieeeAddr));
+         ZigBeeNode node = new ZigBeeNode(manager, address, nextNetworkAddress++);
+         ZigBeeEndpoint endpoint = new ZigBeeEndpoint(node, 1);
+         endpoint.addOutputCluster(new ZclOtaUpgradeCluster(endpoint));
+         node.addEndpoint(endpoint);
+         nodes.put(address, node);
+         return endpoint;
+      }
    }
 
    // The smallest valid OTA file: a header with no optional fields and no tags
