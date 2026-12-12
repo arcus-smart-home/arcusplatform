@@ -325,7 +325,7 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 		}
 	}
 
-	private static boolean asksForUnpairing(HubPairingInfo request) {
+	protected static boolean asksForUnpairing(HubPairingInfo request) {
 		return request.getPending() == PairingStateName.FactoryResetSteps;
 	}
 
