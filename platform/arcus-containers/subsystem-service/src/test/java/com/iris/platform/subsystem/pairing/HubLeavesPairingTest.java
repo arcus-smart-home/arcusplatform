@@ -375,6 +375,33 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertFalse(SubsystemUtils.getTimeout(context, PairingUtils.VAR_PENDING_TIMEOUT).isPresent());
    }
 
+   @Test
+   public void testOlderSearchFailingDoesNotStopTheNewerOneBeingRenewed() throws Exception {
+      Model hub = stageSearchFromTheSteps();
+
+      // the first of two searches is refused after the second was sent
+      search(productAddress, ImmutableMap.of());
+      SendAndExpect first = popRequest();
+      search(productAddress, ImmutableMap.of());
+      SendAndExpect second = popRequest();
+      first.getAction().onResponse(context, errorFromHub(hub));
+
+      // its client is told, but the newer search isn't marked as failed
+      assertEquals(ErrorEvent.MESSAGE_TYPE, responses.getValues().get(responses.getValues().size() - 1).getMessageType());
+      assertFalse(PairingUtils.isHubPairingResent(context));
+      assertTrue(PairingUtils.getHubPairingInfo(context).isPresent());
+
+      second.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+      long remaining = remainingMs();
+
+      // the hub kept its window's timer for both, so it is asked again for the rest of the newer one
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
    //////////
    // S2 PIN waits
    //////////

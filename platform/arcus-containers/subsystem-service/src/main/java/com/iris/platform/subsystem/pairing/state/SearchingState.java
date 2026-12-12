@@ -156,9 +156,9 @@ public class SearchingState extends PairingState {
 
 	@Override
 	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
-		// The hub isn't asked again for this search: it refused or didn't answer, and the client was told it
-		// failed. Marked, so that neither the hub leaving its window later nor the end of an S2 PIN wait
-		// that holds off the NORMAL below asks it again.
+		// The hub isn't asked again for this search: it refused or didn't answer the latest request, and the
+		// client was told it failed. Marked, so that neither the hub leaving its window later nor the end of
+		// an S2 PIN wait that holds off the NORMAL below asks it again.
 		PairingUtils.setHubPairingResent(context);
 		// A NORMAL that came while the request was pending was left to its answer, and there won't be one.
 		return isHubNormal(context) ? hubNotPairing(context, false) : name();
@@ -228,15 +228,13 @@ public class SearchingState extends PairingState {
 
 			@Override
 			public void onTimeout(SubsystemContext<PairingSubsystemModel> context) {
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get(context).onHubPairingFailed("Timeout contacting hub");
+				failed(context, version, "Timeout contacting hub");
 			}
 
 			@Override
 			public void onError(SubsystemContext<PairingSubsystemModel> context, Throwable cause) {
 				context.logger().debug("Hub refused to pair for the rest of the search", cause);
-				PairingUtils.clearPendingPairingStateIf(context, version);
-				PairingStateMachine.get(context).onHubPairingFailed(Errors.fromException(cause).getMessage());
+				failed(context, version, Errors.fromException(cause).getMessage());
 			}
 		});
 	}
