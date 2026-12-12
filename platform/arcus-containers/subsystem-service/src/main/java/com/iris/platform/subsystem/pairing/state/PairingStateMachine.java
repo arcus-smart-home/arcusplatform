@@ -122,8 +122,9 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	}
 
 	/**
-	 * Invoked when the hub comes back online. It is reported as NORMAL, but the hub is in whatever mode it
-	 * was in when its connection dropped.
+	 * Invoked when the hub comes back online, a change of hub:state from DOWN. A hub reports its mode when
+	 * it connects, but one HubRegistry marks NORMAL from a heartbeat may be in a mode it hasn't reported,
+	 * which PairingUtils.isHubModeUnknown says.
 	 */
 	public void onHubReconnected() {
 		transition(current().onHubReconnected(context()));

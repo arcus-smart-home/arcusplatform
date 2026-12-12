@@ -123,6 +123,7 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 	@OnValueChanged(attributes=HubCapability.ATTR_STATE)
 	public void onEvent(SubsystemContext<PairingSubsystemModel> context, Model hub, ModelChangedEvent change) {
 		String state = HubModel.getState(hub, HubCapability.STATE_NORMAL);
+		Object previous = change.getOldValue();
 		switch(state) {
 		case HubCapability.STATE_PAIRING:
 		case HubCapability.STATE_UNPAIRING:
@@ -130,12 +131,18 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 			// that we don't flap the pairing mode attribute for legacy apps. It does mean the hub's mode is
 			// known again, and leaving it will show up here as a change to NORMAL.
 			PairingUtils.clearHubModeUnknown(context);
+			if(HubCapability.STATE_DOWN.equals(previous)) {
+				// A hub reports its mode when it connects, so this is a hub that came back online still
+				// pairing or unpairing. Whatever asked for that may have ended while it was offline.
+				PairingStateMachine.get(context).onHubReconnected();
+			}
 			break;
 		case HubCapability.STATE_NORMAL:
-			Object previous = change.getOldValue();
 			if(HubCapability.STATE_DOWN.equals(previous)) {
-				// HubRegistry marks a hub that comes back online NORMAL without asking it. The hub keeps
-				// the mode it was in when the connection dropped, and doesn't report it again.
+				// Usually a hub that came back online at NORMAL, since it reports its mode when it connects.
+				// But HubRegistry also marks a hub NORMAL without asking it, when a heartbeat shows a hub
+				// online that it had timed out, and that hub may still be in a pairing mode it doesn't
+				// report again. So its mode is taken as unknown.
 				PairingUtils.setHubModeUnknown(context);
 				PairingStateMachine.get(context).onHubReconnected();
 			}

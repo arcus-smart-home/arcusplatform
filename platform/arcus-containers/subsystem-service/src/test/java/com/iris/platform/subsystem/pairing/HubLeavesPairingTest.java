@@ -47,8 +47,8 @@ import com.iris.prodcat.ProductCatalogEntry;
 /**
  * The pairing subsystem keeps the hub's pairing window in step with the search:
  * it follows the hub out of pairing mode, asks it again when its window closes
- * before the search's, puts a hub that comes back online into a known mode, and
- * a request the hub never answers doesn't steer what happens next.
+ * before the search's, stops or puts into a known mode a hub that comes back
+ * online, and a request the hub never answers doesn't steer what happens next.
  */
 public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    private static final int TEN_DAYS_MS = (int) TimeUnit.DAYS.toMillis(10);
@@ -494,14 +494,15 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
-   // The hub coming back online
+   // The hub coming back online at NORMAL, which may not be its mode when HubRegistry marks it
+   // online from a heartbeat after timing it out
    //////////
 
    @Test
    public void testHubComingBackOnlineIsStoppedAndAskedForTheRestOfTheSearch() throws Exception {
       Model hub = stageHubSearch(productBuilder().zigbee().build());
 
-      // a dropped connection: the hub is still pairing on its old timer, but reported as NORMAL
+      // timed out and marked online from a heartbeat: the hub is still pairing on its old timer, but reported as NORMAL
       hubState(hub, HubCapability.STATE_DOWN);
       assertSearchingHubNotFound(productAddress);
       long remaining = remainingMs();
@@ -650,6 +651,314 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
+   // The hub coming back online still pairing or unpairing, which it reports when it connects
+   //////////
+
+   @Test
+   public void testHubComingBackPairingAfterStopSearchingWhileOfflineIsStopped() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      hubState(hub, HubCapability.STATE_DOWN);
+      stopSearching();
+      assertIdle();
+      assertNoRequests();
+
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      // its mode is known
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackPairingAfterTheSearchTimedOutWhileOfflineIsStopped() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      hubState(hub, HubCapability.STATE_DOWN);
+      // the idle check, then the end of the search
+      sendTimeout();
+      commit();
+      sendTimeout();
+      commit();
+      assertIdle();
+      assertNoRequests();
+
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   @Test
+   public void testHubComingBackPairingLongAfterPairingEndedIsStopped() throws Exception {
+      Model hub = addModel(ModelFixtures.buildHubAttributes().put(HubCapability.ATTR_STATE, HubCapability.STATE_DOWN).create());
+      replay();
+      start();
+      context.model().setPairingModeChanged(new Date(System.currentTimeMillis() - PairingDuration.MAX_MS - 1));
+
+      // nothing open asked for it, so it is stopped whenever it comes back pairing
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   @Test
+   public void testHubComingBackUnpairingAfterTheResetStepsEndedWhileOfflineIsStopped() throws Exception {
+      Model hub = stageZWaveResetSteps();
+      hubState(hub, HubCapability.STATE_DOWN);
+      sendTimeout();
+      commit();
+      assertIdle();
+      assertNoRequests();
+
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertIdle();
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(PairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   @Test
+   public void testHubComingBackPairingWhileASearchFromIdleIsPendingIsLeftToItsAnswer() throws Exception {
+      Model hub = stageSearchFromIdle();
+
+      // the connection drops, and the hub comes back pairing, maybe for this search
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertIdlePendingSearching();
+      assertNoRequests();
+
+      popRequest().getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackPairingWhileASearchFromIdleIsPendingIsStoppedWhenItIsNeverAnswered() throws Exception {
+      Model hub = stageSearchFromIdle();
+      popRequest();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertNoRequests();
+
+      pendingExpires();
+
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   @Test
+   public void testHubMarkedOnlineWhileASearchFromIdleIsPendingIsLeftToItsAnswer() throws Exception {
+      Model hub = stageSearchFromIdle();
+      SendAndExpect request = popRequest();
+
+      // HubRegistry's heartbeat path: NORMAL, in a mode the hub hasn't reported
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      // not stopped, which would undo the search if the hub got it
+      assertIdlePendingSearching();
+      assertNoRequests();
+      assertTrue(PairingUtils.isHubModeUnknown(context));
+
+      request.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+
+      // it may have kept an older window, so it is stopped and asked for the rest
+      assertSearchingHubNotFound(productAddress);
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStartPairingRequestSent(hub.getAddress(), popRequest());
+   }
+
+   @Test
+   public void testHubMarkedOnlineWhileASearchFromIdleIsPendingIsStoppedWhenItIsRefused() throws Exception {
+      Model hub = stageSearchFromIdle();
+      SendAndExpect request = popRequest();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertNoRequests();
+
+      request.getAction().onResponse(context, errorFromHub(hub));
+
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertFalse(PairingUtils.isHubModeUnknown(context));
+   }
+
+   @Test
+   public void testHubComingBackPairingDuringASearchIsFollowed() throws Exception {
+      Model hub = stageSearchFromTheSteps();
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      // it reported its mode, so there is nothing to put right
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      // and its window closing before the search's is followed as before
+      long remaining = remainingMs();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
+   @Test
+   public void testHubComingBackPairingNearTheEndOfTheSearchIsStoppedWhenItEnds() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      searchEndsIn(TimeUnit.SECONDS.toMillis(10));
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+
+      // the idle check, then the end of the search
+      sendTimeout();
+      commit();
+      sendTimeout();
+      commit();
+
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackUnpairingDuringASearchIsAskedToPairForTheRest() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubState(hub, HubCapability.STATE_DOWN);
+      long remaining = remainingMs();
+
+      // a FactoryReset whose answer was lost, say
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertSearchingHubNotFound(productAddress);
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(PairingRequestRequest.NAME, ImmutableMap.of(PairingRequestRequest.ATTR_ACTIONTYPE, PairingRequestRequest.ACTIONTYPE_STOP_PAIRING));
+      SendAndExpect start = popRequest();
+      assertStartForTheRest(hub, start, remaining);
+
+      // the stop takes it through NORMAL on the way
+      clearRequests();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      start.getAction().onResponse(context, buildStartPairingResponse(hub.getAddress()));
+      hubState(hub, HubCapability.STATE_PAIRING);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackUnpairingNearTheEndOfTheSearchEndsItAndStopsTheHub() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      searchEndsIn(TimeUnit.SECONDS.toMillis(10));
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertIdle();
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(PairingRequestRequest.NAME, ImmutableMap.of());
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackUnpairingWhileAFactoryResetIsPendingIsLeftToItsAnswer() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      factoryReset();
+      assertStartUnpairingRequestSent(hub.getAddress(), popRequest());
+      clearRequests();
+
+      // the answer is lost with the connection, and the hub comes back unpairing for it
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      // when it never comes, nobody was told the reset started, so the search ends and the hub is stopped
+      pendingExpires();
+
+      assertIdle();
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(PairingRequestRequest.NAME, ImmutableMap.of());
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackUnpairingDuringAPinWaitIsAskedToPairForTheRestWhenTheWaitEnds() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubAsksForPin(hub);
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+      long remaining = remainingMs();
+
+      hubFinishesPin(hub, S2PinFinishedEvent.RESULT_GRANTED);
+
+      assertEquals(PairingStateName.Searching.name(), context.getVariable("pairingState").as(String.class));
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertStartForTheRest(hub, popRequest(), remaining);
+   }
+
+   @Test
+   public void testHubComingBackPairingOrUnpairingLeavesAMockSearchAlone() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      PairingUtils.setMockPairing(context);
+      commit();
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_PAIRING);
+
+      assertSearchingHubNotFound(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testHubComingBackUnpairingDuringTheStepsIsStoppedByTheSearch() throws Exception {
+      expectLoadProductAndReturn(productZigbee()).anyTimes();
+      expectCurrentProductAndReturn(productZigbee()).anyTimes();
+      replay();
+      Model hub = stagePairingStepsHub();
+
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      // the steps are left to their own timer
+      assertPairingStepsHub(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+
+      search(productAddress, ImmutableMap.of());
+
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertStartPairingRequestSent(hub.getAddress(), popRequest());
+   }
+
+   @Test
+   public void testHubComingBackUnpairingDuringTheResetStepsIsLeftAlone() throws Exception {
+      Model hub = stageZWaveResetSteps();
+
+      // the window the reset asked for
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      assertFactoryResetZWave(productAddress);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   //////////
    // Timers
    //////////
 
@@ -748,6 +1057,30 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       replay();
       Model hub = stageSearchingHub();
       assertSearchingHubNotFound(productAddress);
+      return hub;
+   }
+
+   /** A Search sent from Idle, waiting for its answer. */
+   private Model stageSearchFromIdle() throws Exception {
+      Model hub = addModel(ModelFixtures.createHubAttributes());
+      expectLoadProductAndReturn(productBuilder().zigbee().build()).anyTimes();
+      expectCurrentProductAndReturn(productBuilder().zigbee().build()).anyTimes();
+      replay();
+      start();
+      search(productAddress, ImmutableMap.of());
+      assertIdlePendingSearching();
+      assertStartPairingRequestSent(hub.getAddress(), sendAndExpectOperations.get(0));
+      assertNoRequests();
+      return hub;
+   }
+
+   private Model stageZWaveResetSteps() throws Exception {
+      expectLoadProductAndReturn(productZWave()).anyTimes();
+      expectCurrentProductAndReturn(productZWave()).anyTimes();
+      replay();
+      Model hub = stageFactoryResetZWave();
+      assertFactoryResetZWave(productAddress);
+      assertNoRequests();
       return hub;
    }
 

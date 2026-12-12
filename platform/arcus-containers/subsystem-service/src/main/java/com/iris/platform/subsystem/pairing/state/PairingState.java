@@ -501,9 +501,10 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 	}
 
 	/**
-	 * Invoked when the hub comes back online, in a mode it hasn't reported. The steps screens leave it to
-	 * PairingUtils.isHubModeUnknown: searching from them stops the hub before asking it to pair again, and
-	 * Idle stops it.
+	 * Invoked when the hub comes back online, in the mode it reports or at NORMAL with its mode unknown.
+	 * The steps screens leave it be. A Search from them stops a hub that is unpairing or whose mode is
+	 * unknown before asking it to pair, the reset steps stop an unpairing hub on their way out, and when
+	 * either ends on its timer Idle stops whatever the hub may be doing.
 	 */
 	public String onHubReconnected(SubsystemContext<PairingSubsystemModel> context) {
 		context.logger().debug("Hub came back online");
