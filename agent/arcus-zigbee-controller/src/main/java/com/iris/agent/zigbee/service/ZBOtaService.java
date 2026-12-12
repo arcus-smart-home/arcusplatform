@@ -567,7 +567,9 @@ public class ZBOtaService {
    /**
     * Reads an image whose Content-Length is known, and within the limit,
     * straight into an array of that size, so it's held once, not copied out
-    * of a buffer.
+    * of a buffer. The body has to end there. A response that is chunked as
+    * well is read by its chunks, which can go on past the Content-Length,
+    * and stopping at it would offer the device the start of a longer image.
     */
    private static byte[] readImage(InputStream in, int length, long deadline, Limits limit, Update update)
          throws IOException {
@@ -581,6 +583,11 @@ public class ZBOtaService {
             throw new IOException("image ended after " + count + " of its " + length + " bytes");
          }
          count += bytesRead;
+      }
+      int more = in.read();
+      checkStillDownloading(deadline, limit, update);
+      if (more >= 0) {
+         throw new IOException("image is longer than its Content-Length of " + length + " bytes");
       }
       return image;
    }
