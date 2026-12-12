@@ -60,8 +60,8 @@ public class IdleState extends PairingState {
 	/**
 	 * Pairing may have ended while the hub was offline, when it couldn't be told to stop, so the pairing
 	 * or unpairing it comes back in is stopped. A StartPairing or Search sent from here and still waiting
-	 * for its answer may have asked for it, and then that answer decides. An unpairing window someone
-	 * else opened, such as a device removal, is theirs and is left alone.
+	 * for its answer may have asked for it, and then that answer decides. An unpairing window that isn't
+	 * the subsystem's, such as a device removal's, is theirs and is left alone.
 	 */
 	@Override
 	public String onHubReconnected(SubsystemContext<PairingSubsystemModel> context) {
@@ -71,15 +71,15 @@ public class IdleState extends PairingState {
 		}
 		Model hub = hubRef.get();
 		if(HubModel.isStateUNPAIRING(hub)) {
-			if(PairingUtils.isHubUnpairingForOther(context)) {
-				// The hub was seen to start this window without a FactoryReset asking for it: a device removal,
-				// say, which stopping would make fail. The hub's own timer ends it, and hub-bridge holds that
-				// to PairingDuration.MAX_MS.
+			if(!PairingUtils.isHubUnpairingOwned(context)) {
+				// Not a window the subsystem's FactoryReset asked for: a device removal, say, which stopping
+				// would make fail. The hub's own timer ends it, and hub-bridge holds that to
+				// PairingDuration.MAX_MS.
 				context.logger().debug("Hub came back online unpairing for something other than the pairing subsystem, leaving it alone");
 				return name();
 			}
-			// The reset steps' window, which ended while the hub was offline. Nothing sent from here unpairs
-			// the hub, and a START_PAIRING on its way would end it anyway.
+			// The reset's window, which ended while the hub was offline. Nothing sent from here unpairs the
+			// hub, and a START_PAIRING on its way would end it anyway.
 			stopHubUnpairing(context, hub.getAddress());
 			return name();
 		}
@@ -97,13 +97,15 @@ public class IdleState extends PairingState {
 			return name();
 		}
 		// At NORMAL, and maybe in a mode it hasn't reported. No window the subsystem asked for outlasts
-		// PairingDuration.MAX_MS, so long after pairing ended the hub has stopped.
+		// PairingDuration.MAX_MS, so long after pairing ended the hub has stopped, and no unpairing is the
+		// subsystem's.
 		Date ended = context.model().getPairingModeChanged();
 		if(ended != null && System.currentTimeMillis() - ended.getTime() < PairingDuration.MAX_MS) {
 			stopHubPairingIfNeeded(context, Optional.empty());
 		}
 		else {
 			PairingUtils.clearHubModeUnknown(context);
+			PairingUtils.clearHubUnpairingOwned(context);
 		}
 		return name();
 	}

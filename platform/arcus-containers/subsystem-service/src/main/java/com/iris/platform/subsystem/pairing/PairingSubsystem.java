@@ -131,16 +131,15 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 			// that we don't flap the pairing mode attribute for legacy apps. It does mean the hub's mode is
 			// known again, and leaving it will show up here as a change to NORMAL.
 			PairingUtils.clearHubModeUnknown(context);
+			if(HubCapability.STATE_PAIRING.equals(state)) {
+				// a hub that is pairing isn't unpairing, so any unpairing window of the subsystem's is over
+				PairingUtils.clearHubUnpairingOwned(context);
+			}
 			if(HubCapability.STATE_DOWN.equals(previous)) {
 				// A hub reports its mode when it connects, so this is a hub that came back online still
 				// pairing or unpairing. Whatever asked for that may have ended while it was offline.
 				PairingUtils.countHubReconnect(context);
 				PairingStateMachine.get(context).onHubReconnected();
-			}
-			else if(HubCapability.STATE_UNPAIRING.equals(state)) {
-				// A device removal or a client's own UnpairingRequest unpairs the hub too, and that window
-				// isn't the subsystem's to stop. Noted, for when the hub comes back online in it.
-				PairingUtils.onHubStartedUnpairing(context);
 			}
 			break;
 		case HubCapability.STATE_NORMAL:
@@ -155,6 +154,11 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 			}
 			else if(HubCapability.STATE_PAIRING.equals(previous) || HubCapability.STATE_UNPAIRING.equals(previous)) {
 				// the hub has left pairing or unpairing mode, on its own timer or because it was told to
+				if(HubCapability.STATE_UNPAIRING.equals(previous)) {
+					// Its unpairing window is over, whoever opened it. Not from PAIRING: a FactoryReset stops a
+					// pairing hub first, so the hub passes through NORMAL on its way into the reset's window.
+					PairingUtils.clearHubUnpairingOwned(context);
+				}
 				PairingStateMachine.get(context).onHubPairingIdle();
 			}
 			break;

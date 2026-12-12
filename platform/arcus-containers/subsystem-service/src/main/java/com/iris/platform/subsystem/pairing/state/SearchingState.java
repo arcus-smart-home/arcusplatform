@@ -151,9 +151,9 @@ public class SearchingState extends PairingState {
 			return name();
 		}
 		if(isHubInOthersUnpairing(context)) {
-			// Someone else's unpairing, a device removal say, which stopping would make fail. It is left to
-			// end as it is when it starts during the search: the end shows up as a change to NORMAL, which
-			// onHubPairingIdle follows, and a search that ends first goes to Idle, which leaves it alone too.
+			// Unpairing that isn't the subsystem's, a device removal say, which stopping would make fail. It is
+			// left to end as it is when it starts during the search: the end shows up as a change to NORMAL,
+			// which onHubPairingIdle follows, and a search that ends first goes to Idle, which leaves it alone too.
 			return name();
 		}
 		// at NORMAL in a mode it may not have reported, or in the subsystem's own unpairing, which a search

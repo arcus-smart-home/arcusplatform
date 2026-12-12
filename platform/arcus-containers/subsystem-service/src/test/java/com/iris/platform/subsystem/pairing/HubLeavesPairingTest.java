@@ -541,7 +541,8 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       assertIdle();
       assertStopPairingRequestSent(hub.getAddress());
-      assertStopUnpairingRequestSent(hub.getAddress());
+      // no unpairing it may be in is the subsystem's
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
       assertNoHubRequestsSent();
       assertFalse(PairingUtils.isHubModeUnknown(context));
    }
@@ -619,7 +620,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       assertIdle();
       assertStopPairingRequestSent(hub.getAddress());
-      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
    }
 
    @Test
@@ -636,7 +637,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       assertIdle();
       assertStopPairingRequestSent(hub.getAddress());
-      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
       assertFalse(PairingUtils.isHubModeUnknown(context));
    }
 
@@ -646,11 +647,14 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       replay();
       start();
       context.model().setPairingModeChanged(new Date(System.currentTimeMillis() - PairingDuration.MAX_MS - 1));
+      // a reset's window that ended while the hub was offline
+      PairingUtils.setHubUnpairingOwned(context);
 
       hubState(hub, HubCapability.STATE_NORMAL);
 
       assertNoRequests();
       assertFalse(PairingUtils.isHubModeUnknown(context));
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
    }
 
    //////////
@@ -788,7 +792,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       assertIdle();
       assertStopPairingRequestSent(hub.getAddress());
-      assertStopUnpairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
       assertFalse(PairingUtils.isHubModeUnknown(context));
    }
 
@@ -836,10 +840,11 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    @Test
    public void testHubComingBackUnpairingDuringASearchIsAskedToPairForTheRest() throws Exception {
       Model hub = stageHubSearch(productZWave());
+      // in the subsystem's own unpairing window: a FactoryReset whose answer was lost, say
+      PairingUtils.setHubUnpairingOwned(context);
       hubState(hub, HubCapability.STATE_DOWN);
       long remaining = remainingMs();
 
-      // a FactoryReset whose answer was lost, say
       hubState(hub, HubCapability.STATE_UNPAIRING);
 
       assertSearchingHubNotFound(productAddress);
@@ -861,6 +866,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    @Test
    public void testHubComingBackUnpairingNearTheEndOfTheSearchEndsItAndStopsTheHub() throws Exception {
       Model hub = stageHubSearch(productZWave());
+      PairingUtils.setHubUnpairingOwned(context);
       searchEndsIn(TimeUnit.SECONDS.toMillis(10));
 
       hubState(hub, HubCapability.STATE_DOWN);
@@ -898,6 +904,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    @Test
    public void testHubComingBackUnpairingDuringAPinWaitIsAskedToPairForTheRestWhenTheWaitEnds() throws Exception {
       Model hub = stageHubSearch(productZWave());
+      PairingUtils.setHubUnpairingOwned(context);
       hubAsksForPin(hub);
       hubState(hub, HubCapability.STATE_DOWN);
       hubState(hub, HubCapability.STATE_UNPAIRING);
@@ -1063,7 +1070,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       // the removal asks the hub to unpair while the subsystem is Idle
       hubState(hub, HubCapability.STATE_UNPAIRING);
-      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
       assertNoRequests();
 
       // a blip, or a hub-bridge restart, during the removal
@@ -1086,7 +1093,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       hubState(hub, HubCapability.STATE_UNPAIRING);
       request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
       assertFactoryResetZWave(productAddress);
-      assertFalse(PairingUtils.isHubUnpairingForOther(context));
+      assertTrue(PairingUtils.isHubUnpairingOwned(context));
 
       // the reset steps end and stop it
       sendTimeout();
@@ -1112,7 +1119,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       Model hub = stageHubSearch(productZWave());
       // a device removal cuts off the search's window
       hubState(hub, HubCapability.STATE_UNPAIRING);
-      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
       assertSearchingHubNotFound(productAddress);
 
       // the hub, already unpairing, keeps that window for the reset, and the reset steps are shown in it
@@ -1121,7 +1128,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertStartUnpairingRequestSent(hub.getAddress(), request);
       request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
       assertFactoryResetZWave(productAddress);
-      assertFalse(PairingUtils.isHubUnpairingForOther(context));
+      assertTrue(PairingUtils.isHubUnpairingOwned(context));
 
       // so a hub that comes back in it after the steps ended offline is stopped, as for any reset
       hubState(hub, HubCapability.STATE_DOWN);
@@ -1143,7 +1150,7 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       request.getAction().onResponse(context, errorFromHub(hub));
 
-      assertTrue(PairingUtils.isHubUnpairingForOther(context));
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
       // nor does the refusal end the search, as the hub is still in the removal's window
       assertSearchingHubNotFound(productAddress);
       clearRequests();
@@ -1222,6 +1229,105 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
    }
 
+   @Test
+   public void testHubMarkedOnlineAfterTheResetStepsEndedWhileOfflineIsStoppedUnpairingToo() throws Exception {
+      Model hub = stageZWaveResetSteps();
+      hubState(hub, HubCapability.STATE_DOWN);
+      sendTimeout();
+      commit();
+      assertIdle();
+      assertNoRequests();
+
+      // HubRegistry's heartbeat path: the mode is unknown, and its unpairing may still be the reset's
+      hubState(hub, HubCapability.STATE_NORMAL);
+
+      assertStopPairingRequestSent(hub.getAddress());
+      assertStopUnpairingRequestSent(hub.getAddress());
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
+   }
+
+   @Test
+   public void testHubComingBackInAnUnpairingWindowNotSeenToStartIsLeftAlone() throws Exception {
+      Model hub = addModel(ModelFixtures.buildHubAttributes().put(HubCapability.ATTR_STATE, HubCapability.STATE_DOWN).create());
+      replay();
+      start();
+
+      // a device removal that started while hub:state showed DOWN, so the subsystem never saw it start
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+
+      // no FactoryReset asked for it, so it isn't the subsystem's to stop
+      assertPairingState(PairingStateName.Idle);
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testDeviceRemovalDuringAMockResetIsNotStoppedWhenTheStepsEnd() throws Exception {
+      Model hub = addModel(ModelFixtures.createHubAttributes());
+      expectLoadProductAndReturn(productZWave()).anyTimes();
+      expectCurrentProductAndReturn(productZWave()).anyTimes();
+      replay();
+      start();
+      PairingUtils.setMockPairing(context);
+      commit();
+      startPairing();
+      // a mock Z-Wave reset shows its steps in HUB_UNPAIRING mode without asking the hub to unpair
+      factoryReset();
+      assertFactoryResetZWave(productAddress);
+      assertNoHubRequestsSent();
+
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      sendTimeout();
+      commit();
+
+      // it was taken for the reset's own window and stopped before
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testFactoryResetPendingDuringADeviceRemovalDoesNotStopItWhenTheSearchEnds() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      // the hub, already unpairing, would keep the removal's window for this
+      factoryReset();
+      assertStartUnpairingRequestSent(hub.getAddress(), popRequest());
+      assertNoRequests();
+
+      stopSearching();
+
+      // a STOP_UNPAIRING for the reset still on its way would end the removal
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testDeviceRemovalAfterTheResetsWindowClosedIsNotStoppedWhenTheStepsEnd() throws Exception {
+      Model hub = stageHubSearch(productZWave());
+      factoryReset();
+      SendAndExpect request = popRequest();
+      // stopping pairing to start unpairing takes the hub through NORMAL, which doesn't end the reset's window
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertTrue(PairingUtils.isHubUnpairingOwned(context));
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      request.getAction().onResponse(context, buildStartUnpairingResponse(hub.getAddress()));
+      assertFactoryResetZWave(productAddress);
+
+      // the reset's window closes before the steps end, and a device removal starts
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertFalse(PairingUtils.isHubUnpairingOwned(context));
+      hubState(hub, HubCapability.STATE_UNPAIRING);
+      clearRequests();
+      sendTimeout();
+      commit();
+
+      assertIdle();
+      assertNoRequests();
+      assertNoHubRequestsSent();
+   }
+
    //////////
    // A failed request that may still reach the hub
    //////////
@@ -1264,10 +1370,10 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
 
       pendingExpires();
 
-      // Idle stops both for the unknown mode, which covers the request too
+      // Idle stops pairing for the unknown mode, which covers the request too, and no unpairing is the subsystem's
       assertIdle();
       assertEquals(1, requestsSent(PairingRequestRequest.NAME, PairingRequestRequest.ACTIONTYPE_STOP_PAIRING));
-      assertEquals(1, requestsSent(UnpairingRequestRequest.NAME, UnpairingRequestRequest.ACTIONTYPE_STOP_UNPAIRING));
+      assertEquals(0, requestsSent(UnpairingRequestRequest.NAME, UnpairingRequestRequest.ACTIONTYPE_STOP_UNPAIRING));
    }
 
    //////////
