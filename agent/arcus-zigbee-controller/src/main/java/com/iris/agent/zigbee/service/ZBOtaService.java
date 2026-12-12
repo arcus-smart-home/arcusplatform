@@ -107,15 +107,33 @@ public class ZBOtaService {
    }
 
    /**
-    * An OTA server and the endpoint it's attached to.
+    * An OTA server attached to a device's endpoint, and the listener that
+    * reports its progress.
     */
-   private static final class Attached {
+   private final class Attached implements ZigBeeOtaStatusCallback {
+      final long ieeeAddr;
       final ZclOtaUpgradeServer server;
       final ZigBeeEndpoint endpoint;
 
-      Attached(ZclOtaUpgradeServer server, ZigBeeEndpoint endpoint) {
+      Attached(long ieeeAddr, ZclOtaUpgradeServer server, ZigBeeEndpoint endpoint) {
+         this.ieeeAddr = ieeeAddr;
          this.server = server;
          this.endpoint = endpoint;
+      }
+
+      @Override
+      public void otaStatusUpdate(ZigBeeOtaServerStatus status, int percent) {
+         logger.info("OTA status for IEEE={}: {} ({}%)",
+               String.format("%016X", ieeeAddr), status, percent);
+         reportProgress(ieeeAddr, status, percent);
+
+         if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
+            server.completeUpgrade();
+         }
+
+         if (isTerminalStatus(status)) {
+            ended(this);
+         }
       }
    }
 
@@ -250,6 +268,10 @@ public class ZBOtaService {
          earlier = pending.put(ieeeAddr, update);
          replaced = activeServers.remove(ieeeAddr);
          if (replaced != null) {
+            // Nothing more is reported for it, cancelled included: the
+            // device's update is now the new one, as when a download is
+            // replaced, whose failure isn't reported either
+            replaced.server.removeListener(replaced);
             retire(replaced);
          }
       }
@@ -380,27 +402,11 @@ public class ZBOtaService {
                String.format("%016X", ieeeAddr), endpoint.getEndpointId(), added);
          return false;
       }
-      Attached attached = new Attached(otaServer, endpoint);
+      Attached attached = new Attached(ieeeAddr, otaServer, endpoint);
       activeServers.put(ieeeAddr, attached);
 
       try {
-         otaServer.addListener(new ZigBeeOtaStatusCallback() {
-            @Override
-            public void otaStatusUpdate(ZigBeeOtaServerStatus status, int percent) {
-               logger.info("OTA status for IEEE={}: {} ({}%)",
-                     String.format("%016X", ieeeAddr), status, percent);
-               reportProgress(ieeeAddr, status, percent);
-
-               if (status == ZigBeeOtaServerStatus.OTA_TRANSFER_COMPLETE) {
-                  otaServer.completeUpgrade();
-               }
-
-               if (isTerminalStatus(status)) {
-                  ended(ieeeAddr, attached);
-               }
-            }
-         });
-
+         otaServer.addListener(attached);
          otaServer.setAutoUpgrade(true);
          otaServer.setDataSize(64);
          otaServer.setFirmware(otaFile);
@@ -419,9 +425,9 @@ public class ZBOtaService {
 
    // A server whose update ended leaves its endpoint, so the device's next
    // update can attach there
-   private void ended(long ieeeAddr, Attached attached) {
+   private void ended(Attached attached) {
       synchronized (attachLock) {
-         activeServers.remove(ieeeAddr, attached);
+         activeServers.remove(attached.ieeeAddr, attached);
          detach(attached);
       }
    }
@@ -429,8 +435,8 @@ public class ZBOtaService {
    /**
     * Stops a server taken out of activeServers and takes it off its
     * endpoint. One still serving the device is cancelled, which reports the
-    * update cancelled; one whose update ended has nothing to cancel. Called
-    * holding attachLock.
+    * update cancelled unless its listener is gone; one whose update ended
+    * has nothing to cancel. Called holding attachLock.
     */
    private void retire(Attached attached) {
       if (!isTerminalStatus(attached.server.getServerStatus())) {
