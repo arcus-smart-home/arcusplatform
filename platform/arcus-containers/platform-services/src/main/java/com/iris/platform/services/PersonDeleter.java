@@ -138,15 +138,19 @@ public class PersonDeleter {
 	         return;
 	      }else {
 	    	  //This is not the last place for this person
-	    	  List<UUID> affected = placeIds(remaining);
-	    	  affected.add(place.getId());
-	          clearPinForPlace(place.getId(), person, affected);
 	          if(sendNotification) {
 	        	  sendNotification(person, place.getId(), place.getPopulation(), account, eventActor);
 	          }
 	          
 	          emitAuthorizationRemoved(person, place.getId(), place.getPopulation());
 	          emitDeletedEvent(person, place.getId(), place.getPopulation(), false, eventActor);
+	          // Last: for a person with a login the pin here is the only thing that lets a retry finish
+	          // this removal, so it stays until everything above has gone out.  The pin change can follow
+	          // the deleted event: this place's models drop the person on that event and then ignore the
+	          // change, and the places they keep don't depend on the order.
+	    	  List<UUID> affected = placeIds(remaining);
+	    	  affected.add(place.getId());
+	          clearPinForPlace(place.getId(), person, affected);
 	      }      
 	   }
 

@@ -43,7 +43,9 @@ import com.iris.core.dao.PlaceDAO;
 import com.iris.core.dao.PreferencesDAO;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
@@ -65,7 +67,8 @@ import com.iris.security.authz.AuthorizationGrant;
  *
  * A removal that stops part way, after this place's grant is gone, can be tried again: the retry
  * finishes it if the person still has a pin here, or, without a login, has this as their place.
- * Anyone else without a grant here is not found.
+ * Anyone else without a grant here is not found.  When the person keeps other places, the pin here is
+ * cleared only after the emails and events, so a failure in those leaves the retry its signal.
  */
 public class PersonDeleterTest {
 
@@ -296,14 +299,61 @@ public class PersonDeleterTest {
 
       verify();
       List<PlatformMessage> sent = sent();
-      assertEquals(Arrays.asList(Capability.EVENT_VALUE_CHANGE, Capability.EVENT_VALUE_CHANGE, PersonCapability.AuthorizationRemovedEvent.NAME, Capability.EVENT_DELETED), types(sent));
-      // the pin change goes to the place they still have and the one they left
-      assertEquals(placeB.getId().toString(), sent.get(0).getPlaceId());
-      assertEquals(placeA.getId().toString(), sent.get(1).getPlaceId());
+      assertEquals(Arrays.asList(PersonCapability.AuthorizationRemovedEvent.NAME, Capability.EVENT_DELETED, Capability.EVENT_VALUE_CHANGE, Capability.EVENT_VALUE_CHANGE), types(sent));
       // their sessions reload their grants, and lose this place
-      assertEquals(placeA.getId().toString(), sent.get(2).getPlaceId());
+      assertEquals(placeA.getId().toString(), sent.get(0).getPlaceId());
+      assertEquals(placeA.getId().toString(), sent.get(1).getPlaceId());
+      assertEquals(Boolean.FALSE, sent.get(1).getValue().getAttributes().get("bootSession"));
+      // the pin change goes to the place they still have and the one they left
+      assertEquals(placeB.getId().toString(), sent.get(2).getPlaceId());
       assertEquals(placeA.getId().toString(), sent.get(3).getPlaceId());
+   }
+
+   @Test
+   public void testARetryAfterAFailedNotificationSendsTheEvents() throws Exception {
+      // Removed by someone else, whose lookup for the emails fails after this place's grant is gone.
+      // The pin here is the only thing left that says they were here, so it must still be there for
+      // the retry, which sends the emails and events and only then clears it.
+      Person actor = new Person();
+      actor.setId(UUID.randomUUID());
+      Address actorAddress = Address.fromString(actor.getAddress());
+      person.setPinAtPlace(placeA.getId(), "1111");
+      Person withoutPin = person.copy();
+      withoutPin.clearPin(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA, placeB));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      EasyMock.expect(personDao.findByAddress(actorAddress)).andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      // the retry
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      EasyMock.expect(personDao.findByAddress(actorAddress)).andReturn(actor);
+      EasyMock.expect(personDao.deletePinAtPlace(person, placeA.getId())).andReturn(withoutPin);
+      expectPreferencesDeleted(placeA, 2);
+      replay();
+
+      try {
+         deleter.removePersonFromPlace(placeA, person, actorAddress, true);
+         fail("expected the actor lookup's failure to fail the removal");
+      }
+      catch(DriverTimeoutException expected) {
+         assertEquals(Collections.emptyList(), sent());
+      }
+      deleter.removePersonFromPlace(placeA, person, actorAddress, true);
+
+      verify();
+      List<PlatformMessage> sent = sent();
+      // an email to the person who removed them and one to the account owner, then the events, then
+      // the pin change to the place they still have and the one they left
+      assertEquals(Arrays.asList(
+            NotificationCapability.NotifyRequest.NAME, NotificationCapability.NotifyRequest.NAME,
+            PersonCapability.AuthorizationRemovedEvent.NAME, Capability.EVENT_DELETED,
+            Capability.EVENT_VALUE_CHANGE, Capability.EVENT_VALUE_CHANGE
+      ), types(sent));
       assertEquals(Boolean.FALSE, sent.get(3).getValue().getAttributes().get("bootSession"));
+      assertEquals(placeB.getId().toString(), sent.get(4).getPlaceId());
+      assertEquals(placeA.getId().toString(), sent.get(5).getPlaceId());
    }
 
    @Test
