@@ -465,6 +465,8 @@ public class ZBOtaService {
     * and HttpURLConnection follows no redirect to another protocol. The image
     * can't be larger than maxImageBytes, which is checked against the
     * Content-Length before reading and against the bytes as they arrive.
+    * With a Content-Length the image is read straight into an array of that
+    * size; without one, into a buffer that grows.
     * Connecting and each read are limited by their timeouts, and the whole
     * download by its own. The read timeout can't end a server that trickles
     * in its headers or its TLS handshake, since each byte restarts it, so
@@ -507,31 +509,9 @@ public class ZBOtaService {
                throw new IOException("image is " + length + " bytes, more than the " + limit.maxImageBytes + " allowed");
             }
 
-            ByteArrayOutputStream image = new ByteArrayOutputStream(length > 0 ? (int) length : 8192);
-            byte[] buffer = new byte[8192];
-            while (true) {
-               int bytesRead = in.read(buffer);
-               if (update.isStopped()) {
-                  throw new IOException("its update was cancelled or replaced");
-               }
-               if (System.nanoTime() - deadline > 0) {
-                  throw new IOException("download took longer than " + limit.downloadTimeoutMs + " ms");
-               }
-               if (bytesRead < 0) {
-                  break;
-               }
-               if (image.size() + bytesRead > limit.maxImageBytes) {
-                  throw new IOException("image is more than the " + limit.maxImageBytes + " bytes allowed");
-               }
-               image.write(buffer, 0, bytesRead);
-            }
-
-            // HttpURLConnection ends a body that stops short without an error
-            if (length >= 0 && image.size() != length) {
-               throw new IOException("image ended after " + image.size() + " of its " + length + " bytes");
-            }
-
-            byte[] data = image.toByteArray();
+            byte[] data = length >= 0
+                  ? readImage(in, (int) length, deadline, limit, update)
+                  : readImageOfUnknownLength(in, deadline, limit, update);
             logger.info("Downloaded {} bytes of OTA firmware for IEEE={}",
                   data.length, String.format("%016X", ieeeAddr));
             return data;
@@ -551,6 +531,58 @@ public class ZBOtaService {
          if (conn != null) {
             conn.disconnect();
          }
+      }
+   }
+
+   /**
+    * Reads an image whose Content-Length is known, and within the limit,
+    * straight into an array of that size, so it's held once, not copied out
+    * of a buffer.
+    */
+   private static byte[] readImage(InputStream in, int length, long deadline, Limits limit, Update update)
+         throws IOException {
+      byte[] image = new byte[length];
+      int count = 0;
+      while (count < length) {
+         int bytesRead = in.read(image, count, length - count);
+         checkStillDownloading(deadline, limit, update);
+         // HttpURLConnection ends a body that stops short without an error
+         if (bytesRead < 0) {
+            throw new IOException("image ended after " + count + " of its " + length + " bytes");
+         }
+         count += bytesRead;
+      }
+      return image;
+   }
+
+   /**
+    * Reads an image without a Content-Length into a buffer that grows as it
+    * arrives, up to the limit.
+    */
+   private static byte[] readImageOfUnknownLength(InputStream in, long deadline, Limits limit, Update update)
+         throws IOException {
+      ByteArrayOutputStream image = new ByteArrayOutputStream(8192);
+      byte[] buffer = new byte[8192];
+      while (true) {
+         int bytesRead = in.read(buffer);
+         checkStillDownloading(deadline, limit, update);
+         if (bytesRead < 0) {
+            return image.toByteArray();
+         }
+         if (image.size() + bytesRead > limit.maxImageBytes) {
+            throw new IOException("image is more than the " + limit.maxImageBytes + " bytes allowed");
+         }
+         image.write(buffer, 0, bytesRead);
+      }
+   }
+
+   // Ends a download whose update was stopped, or that ran past its deadline
+   private static void checkStillDownloading(long deadline, Limits limit, Update update) throws IOException {
+      if (update.isStopped()) {
+         throw new IOException("its update was cancelled or replaced");
+      }
+      if (System.nanoTime() - deadline > 0) {
+         throw new IOException("download took longer than " + limit.downloadTimeoutMs + " ms");
       }
    }
 

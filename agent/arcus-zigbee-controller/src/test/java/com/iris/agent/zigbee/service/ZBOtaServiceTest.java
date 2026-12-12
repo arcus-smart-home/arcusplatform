@@ -214,6 +214,39 @@ public class ZBOtaServiceTest {
    }
 
    @Test(timeout = 30000)
+   public void anImageWithoutALengthIsReadToItsEnd() throws Exception {
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\n\r\n"));
+         out.write(IMAGE);
+         out.flush();
+      });
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertArrayEquals(IMAGE, image);
+   }
+
+   @Test(timeout = 30000)
+   public void anImageArrivingInPiecesIsReadWhole() throws Exception {
+      byte[] largest = new byte[MAX_BYTES];
+      Arrays.fill(largest, (byte) 0x5A);
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.0 200 OK\r\nContent-Length: " + largest.length + "\r\n\r\n"));
+         for (int offset = 0; offset < largest.length; offset += 100) {
+            out.write(largest, offset, Math.min(100, largest.length - offset));
+            out.flush();
+            Thread.sleep(5);
+         }
+      });
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertArrayEquals(largest, image);
+   }
+
+   @Test(timeout = 30000)
    public void anImageWhoseLengthIsOverTheLimitIsRefusedBeforeItsBody() throws Exception {
       // Says it's one byte too many, then sends nothing: reading the body
       // would wait out the read timeout
