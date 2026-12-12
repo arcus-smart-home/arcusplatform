@@ -54,6 +54,7 @@ import com.iris.messages.capability.PairingSubsystemCapability.StopSearchingRequ
 import com.iris.messages.capability.PairingSubsystemCapability.SubmitS2PinRequest;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
+import com.iris.messages.event.ModelChangedEvent;
 import com.iris.messages.event.ScheduledEvent;
 import com.iris.messages.listener.annotation.OnMessage;
 import com.iris.messages.listener.annotation.OnScheduledEvent;
@@ -104,6 +105,7 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 		super.onStarted(context);
 		initializer.onStarted(context);
 		PairingStateMachine.get(context).onStarted();
+		SubsystemUtils.restoreTimeout(context, PairingUtils.VAR_PENDING_TIMEOUT);
 		S2PinPairing.onStarted(context);
 	}
 
@@ -112,23 +114,53 @@ public class PairingSubsystem extends BaseSubsystem<PairingSubsystemModel> {
 		if(SubsystemUtils.isMatchingTimeout(event, context, S2PinPairing.VAR_TIMEOUT)) {
 			S2PinPairing.onTimeout(context);
 		}
+		if(SubsystemUtils.isMatchingTimeout(event, context, PairingUtils.VAR_PENDING_TIMEOUT)) {
+			PairingStateMachine.get(context).onHubRequestExpired();
+		}
 		PairingStateMachine.get( context ).onTimeout( event );
 	}
 	
 	@OnValueChanged(attributes=HubCapability.ATTR_STATE)
-	public void onEvent(SubsystemContext<PairingSubsystemModel> context, Model hub) {
+	public void onEvent(SubsystemContext<PairingSubsystemModel> context, Model hub, ModelChangedEvent change) {
 		String state = HubModel.getState(hub, HubCapability.STATE_NORMAL);
+		Object previous = change.getOldValue();
 		switch(state) {
 		case HubCapability.STATE_PAIRING:
-			// currently ignoring this transition as its handled directly by the search request so that we
-			// don't flap the pairing mode attribute for legacy apps
-			break;
 		case HubCapability.STATE_UNPAIRING:
-			// currently ignoring this transition as its handled directly by the search request so that we
-			// don't flap the pairing mode attribute for legacy apps
+			// The state machine doesn't follow this transition, the search request handles it directly so
+			// that we don't flap the pairing mode attribute for legacy apps. It does mean the hub's mode is
+			// known again, and leaving it will show up here as a change to NORMAL.
+			PairingUtils.clearHubModeUnknown(context);
+			if(HubCapability.STATE_PAIRING.equals(state)) {
+				// a hub that is pairing isn't unpairing, so any unpairing window of the subsystem's is over
+				PairingUtils.clearHubUnpairingOwned(context);
+			}
+			if(HubCapability.STATE_DOWN.equals(previous)) {
+				// A hub reports its mode when it connects, so this is a hub that came back online still
+				// pairing or unpairing. Whatever asked for that may have ended while it was offline.
+				PairingUtils.countHubReconnect(context);
+				PairingStateMachine.get(context).onHubReconnected();
+			}
 			break;
 		case HubCapability.STATE_NORMAL:
-			PairingStateMachine.get(context).onHubUnpairing();
+			if(HubCapability.STATE_DOWN.equals(previous)) {
+				// Usually a hub that came back online at NORMAL, since it reports its mode when it connects.
+				// But HubRegistry also marks a hub NORMAL without asking it, when a heartbeat shows a hub
+				// online that it had timed out, and that hub may still be in a pairing mode it doesn't
+				// report again. So its mode is taken as unknown.
+				PairingUtils.setHubModeUnknown(context);
+				PairingUtils.countHubReconnect(context);
+				PairingStateMachine.get(context).onHubReconnected();
+			}
+			else if(HubCapability.STATE_PAIRING.equals(previous) || HubCapability.STATE_UNPAIRING.equals(previous)) {
+				// the hub has left pairing or unpairing mode, on its own timer or because it was told to
+				if(HubCapability.STATE_UNPAIRING.equals(previous)) {
+					// Its unpairing window is over, whoever opened it. Not from PAIRING: a FactoryReset stops a
+					// pairing hub first, so the hub passes through NORMAL on its way into the reset's window.
+					PairingUtils.clearHubUnpairingOwned(context);
+				}
+				PairingStateMachine.get(context).onHubPairingIdle();
+			}
 			break;
 		case HubCapability.STATE_DOWN:
 			// FIXME should this be propagated to the current state somehow?  seems important but not sure what it would do
