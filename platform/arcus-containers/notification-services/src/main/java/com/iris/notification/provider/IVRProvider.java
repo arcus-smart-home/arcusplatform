@@ -76,7 +76,10 @@ public class IVRProvider implements NotificationProvider {
    public static final String VERIFY_FAILED_COUNTER = "ivr.verify.failed.count";
    /** Twilio placed the call, but recording that afterwards failed. */
    public static final String HANDOFF_ERROR_COUNTER = "ivr.handoff.error.count";
-   /** Twilio refused a call because of the credentials, the account or its permissions. Counted on every attempt. */
+   /**
+    * Twilio refused a call because of the credentials, the account or its permissions, or could not reach or
+    * may not call the number. Counted on every attempt.
+    */
    public static final String REJECTED_COUNTER = "ivr.rejected.count";
    /** The CRITICAL ones among them, which are alarm calls and are tried again. */
    public static final String REJECTED_CRITICAL_COUNTER = "ivr.rejected.critical.count";
@@ -197,11 +200,11 @@ public class IVRProvider implements NotificationProvider {
    }
 
    /**
-    * Twilio refused the call because of the credentials, the account or its permissions. It is logged and
-    * counted on every attempt so an alert need not wait for the retries to run out. An alarm call is tried
-    * again on the normal backoff, because during a Twilio incident a 401, a 404 or an inactive account can
-    * come back for a while and then clear; a missed alarm call is worse than a late one. Any other call
-    * ends here, and the priority strategy falls back to the next channel.
+    * Twilio refused the call because of the credentials, the account or its permissions, or could not reach
+    * or may not call the number. It is logged and counted on every attempt so an alert need not wait for the
+    * retries to run out. An alarm call is tried again on the normal backoff, because during a Twilio incident
+    * a 401, a 404 or an inactive account can come back for a while and then clear; a missed alarm call is
+    * worse than a late one. Any other call ends here, and the priority strategy falls back to the next channel.
     */
    private DispatchException rejected(Notification notification, TwilioCallException e) {
       boolean critical = notification.getPriority() == NotificationPriority.CRITICAL;
@@ -209,7 +212,7 @@ public class IVRProvider implements NotificationProvider {
       if(critical) {
          rejectedCriticalCounter.inc();
       }
-      logger.error("Twilio refused the {} call for [{}] message [{}] on attempt {}: {}. Check the Twilio account and credentials. {}",
+      logger.error("Twilio refused the {} call for [{}] message [{}] on attempt {}: {}. Check the Twilio account, its permissions and the person's number. {}",
             notification.getPriority(), notification.getEventIdentifier(), notification.getMessageKey(), notification.getDeliveryAttempts(),
             e.getMessage(), critical ? "It will be tried again." : "It will not be tried again.");
       return critical ? new DispatchException(e) : DispatchException.permanent(e);

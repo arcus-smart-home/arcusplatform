@@ -42,9 +42,10 @@ public enum TwilioCallOutcome {
 
    /**
     * Twilio refused the call because of the credentials, the state of the account or its permissions, such
-    * as a 401, an inactive account or missing geographic permissions. No call was created. This usually
-    * needs someone to fix the account, but during a Twilio incident the same answers can come back for a
-    * while, so an alarm call is tried again.
+    * as a 401, an inactive account or missing geographic permissions, or said it could not reach or may not
+    * call this number. No call was created. This usually needs someone to fix the account, but during a
+    * Twilio incident the same answers can come back for a while, so an alarm call is tried again. Some of
+    * these depend on the number called, so one person's number can cause them.
     */
    REJECTED,
 
@@ -68,13 +69,13 @@ public enum TwilioCallOutcome {
          13225, // Dial: Forbidden phone number
          13226, // Dial: Invalid country code
          21211, // Invalid 'To' phone number
-         21214, // 'To' phone number cannot be reached
-         21216, // Account not allowed to call this phone number
          21217, // Phone number does not appear to be valid
          21401  // Invalid phone number
    );
 
-   // Twilio error codes for a call refused because of the credentials, the account or its permissions.
+   // Twilio error codes for a call refused because of the credentials, the account or its permissions, or
+   // because Twilio could not reach or may not call the number for now. These can clear, so an alarm call is
+   // tried again.
    static final Set<Integer> REJECTED_CODES = ImmutableSet.of(
          10001, // Account is not active
          10002, // Trial account does not support this feature
@@ -85,7 +86,9 @@ public enum TwilioCallOutcome {
          20404, // Resource not found, such as a wrong account SID
          21203, // International calling not enabled
          21210, // 'From' phone number not verified
+         21214, // 'To' phone number cannot be reached
          21215, // Geo permissions do not allow calling this number
+         21216, // Account not allowed to call this phone number
          21219  // 'To' phone number not verified (trial account)
    );
 

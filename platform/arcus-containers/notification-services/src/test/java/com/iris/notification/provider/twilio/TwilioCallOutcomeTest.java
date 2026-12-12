@@ -71,8 +71,15 @@ public class TwilioCallOutcomeTest {
    public void aBadNumberIsRejected() {
       assertEquals(NUMBER_REJECTED, answer(400, 21211));
       assertEquals(NUMBER_REJECTED, answer(400, 13224));
-      assertEquals(NUMBER_REJECTED, answer(400, 21214));
       assertEquals(NUMBER_REJECTED, answer(400, 21217));
+   }
+
+   // a number Twilio cannot reach or may not call for now can clear, and these were retried before; an alarm call still is
+   @Test
+   public void anUnreachableOrNotAllowedNumberIsRejectedNotFinal() {
+      assertEquals(REJECTED, answer(400, 21214));
+      assertEquals(REJECTED, answer(400, 21216));
+      assertEquals(REJECTED, answer(400, 13227));
    }
 
    // the account, not the number, is what is wrong; during a Twilio incident these can clear on their own
