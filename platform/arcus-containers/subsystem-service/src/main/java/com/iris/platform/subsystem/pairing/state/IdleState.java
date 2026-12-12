@@ -111,11 +111,13 @@ public class IdleState extends PairingState {
 	/**
 	 * A StartPairing or Search sent from here was refused, or not answered before it expired. The hub
 	 * may have come back online while it waited, in a mode left to its answer, so whatever the hub
-	 * reports, or both when its mode isn't known, is stopped.
+	 * reports, or both when its mode isn't known, is stopped. So is what the request asked for, as on
+	 * entering Idle: one that got no answer may still reach the hub, and a STOP after a refusal does
+	 * nothing.
 	 */
 	@Override
-	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
-		stopHubPairingIfNeeded(context, Optional.empty());
+	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, HubPairingInfo request, String error) {
+		stopHubPairingIfNeeded(context, Optional.of(request));
 		return name();
 	}
 

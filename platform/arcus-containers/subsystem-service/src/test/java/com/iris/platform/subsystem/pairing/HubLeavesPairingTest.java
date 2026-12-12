@@ -200,7 +200,10 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
       renewal.getAction().onResponse(context, errorFromHub(hub));
 
       assertIdle();
-      assertNoRequests();
+      // what the request asked for is stopped, as one that got no answer may still reach the hub, which
+      // after a refusal does nothing
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
       assertNoHubRequestsSent();
    }
 
@@ -1220,6 +1223,54 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
    }
 
    //////////
+   // A failed request that may still reach the hub
+   //////////
+
+   @Test
+   public void testSearchFromIdleThatIsNeverAnsweredIsStopped() throws Exception {
+      Model hub = stageSearchFromIdle();
+      popRequest();
+
+      pendingExpires();
+
+      // the hub is at NORMAL, but the START_PAIRING may still reach it
+      assertIdle();
+      assertStopPairingRequestSent(hub.getAddress());
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+   }
+
+   @Test
+   public void testRenewalThatIsNeverAnsweredEndsTheSearchAndIsStopped() throws Exception {
+      Model hub = stageSearchFromTheSteps();
+      hubState(hub, HubCapability.STATE_NORMAL);
+      popRequest();
+
+      pendingExpires();
+
+      assertIdle();
+      assertEquals(1, requestsSent(PairingRequestRequest.NAME, PairingRequestRequest.ACTIONTYPE_STOP_PAIRING));
+      assertNotContainsRequestMessageWithAttrs(UnpairingRequestRequest.NAME, ImmutableMap.of());
+      assertNoHubRequestsSent();
+   }
+
+   @Test
+   public void testSearchNeverAnsweredAfterTheHubCameBackIsStoppedOnce() throws Exception {
+      Model hub = stageHubSearch(productBuilder().zigbee().build());
+      search();
+      popRequest();
+      hubState(hub, HubCapability.STATE_DOWN);
+      hubState(hub, HubCapability.STATE_NORMAL);
+      assertNoRequests();
+
+      pendingExpires();
+
+      // Idle stops both for the unknown mode, which covers the request too
+      assertIdle();
+      assertEquals(1, requestsSent(PairingRequestRequest.NAME, PairingRequestRequest.ACTIONTYPE_STOP_PAIRING));
+      assertEquals(1, requestsSent(UnpairingRequestRequest.NAME, UnpairingRequestRequest.ACTIONTYPE_STOP_UNPAIRING));
+   }
+
+   //////////
    // An older request's answer arriving after a newer request was sent
    //////////
 
@@ -1398,6 +1449,17 @@ public class HubLeavesPairingTest extends PairingSubsystemTestCase {
             .create();
       subsystem.onEvent(new MessageReceivedEvent(message), context);
       commit();
+   }
+
+   /** How many requests of this type and action were sent without expecting an answer, as the stops are. */
+   private int requestsSent(String type, String actionType) {
+      int count = 0;
+      for(MessageBody body: requests.getValues()) {
+         if(type.equals(body.getMessageType()) && actionType.equals(body.getAttributes().get(PairingRequestRequest.ATTR_ACTIONTYPE))) {
+            count++;
+         }
+      }
+      return count;
    }
 
    private static void assertBetween(long from, long to, Date actual) {
