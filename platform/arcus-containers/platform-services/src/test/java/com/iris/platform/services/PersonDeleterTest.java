@@ -45,6 +45,8 @@ import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.PersonCapability;
+import com.iris.messages.errors.ErrorEventException;
+import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Account;
 import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
@@ -60,6 +62,10 @@ import com.iris.security.authz.AuthorizationGrant;
  * Two orders matter: the grants are read again only after this place's grant is removed, and a deleted
  * person's grants are swept only after the person is deleted.  Once the person is deleted, a failed
  * sweep no longer fails the removal.
+ *
+ * A removal that stops part way, after this place's grant is gone, can be tried again: the retry
+ * finishes it if the person still has a pin here, or, without a login, has this as their place.
+ * Anyone else without a grant here is not found.
  */
 public class PersonDeleterTest {
 
@@ -261,6 +267,156 @@ public class PersonDeleterTest {
       assertEquals(failuresBefore, sweepFailures());
    }
 
+   @Test
+   public void testARetryAfterAFailedReReadFinishesTheRemoval() throws Exception {
+      // the first attempt removed this place's grant and then failed; the pin they still have here
+      // says they were here, so the retry carries on instead of answering not found
+      person.setPinAtPlace(placeA.getId(), "1111");
+      Person withoutPin = person.copy();
+      withoutPin.clearPin(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA, placeB));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      // the retry
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      EasyMock.expect(personDao.deletePinAtPlace(person, placeA.getId())).andReturn(withoutPin);
+      expectPreferencesDeleted(placeA, 2);
+      replay();
+
+      try {
+         deleter.removePersonFromPlace(placeA, person, null, false);
+         fail("expected the re-read's failure to fail the removal");
+      }
+      catch(DriverTimeoutException expected) {
+         assertEquals(Collections.emptyList(), sent());
+      }
+      deleter.removePersonFromPlace(placeA, person, null, false);
+
+      verify();
+      List<PlatformMessage> sent = sent();
+      assertEquals(Arrays.asList(Capability.EVENT_VALUE_CHANGE, Capability.EVENT_VALUE_CHANGE, PersonCapability.AuthorizationRemovedEvent.NAME, Capability.EVENT_DELETED), types(sent));
+      // the pin change goes to the place they still have and the one they left
+      assertEquals(placeB.getId().toString(), sent.get(0).getPlaceId());
+      assertEquals(placeA.getId().toString(), sent.get(1).getPlaceId());
+      // their sessions reload their grants, and lose this place
+      assertEquals(placeA.getId().toString(), sent.get(2).getPlaceId());
+      assertEquals(placeA.getId().toString(), sent.get(3).getPlaceId());
+      assertEquals(Boolean.FALSE, sent.get(3).getValue().getAttributes().get("bootSession"));
+   }
+
+   @Test
+   public void testARetryAfterAFailedDeleteDeletesThem() throws Exception {
+      person.setPinAtPlace(placeA.getId(), "1111");
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      personDao.delete(person);
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      // the retry: no grants anywhere now, so this is still their last place
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      personDao.delete(person);
+      grantDao.removeGrantsForEntity(person.getId());
+      expectPreferencesDeleted(placeA, 2);
+      replay();
+
+      try {
+         deleter.removePersonFromPlace(placeA, person, null, false);
+         fail("expected the delete's failure to fail the removal");
+      }
+      catch(DriverTimeoutException expected) {
+         assertEquals(Collections.emptyList(), sent());
+      }
+      deleter.removePersonFromPlace(placeA, person, null, false);
+
+      verify();
+      assertBootedFrom(placeA);
+   }
+
+   @Test
+   public void testARetryForSomeoneWithoutALoginFinishesTheirLastPlace() throws Exception {
+      // no pin: their current place says they were here
+      person.setHasLogin(false);
+      person.setCurrPlace(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeA));
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      // the retry
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      grantDao.removeGrant(person.getId(), placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      personDao.delete(person);
+      grantDao.removeGrantsForEntity(person.getId());
+      expectPreferencesDeleted(placeA, 2);
+      replay();
+
+      try {
+         deleter.removePersonFromPlace(placeA, person, null, false);
+         fail("expected the re-read's failure to fail the removal");
+      }
+      catch(DriverTimeoutException expected) {
+         assertEquals(Collections.emptyList(), sent());
+      }
+      deleter.removePersonFromPlace(placeA, person, null, false);
+
+      verify();
+      assertBootedFrom(placeA);
+   }
+
+   @Test
+   public void testSomeoneWhoWasNeverHereIsNotFound() throws Exception {
+      // a pin at another place, and a current place here, which doesn't count for someone with a login
+      person.setPinAtPlace(placeB.getId(), "2222");
+      person.setCurrPlace(placeA.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(grants(placeB));
+      replay();
+
+      assertNotFound();
+   }
+
+   @Test
+   public void testSomeoneWithNoGrantsAnywhereIsNotFoundWithoutASignalForThisPlace() throws Exception {
+      // existing is not enough: removing them would delete them
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      replay();
+
+      assertNotFound();
+   }
+
+   @Test
+   public void testSomeoneWithoutALoginFromAnotherPlaceIsNotFound() throws Exception {
+      person.setHasLogin(false);
+      person.setCurrPlace(placeB.getId());
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
+      replay();
+
+      assertNotFound();
+   }
+
+   // nothing is removed or sent: the strict control and the preferences mock fail any other call
+   private void assertNotFound() {
+      try {
+         deleter.removePersonFromPlace(placeA, person, null, false);
+         fail("expected not found");
+      }
+      catch(ErrorEventException e) {
+         assertEquals(Errors.CODE_NOT_FOUND, e.getCode());
+      }
+      verify();
+      assertEquals(Collections.emptyList(), sent());
+   }
+
+   private void assertBootedFrom(Place place) {
+      List<PlatformMessage> sent = sent();
+      assertEquals(1, sent.size());
+      assertEquals(Capability.EVENT_DELETED, sent.get(0).getMessageType());
+      assertEquals(place.getId().toString(), sent.get(0).getPlaceId());
+      assertEquals(Boolean.TRUE, sent.get(0).getValue().getAttributes().get("bootSession"));
+   }
+
    // 0 until the sweep's class is first loaded and registers the counter
    private static long sweepFailures() {
       Counter counter = IrisMetrics.registry().getCounters().get("service.platform.person.grantsweep.failed");
@@ -281,8 +437,12 @@ public class PersonDeleterTest {
    }
 
    private void expectPreferencesDeleted(Place place) {
+      expectPreferencesDeleted(place, 1);
+   }
+
+   private void expectPreferencesDeleted(Place place, int times) {
       preferencesDao.delete(person.getId(), place.getId());
-      EasyMock.expectLastCall();
+      EasyMock.expectLastCall().times(times);
    }
 
    private void replay() {
@@ -305,8 +465,12 @@ public class PersonDeleterTest {
    }
 
    private List<String> sentTypes() {
+      return types(sent());
+   }
+
+   private static List<String> types(List<PlatformMessage> messages) {
       List<String> types = new ArrayList<>();
-      for(PlatformMessage message : sent()) {
+      for(PlatformMessage message : messages) {
          types.add(message.getMessageType());
       }
       return types;
