@@ -21,8 +21,9 @@ import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 
 /**
- * Timeouts for requests to Twilio. The SDK's defaults are 30.5 seconds to connect and 30 to read, each
- * attempt, which held an alarm call for a minute before it could even be retried.
+ * Timeouts for requests to Twilio, and the wait before an unclear alarm call is looked for in Twilio's call
+ * log. The SDK's default timeouts are 30.5 seconds to connect and 30 to read, each attempt, which held an
+ * alarm call for a minute before it could even be retried.
  */
 @Singleton
 public class TwilioHttpConfig {
@@ -42,11 +43,20 @@ public class TwilioHttpConfig {
     */
    public static final int DEFAULT_READ_TIMEOUT_MS = 15000;
 
+   /**
+    * How long to wait after an alarm call Twilio did not confirm before looking for it in Twilio's call log.
+    * Twilio normally dials within a second or two, and the lookup only finds a call once it has started.
+    */
+   public static final long DEFAULT_VERIFY_DELAY_MS = 15000;
+
    @Inject(optional = true) @Named("twilio.connectTimeoutMs")
    private int connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS;
 
    @Inject(optional = true) @Named("twilio.readTimeoutMs")
    private int readTimeoutMs = DEFAULT_READ_TIMEOUT_MS;
+
+   @Inject(optional = true) @Named("twilio.verifyDelayMs")
+   private long verifyDelayMs = DEFAULT_VERIFY_DELAY_MS;
 
    public int getConnectTimeoutMs() {
       Preconditions.checkState(connectTimeoutMs > 0, "twilio.connectTimeoutMs must be greater than 0, got %s", connectTimeoutMs);
@@ -56,5 +66,10 @@ public class TwilioHttpConfig {
    public int getReadTimeoutMs() {
       Preconditions.checkState(readTimeoutMs > 0, "twilio.readTimeoutMs must be greater than 0, got %s", readTimeoutMs);
       return readTimeoutMs;
+   }
+
+   public long getVerifyDelayMs() {
+      Preconditions.checkState(verifyDelayMs >= 0, "twilio.verifyDelayMs must not be negative, got %s", verifyDelayMs);
+      return verifyDelayMs;
    }
 }

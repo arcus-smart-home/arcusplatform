@@ -33,6 +33,8 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import com.codahale.metrics.Counter;
+import com.google.inject.Guice;
+import com.google.inject.name.Names;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
 import com.iris.messages.model.Person;
@@ -46,6 +48,7 @@ import com.iris.notification.message.NotificationBuilder;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioCallException;
 import com.iris.notification.provider.twilio.TwilioCallOutcome;
+import com.iris.notification.provider.twilio.TwilioHttpConfig;
 import com.iris.notification.provider.twilio.TwilioSender;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
@@ -228,7 +231,7 @@ public class IVRProviderTest {
        UnconfirmedDispatchException e = unconfirmed(alarm);
 
        assertTrue(e.isRetryable());
-       assertEquals(Duration.ofMillis(IVRProvider.DEFAULT_VERIFY_DELAY_MS), e.getCheckDelay());
+       assertEquals(Duration.ofMillis(TwilioHttpConfig.DEFAULT_VERIFY_DELAY_MS), e.getCheckDelay());
        assertEquals(ambiguous + 1, counter(IVRProvider.AMBIGUOUS_COUNTER));
        assertEquals(ambiguousCritical + 1, counter(IVRProvider.AMBIGUOUS_CRITICAL_COUNTER));
        // nothing is looked up or recorded until the retry processor asks
@@ -274,9 +277,11 @@ public class IVRProviderTest {
        assertEquals(failed + 1, counter(IVRProvider.VERIFY_FAILED_COUNTER));
     }
 
+    // the same setting TwilioSender sizes its known calls from
     @Test
     public void theCheckWaitsAsConfigured() throws Exception {
-       ivr.setVerifyDelayMs(20000);
+       ivr.setTwilioConfig(Guice.createInjector(binder -> binder.bindConstant().annotatedWith(Names.named("twilio.verifyDelayMs")).to("20000"))
+             .getInstance(TwilioHttpConfig.class));
        assertEquals(Duration.ofSeconds(20), unconfirmed(notification(NotificationPriority.CRITICAL)).getCheckDelay());
     }
 

@@ -46,14 +46,28 @@ public class TwilioHttpConfigTest {
       TwilioHttpConfig config = injector(ImmutableMap.of()).getInstance(TwilioHttpConfig.class);
       assertEquals(5000, config.getConnectTimeoutMs());
       assertEquals(15000, config.getReadTimeoutMs());
+      assertEquals(15000, config.getVerifyDelayMs());
    }
 
    @Test
    public void settingsOverrideTheDefaults() {
-      TwilioHttpConfig config = injector(ImmutableMap.of("twilio.connectTimeoutMs", "2000", "twilio.readTimeoutMs", "10000")).getInstance(TwilioHttpConfig.class);
+      TwilioHttpConfig config = injector(ImmutableMap.of("twilio.connectTimeoutMs", "2000", "twilio.readTimeoutMs", "10000", "twilio.verifyDelayMs", "600000")).getInstance(TwilioHttpConfig.class);
       assertEquals(2000, config.getConnectTimeoutMs());
       assertEquals(10000, config.getReadTimeoutMs());
+      assertEquals(600000, config.getVerifyDelayMs());
       assertNotNull(injector(ImmutableMap.of("twilio.connectTimeoutMs", "2000")).getInstance(TwilioSender.class));
+      assertNotNull(injector(ImmutableMap.of("twilio.verifyDelayMs", "0")).getInstance(TwilioSender.class));
+   }
+
+   @Test
+   public void aNegativeVerifyDelayStopsStartup() {
+      try {
+         injector(ImmutableMap.of("twilio.verifyDelayMs", "-1")).getInstance(TwilioSender.class);
+         fail("expected twilio.verifyDelayMs=-1 to be refused");
+      }
+      catch(RuntimeException e) {
+         assertTrue(String.valueOf(e), String.valueOf(e).contains("twilio.verifyDelayMs"));
+      }
    }
 
    // 0 would mean no timeout at all

@@ -131,6 +131,7 @@ public class TwilioSenderTest {
 
    private ScriptedTransport transport;
    private final FakeTicker ticker = new FakeTicker();
+   private long verifyDelayMs = TwilioHttpConfig.DEFAULT_VERIFY_DELAY_MS;
 
    private TwilioSender sender(Supplier<Response> answer) {
       return sender(answer, "https://callback.invalid");
@@ -142,7 +143,7 @@ public class TwilioSenderTest {
 
    private TwilioSender sender(Supplier<Response> answer, String callbackUrl, String from) {
       transport = new ScriptedTransport(answer);
-      TwilioSender sender = new TwilioSender("ACtest", "authtest", transport, ticker);
+      TwilioSender sender = new TwilioSender("ACtest", "authtest", transport, TwilioSender.knownCallRetention(verifyDelayMs), ticker);
       Guice.createInjector(binder -> {
          binder.bindConstant().annotatedWith(Names.named("twilio.account.from")).to(from);
          binder.bindConstant().annotatedWith(Names.named("twilio.callback.serverurl")).to(callbackUrl);
@@ -385,9 +386,27 @@ public class TwilioSenderTest {
             calls("Fri, 11 Dec 2026 10:00:01 +0000")));
       sender.sendIVR(notification(), recipient());
 
-      ticker.advance(TwilioSender.KNOWN_CALL_RETENTION.minusSeconds(1));
+      ticker.advance(TwilioSender.knownCallRetention(verifyDelayMs).minusSeconds(1));
       assertNull(sender.findCall(recipient(), SENT_AT, FAILED_AT));
       ticker.advance(Duration.ofSeconds(2));
+      assertEquals("CA00000000000000000000000000000000", sender.findCall(recipient(), SENT_AT, FAILED_AT));
+   }
+
+   // the check runs twilio.verifyDelayMs after the unclear call, so a long wait must not outlast the SIDs it skips
+   @Test
+   public void knownCallsAreKeptForTheWaitBeforeTheCheckAndAFewMinutesMore() throws Exception {
+      assertEquals(Duration.ofMinutes(5).plusSeconds(15), TwilioSender.knownCallRetention(TwilioHttpConfig.DEFAULT_VERIFY_DELAY_MS));
+
+      verifyDelayMs = Duration.ofMinutes(20).toMillis();
+      TwilioSender sender = sender(inTurn(
+            created("CA00000000000000000000000000000000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000"),
+            calls("Fri, 11 Dec 2026 10:00:01 +0000")));
+      sender.sendIVR(notification(), recipient());
+
+      ticker.advance(Duration.ofMinutes(24));
+      assertNull("still known when a late check runs", sender.findCall(recipient(), SENT_AT, FAILED_AT));
+      ticker.advance(Duration.ofMinutes(2));
       assertEquals("CA00000000000000000000000000000000", sender.findCall(recipient(), SENT_AT, FAILED_AT));
    }
 

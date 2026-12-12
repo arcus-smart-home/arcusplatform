@@ -26,7 +26,6 @@ import com.codahale.metrics.Counter;
 import com.google.common.base.Preconditions;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.google.inject.name.Named;
 import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
@@ -40,6 +39,7 @@ import com.iris.notification.dispatch.DispatchUnsupportedByUserException;
 import com.iris.notification.dispatch.UnconfirmedDispatchException;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioCallException;
+import com.iris.notification.provider.twilio.TwilioHttpConfig;
 import com.iris.notification.provider.twilio.TwilioSender;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
@@ -84,12 +84,6 @@ public class IVRProvider implements NotificationProvider {
    /** The CRITICAL ones among them, which are alarm calls and are tried again. */
    public static final String REJECTED_CRITICAL_COUNTER = "ivr.rejected.critical.count";
 
-   /**
-    * How long to wait after an alarm call Twilio did not confirm before looking for it in Twilio's call log.
-    * Twilio normally dials within a second or two, and the lookup only finds a call once it has started.
-    */
-   public static final long DEFAULT_VERIFY_DELAY_MS = 15000;
-
    private final Counter ambiguousCounter = METRICS.counter(AMBIGUOUS_COUNTER);
    private final Counter ambiguousCriticalCounter = METRICS.counter(AMBIGUOUS_CRITICAL_COUNTER);
    private final Counter verifiedPlacedCounter = METRICS.counter(VERIFIED_PLACED_COUNTER);
@@ -104,7 +98,7 @@ public class IVRProvider implements NotificationProvider {
    private final UpstreamNotificationResponder responder;
    private final PlaceDAO placeDao;
    private final AccountDAO accountDao;
-   private long verifyDelayMs = DEFAULT_VERIFY_DELAY_MS;
+   private long verifyDelayMs = TwilioHttpConfig.DEFAULT_VERIFY_DELAY_MS;
 
    @Inject
    public IVRProvider(TwilioSender twilio, PersonDAO personDao, PlaceDAO placeDao, AccountDAO accountDao, NotificationMessageRenderer messageRenderer, UpstreamNotificationResponder responder) {
@@ -115,8 +109,13 @@ public class IVRProvider implements NotificationProvider {
       this.accountDao = accountDao;
    }
 
-   @Inject(optional = true)
-   public void setVerifyDelayMs(@Named("twilio.verifyDelayMs") long verifyDelayMs) {
+   /** Takes {@code twilio.verifyDelayMs} from the config TwilioSender also sizes its known calls from. */
+   @Inject
+   public void setTwilioConfig(TwilioHttpConfig config) {
+      setVerifyDelayMs(config.getVerifyDelayMs());
+   }
+
+   public void setVerifyDelayMs(long verifyDelayMs) {
       Preconditions.checkArgument(verifyDelayMs >= 0, "twilio.verifyDelayMs must not be negative, got %s", verifyDelayMs);
       this.verifyDelayMs = verifyDelayMs;
    }

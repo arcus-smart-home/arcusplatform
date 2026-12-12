@@ -80,10 +80,12 @@ public class TwilioSender {
    static final Duration CREATED_AFTER_FAILURE_LIMIT = Duration.ofSeconds(2);
 
    /**
-    * How long a call SID stays in {@link #knownCalls}: well past the wait before the call log check
-    * ({@code twilio.verifyDelayMs}, 15 seconds by default) plus the window it searches and the lookup itself.
+    * How much longer than the wait before the call log check ({@code twilio.verifyDelayMs}) a call SID stays in
+    * {@link #knownCalls}. It covers the unclear request's own read timeout, the window the check searches, a
+    * dispatch pool that is slow to run the check, and the lookup itself, with plenty to spare. A SID dropped
+    * before the check runs would let the check take that call for the unclear one.
     */
-   static final Duration KNOWN_CALL_RETENTION = Duration.ofMinutes(5);
+   static final Duration KNOWN_CALL_MARGIN = Duration.ofMinutes(5);
    // far more calls than this service places in that time; past it the oldest SIDs go first
    static final long KNOWN_CALL_LIMIT = 2000;
 
@@ -110,23 +112,25 @@ public class TwilioSender {
 
    @Inject
    public TwilioSender(@Named("twilio.account.sid") String twilioAccountSid, @Named("twilio.account.auth") String twilioAccountAuth, TwilioHttpConfig httpConfig) {
-      this(twilioAccountSid, twilioAccountAuth, newTransport(httpConfig.getConnectTimeoutMs(), httpConfig.getReadTimeoutMs()));
-   }
-
-   TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport) {
-      this(twilioAccountSid, twilioAccountAuth, transport, Ticker.systemTicker());
+      this(twilioAccountSid, twilioAccountAuth, newTransport(httpConfig.getConnectTimeoutMs(), httpConfig.getReadTimeoutMs()),
+            knownCallRetention(httpConfig.getVerifyDelayMs()), Ticker.systemTicker());
    }
 
    @VisibleForTesting
-   TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport, Ticker ticker) {
+   TwilioSender(String twilioAccountSid, String twilioAccountAuth, HttpClient transport, Duration knownCallRetention, Ticker ticker) {
       this.twilioAccountSid = twilioAccountSid;
       this.twilioAccountAuth = twilioAccountAuth;
       this.transport = transport;
       this.knownCalls = CacheBuilder.newBuilder()
-            .expireAfterWrite(KNOWN_CALL_RETENTION)
+            .expireAfterWrite(knownCallRetention)
             .maximumSize(KNOWN_CALL_LIMIT)
             .ticker(ticker)
             .build();
+   }
+
+   /** How long a call SID stays in {@link #knownCalls}: the wait before the call log check, plus a margin. */
+   static Duration knownCallRetention(long verifyDelayMs) {
+      return Duration.ofMillis(verifyDelayMs).plus(KNOWN_CALL_MARGIN);
    }
 
    /**
