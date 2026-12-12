@@ -273,9 +273,11 @@ public enum PairingUtils {
 	}
 
 	/**
-	 * How many times the hub has come back online, a change of hub:state from DOWN. A request's answer
-	 * compares it with the count when the request was sent, to tell whether the hub came back while the
-	 * request was on its way, when the answer may be from before its connection dropped.
+	 * How many times the hub has come back online, a change of hub:state from DOWN, while a request to it
+	 * was pending. A request's answer compares it with the count when the request was sent, to tell whether
+	 * the hub came back while the request was on its way, when the answer may be from before its
+	 * connection dropped. A reconnect with nothing pending is handled when it comes, so it isn't counted,
+	 * which would save the subsystem for nothing.
 	 */
 	public static long hubReconnects(SubsystemContext<PairingSubsystemModel> context) {
 		Long count = Variable.hubReconnects.get(context).as(Long.class);
@@ -283,7 +285,9 @@ public enum PairingUtils {
 	}
 
 	public static void countHubReconnect(SubsystemContext<PairingSubsystemModel> context) {
-		Variable.hubReconnects.set(context, hubReconnects(context) + 1);
+		if(Variable.pendingPairingState.isSet(context)) {
+			Variable.hubReconnects.set(context, hubReconnects(context) + 1);
+		}
 	}
 
 	/**
