@@ -15,6 +15,7 @@
  */
 package com.iris.platform.services.apikey.handlers;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -25,17 +26,24 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.easymock.Capture;
+import org.easymock.CaptureType;
 import org.easymock.EasyMock;
 import org.junit.Test;
 
+import com.google.common.util.concurrent.Futures;
 import com.google.inject.Inject;
 import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.ApiKeyDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
+import com.iris.core.notification.Notifications;
+import com.iris.core.platform.PlatformMessageBus;
+import com.iris.io.json.JSON;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
+import com.iris.messages.capability.NotificationCapability;
+import com.iris.messages.capability.NotificationCapability.NotifyRequest;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Account;
@@ -120,6 +128,144 @@ public class TestCreateApiKeyHandler extends IrisMockTestCase {
       assertEquals(place.getId().toString(), event.getPlaceId());
       assertEquals(response.getAttributes().get("id"), ApiKeyService.CreatedEvent.getKeyId(event.getValue()));
       assertEquals("test-label", ApiKeyService.CreatedEvent.getLabel(event.getValue()));
+   }
+
+   @Test
+   public void testCreateEmailsTheOwner() {
+      place.setTzId("America/Chicago");
+      EasyMock.expect(accountDao.findById(account.getId())).andReturn(account);
+      EasyMock.expect(apiKeyDao.findByPlace(place.getId())).andReturn(Collections.emptyList());
+      Capture<ApiKey> savedKey = EasyMock.newCapture();
+      apiKeyDao.save(EasyMock.capture(savedKey));
+      EasyMock.expectLastCall();
+      replay();
+
+      MessageBody response = handler.handleRequest(place, buildRequest(ownerId, "Home Assistant", Collections.singleton("dev:r:*"), null));
+      String rawKey = (String) response.getAttributes().get("key");
+
+      assertEquals(ApiKeyService.CreatedEvent.NAME, messageBus.poll().getMessageType());
+      PlatformMessage notice = messageBus.poll();
+      assertNotNull("no email sent", notice);
+      assertNull("more than one message after the email", messageBus.poll());
+
+      assertEquals(Address.platformService(NotificationCapability.NAMESPACE), notice.getDestination());
+      assertEquals("general", notice.getPopulation());
+      MessageBody body = notice.getValue();
+      assertEquals(NotifyRequest.NAME, body.getMessageType());
+      assertEquals(ownerId.toString(), NotifyRequest.getPersonId(body));
+      assertEquals(place.getId().toString(), NotifyRequest.getPlaceId(body));
+      assertEquals(Notifications.ApiKeyCreated.KEY, NotifyRequest.getMsgKey(body));
+      assertEquals(NotifyRequest.PRIORITY_LOW, NotifyRequest.getPriority(body));
+
+      Map<String, String> expected = new HashMap<>();
+      expected.put(Notifications.ApiKeyCreated.PARAM_LABEL, "Home Assistant");
+      expected.put(Notifications.ApiKeyCreated.PARAM_CREATED, CreateApiKeyHandler.formatCreated(savedKey.getValue().getCreated(), place));
+      assertEquals(expected, NotifyRequest.getMsgParams(body));
+      String created = expected.get(Notifications.ApiKeyCreated.PARAM_CREATED);
+      assertTrue(created, created.endsWith(" CST") || created.endsWith(" CDT"));
+
+      // not the key, nor the part of it the key list shows
+      String secret = rawKey.substring("arcus_sk_".length());
+      String keyPrefix = savedKey.getValue().getKeyPrefix().substring("arcus_sk_".length());
+      String serialized = JSON.toJson(notice);
+      assertFalse(serialized, serialized.contains(secret));
+      assertFalse(serialized, serialized.contains(keyPrefix));
+      assertFalse(serialized, serialized.contains(savedKey.getValue().getKeyHash()));
+   }
+
+   @Test
+   public void testCreateEmailLabelHasNoLineBreaks() {
+      EasyMock.expect(accountDao.findById(account.getId())).andReturn(account);
+      EasyMock.expect(apiKeyDao.findByPlace(place.getId())).andReturn(Collections.emptyList());
+      Capture<ApiKey> savedKey = EasyMock.newCapture();
+      apiKeyDao.save(EasyMock.capture(savedKey));
+      EasyMock.expectLastCall();
+      replay();
+
+      handler.handleRequest(place, buildRequest(ownerId, "Backup\r\n\r\nNo action needed. \tOK", Collections.singleton("dev:r:*"), null));
+
+      messageBus.poll();
+      PlatformMessage notice = messageBus.poll();
+      assertEquals("Backup No action needed. OK", NotifyRequest.getMsgParams(notice.getValue()).get(Notifications.ApiKeyCreated.PARAM_LABEL));
+      // the key keeps the label as it was sent
+      assertEquals("Backup\r\n\r\nNo action needed. \tOK", savedKey.getValue().getLabel());
+   }
+
+   @Test
+   public void testCreateSendsNoEmailWhenTheSaveFails() {
+      EasyMock.expect(accountDao.findById(account.getId())).andReturn(account);
+      EasyMock.expect(apiKeyDao.findByPlace(place.getId())).andReturn(Collections.emptyList());
+      apiKeyDao.save(EasyMock.anyObject(ApiKey.class));
+      EasyMock.expectLastCall().andThrow(new IllegalStateException("write timed out"));
+      replay();
+
+      try {
+         handler.handleRequest(place, buildRequest(ownerId, "test-label", Collections.singleton("dev:r:*"), null));
+         fail("Expected IllegalStateException");
+      } catch (IllegalStateException e) {
+         // expected
+      }
+      assertNull(messageBus.poll());
+   }
+
+   @Test
+   public void testCreateSendsNoEmailWhenTheRequestIsRejected() {
+      EasyMock.expect(accountDao.findById(account.getId())).andReturn(account);
+      replay();
+
+      try {
+         handler.handleRequest(place, buildRequest(UUID.randomUUID(), "test-label", Collections.singleton("dev:r:*"), null));
+         fail("Expected ErrorEventException");
+      } catch (ErrorEventException e) {
+         assertEquals(AuthzUtil.UNAUTHORIZED_CODE, e.getCode());
+      }
+      assertNull(messageBus.poll());
+   }
+
+   @Test
+   public void testCreateSucceedsWhenTheEmailCanNotBeSent() {
+      PlatformMessageBus failingBus = EasyMock.createMock(PlatformMessageBus.class);
+      Capture<PlatformMessage> sent = EasyMock.newCapture(CaptureType.ALL);
+      EasyMock.expect(failingBus.send(EasyMock.capture(sent))).andAnswer(() -> {
+         PlatformMessage message = (PlatformMessage) EasyMock.getCurrentArguments()[0];
+         if (NotifyRequest.NAME.equals(message.getMessageType())) {
+            throw new IllegalStateException("bus unavailable");
+         }
+         return Futures.immediateFuture(null);
+      }).times(2);
+      EasyMock.replay(failingBus);
+
+      EasyMock.expect(accountDao.findById(account.getId())).andReturn(account);
+      EasyMock.expect(apiKeyDao.findByPlace(place.getId())).andReturn(Collections.emptyList());
+      apiKeyDao.save(EasyMock.anyObject(ApiKey.class));
+      EasyMock.expectLastCall();
+      replay();
+
+      MessageBody response = new CreateApiKeyHandler(apiKeyDao, accountDao, failingBus)
+            .handleRequest(place, buildRequest(ownerId, "test-label", Collections.singleton("dev:r:*"), null));
+
+      assertEquals("apikey:CreateResponse", response.getMessageType());
+      assertTrue(((String) response.getAttributes().get("key")).startsWith("arcus_sk_"));
+      EasyMock.verify(failingBus);
+      assertEquals(ApiKeyService.CreatedEvent.NAME, sent.getValues().get(0).getMessageType());
+      assertEquals(NotifyRequest.NAME, sent.getValues().get(1).getMessageType());
+   }
+
+   @Test
+   public void testFormatCreatedUsesThePlaceTimeZone() {
+      replay();
+      Instant created = Instant.parse("2026-01-15T20:30:00Z");
+      place.setTzId("America/Chicago");
+      assertEquals("January 15, 2026 at 2:30 PM CST", CreateApiKeyHandler.formatCreated(created, place));
+      place.setTzId("America/Los_Angeles");
+      assertEquals("July 4, 2026 at 9:05 AM PDT", CreateApiKeyHandler.formatCreated(Instant.parse("2026-07-04T16:05:00Z"), place));
+   }
+
+   @Test
+   public void testFormatCreatedUsesUtcWithoutAPlaceTimeZone() {
+      replay();
+      place.setTzId(null);
+      assertEquals("January 15, 2026 at 8:30 PM UTC", CreateApiKeyHandler.formatCreated(Instant.parse("2026-01-15T20:30:00Z"), place));
    }
 
    @Test
