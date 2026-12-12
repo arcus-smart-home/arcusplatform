@@ -296,6 +296,53 @@ public class ZBOtaServiceTest {
    }
 
    @Test(timeout = 30000)
+   public void aChunkedImageLongerThanItsLengthIsRefused() throws Exception {
+      // Chunked wins over the Content-Length, so the body is 20 bytes, not 10
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n"
+               + "Connection: close\r\n\r\n"
+               + "14\r\n01234567890123456789\r\n0\r\n\r\n"));
+         out.flush();
+      });
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      assertNull(ota.downloadFirmware(server.url(), IEEE));
+   }
+
+   @Test(timeout = 30000)
+   public void aChunkedImageOfItsLengthIsAccepted() throws Exception {
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.1 200 OK\r\nContent-Length: " + IMAGE.length + "\r\nTransfer-Encoding: chunked\r\n"
+               + "Connection: close\r\n\r\n"
+               + Integer.toHexString(IMAGE.length) + "\r\n"));
+         out.write(IMAGE);
+         out.write(ascii("\r\n0\r\n\r\n"));
+         out.flush();
+      });
+      ZBOtaService ota = service(5000, FIVE_MINUTES_MS);
+
+      assertArrayEquals(IMAGE, ota.downloadFirmware(server.url(), IEEE));
+   }
+
+   @Test(timeout = 30000)
+   public void anImageWhoseServerKeepsTheConnectionOpenIsReturnedAtOnce() throws Exception {
+      // Looking for the end of the body mustn't wait for more
+      server = new TestServer(out -> {
+         out.write(ascii("HTTP/1.1 200 OK\r\nContent-Length: " + IMAGE.length + "\r\n\r\n"));
+         out.write(IMAGE);
+         out.flush();
+         Thread.sleep(Long.MAX_VALUE);
+      });
+      ZBOtaService ota = service((int) FIVE_MINUTES_MS, FIVE_MINUTES_MS);
+
+      long start = System.nanoTime();
+      byte[] image = ota.downloadFirmware(server.url(), IEEE);
+
+      assertArrayEquals(IMAGE, image);
+      assertTrue(elapsedMs(start) < 10000);
+   }
+
+   @Test(timeout = 30000)
    public void anImageFromAFileUrlIsRefused() throws Exception {
       File file = tmp.newFile("firmware.ota");
       Files.write(file.toPath(), IMAGE);
