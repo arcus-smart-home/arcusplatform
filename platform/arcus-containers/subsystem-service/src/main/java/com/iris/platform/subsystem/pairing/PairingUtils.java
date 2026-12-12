@@ -62,6 +62,7 @@ public enum PairingUtils {
 		hubPairingResent,
 		hubPairingRequest,
 		hubUnpairingForOther,
+		hubReconnects,
 		;
 		
 		public LooselyTypedReference get(SubsystemContext<?> context) {
@@ -268,6 +269,20 @@ public enum PairingUtils {
 
 	public static void clearHubModeUnknown(SubsystemContext<PairingSubsystemModel> context) {
 		Variable.hubModeUnknown.clear(context);
+	}
+
+	/**
+	 * How many times the hub has come back online, a change of hub:state from DOWN. A request's answer
+	 * compares it with the count when the request was sent, to tell whether the hub came back while the
+	 * request was on its way, when the answer may be from before its connection dropped.
+	 */
+	public static long hubReconnects(SubsystemContext<PairingSubsystemModel> context) {
+		Long count = Variable.hubReconnects.get(context).as(Long.class);
+		return count == null ? 0 : count;
+	}
+
+	public static void countHubReconnect(SubsystemContext<PairingSubsystemModel> context) {
+		Variable.hubReconnects.set(context, hubReconnects(context) + 1);
 	}
 
 	/**

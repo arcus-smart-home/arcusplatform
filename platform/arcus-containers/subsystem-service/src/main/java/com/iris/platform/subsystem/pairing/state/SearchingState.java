@@ -237,6 +237,7 @@ public class SearchingState extends PairingState {
 			return;
 		}
 		boolean modeUnknownWhenSent = PairingUtils.isHubModeUnknown(context);
+		long reconnectsWhenSent = PairingUtils.hubReconnects(context);
 		boolean unpairing = HubModel.isStateUNPAIRING(hub.get());
 		if(unpairing) {
 			stopHubUnpairing(context, hub.get().getAddress());
@@ -258,10 +259,11 @@ public class SearchingState extends PairingState {
 				}
 				PairingStateMachine.get(context).onHubPairing(version);
 				PairingUtils.clearPendingPairingStateIf(context, version);
-				if(!modeUnknownWhenSent && PairingUtils.isHubModeUnknown(context)) {
+				if(PairingUtils.hubReconnects(context) != reconnectsWhenSent) {
 					// It came back online while this was on its way, which was left to this answer. As in
-					// startHubPairing, its mode isn't known: the answer may be from before the connection
-					// dropped, and a hub that restarted since isn't pairing.
+					// startHubPairing, the answer may be from before the connection dropped, and a hub that
+					// restarted since isn't pairing. Counted rather than taken from the hub's mode, which
+					// may already have been unknown when this was sent.
 					PairingStateMachine.get(context).onHubReconnected();
 				}
 			}
