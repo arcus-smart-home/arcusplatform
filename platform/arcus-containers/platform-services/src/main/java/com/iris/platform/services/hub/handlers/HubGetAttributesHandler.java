@@ -43,7 +43,8 @@ public class HubGetAttributesHandler extends AbstractGetAttributesPlatformMessag
     * carries a place header has to come from the hub's own place whatever its source: hub-bridge
     * stamps a hub's messages with the hub's place and forwards them to any destination, so
     * without this one hub could read another. Services read hubs without a place header;
-    * clients always carry one.
+    * clients always carry one. UnauthorizedRequestException is answered as not found, so a
+    * refused read gets the same answer as a hub id that doesn't exist.
     */
    @Override
    protected void assertAccessible(Hub context, PlatformMessage msg) {
