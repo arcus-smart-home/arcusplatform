@@ -28,9 +28,6 @@ ext.libraries << [
 		zsmartsystems_zigbee: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee:1.4.16.1",
 		zsmartsystems_zigbee_ember: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee.dongle.ember:1.4.16.1",
 
-// ZWave
-		openhab_zwave: "org.openhab.binding.zzsmartsystems_zigbeewave:org.openhab.binding.zwave:2.5.0-SNAPSHOT",
-
 // IPCD (IP-connected devices) — closed-source jar in libs/
 		ipcd: "ipcd-lib:ipcd-lib:1.0",
 
