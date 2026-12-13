@@ -84,6 +84,15 @@ updates:
       # javax.inject transitively. Minor and patch on 6.x are still welcome.
       - dependency-name: "com.google.inject*:*"
         update-types: ["version-update:semver-major"]
+
+      # Gradle 9 is a migration, not a bump. It needs JVM 17 to run, so the
+      # JDK 11 CI leg, which tests hub code on the hub's JVM, fails at startup;
+      # keeping that coverage means running the tests on a JDK 11 toolchain.
+      # On JDK 21 configuration fails too: spotbugs-gradle-plugin 4.8.0 uses
+      # JavaPluginConvention, which Gradle 9 removed, and the other old plugins
+      # behind it are untested. Minor and patch releases on 8.x are still welcome.
+      - dependency-name: "gradle-wrapper"
+        update-types: ["version-update:semver-major"]
     groups:
       # Keep coupled artifacts in one PR, and keep unrelated ones out of it, so
       # that one stuck library cannot hold the rest hostage. The catch-all below
