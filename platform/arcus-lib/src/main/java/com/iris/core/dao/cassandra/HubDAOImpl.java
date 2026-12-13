@@ -102,6 +102,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private static final Timer findHubModelTimer = DaoMetrics.readTimer(HubDAO.class, "findHubModel");
    private static final Timer findHubModelForPlaceTimer = DaoMetrics.readTimer(HubDAO.class, "findHubModelForPlace");
    private static final Counter hubUpdateAttributesFailure = DaoMetrics.counter(HubDAO.class, "update.attributes.failure");
+   private static final Timer saveReportedTimer = DaoMetrics.updateTimer(HubDAO.class, "saveReported");
 
    private static final String TABLE = "hub";
    private static final String HUB_MAC_INDEX_TABLE = "hub_macaddr";
@@ -170,6 +171,26 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       HubEntityColumns.LAST_RESET
    };
 
+   // What saveReported writes: COLUMN_ORDER less the account, place, registration state and the
+   // partition (which follows the place). Only the platform sets those.
+   private static final String[] REPORTED_COLUMN_ORDER = {
+      HubEntityColumns.STATE,
+      HubEntityColumns.CAPS,
+      HubEntityColumns.NAME,
+      HubEntityColumns.VENDOR,
+      HubEntityColumns.MODEL,
+      HubEntityColumns.SERIAL_NUM,
+      HubEntityColumns.HARDWARE_VER,
+      HubEntityColumns.MAC_ADDRESS,
+      HubEntityColumns.MFG_INFO,
+      HubEntityColumns.FIRMWARE_GROUP,
+      HubEntityColumns.OS_VER,
+      HubEntityColumns.AGENT_VER,
+      HubEntityColumns.BOOTLOADER_VER,
+      HubEntityColumns.LAST_DEVICE_ADD_REMOVE,
+      HubEntityColumns.LAST_RESET
+   };
+
    private static final String ATTRIBUTES_COLUMN = "attributes";
 
    private PreparedStatement streamByPartition;
@@ -189,6 +210,8 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private PreparedStatement updateConnectionStateIfExists;
 
    private final PreparedStatement listPaged;
+
+   private final PreparedStatement saveReported;
 
    private final Partitioner partitioner;
    private final CapabilityRegistry registry;
@@ -215,6 +238,17 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       insertPlaceIdx   = prepareInsertPlaceIndex();
       findIdForPlace   = prepareFindIdForPlace();
       deletePlaceIdx   = prepareDeletePlaceIndex();
+
+      // the base columns save's update writes, then the ones a hub's reports can change
+      saveReported =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumn(BaseEntityColumns.MODIFIED)
+               .addColumn(BaseEntityColumns.TAGS)
+               .addColumn(BaseEntityColumns.IMAGES)
+               .addColumns(REPORTED_COLUMN_ORDER)
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .prepare(session);
 
       listPaged =
             CassandraQueryBuilder
@@ -573,6 +607,40 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
             hubUpdateAttributesFailure.inc();
          }
       });
+   }
+
+   /**
+    * One UPDATE of the hub table, with no read and no index statements. save's update would also
+    * write the account, place and registration state as they were read, and, finding no row when the
+    * hub had been deleted since, insert the account and place index entries again.
+    */
+   @Override
+   public void saveReported(Hub hub) {
+      Preconditions.checkNotNull(hub.getId(), "hub id cannot be null");
+      BoundStatement bs = saveReported.bind(
+            new Date().toInstant(),
+            hub.getTags(),
+            hub.getImages(),
+            hub.getState(),
+            hub.getCaps(),
+            hub.getName(),
+            hub.getVendor(),
+            hub.getModel(),
+            hub.getSerialNum(),
+            hub.getHardwarever(),
+            hub.getMac(),
+            hub.getMfgInfo(),
+            hub.getFirmwareGroup(),
+            hub.getOsver(),
+            hub.getAgentver(),
+            hub.getBootloaderVer(),
+            hub.getLastDeviceAddRemove(),
+            hub.getLastReset(),
+            hub.getId()
+      );
+      try(Context ctxt = saveReportedTimer.time()) {
+         session.execute(bs);
+      }
    }
 
    @Override

@@ -274,6 +274,38 @@ public class TestHubEventListener extends IrisMockTestCase {
    }
 
    @Test
+   public void testReportSavesOnlyTheColumnsItCanChange() throws Exception {
+      // The hub can be deleted between the read and the save. The whole-row save wrote its account,
+      // place and registration state back as read and, finding no row, its index entries too, which
+      // saveReported never writes (see HubDAOImplReportedTest). save isn't expected here.
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      PlatformMessage report = PlatformMessage.createBroadcast(
+            MessageBody.buildMessage(
+                  Capability.EVENT_REPORT,
+                  ImmutableMap.of(
+                        HubAdvancedCapability.ATTR_AGENTVER, "1.0.97",
+                        HubAdvancedCapability.ATTR_OSVER, "2.0.1.022",
+                        HubZwaveCapability.ATTR_FIRMWARE, "firmwares"
+                  )
+            ),
+            Address.hubService(hubId, "hub")
+      );
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      mockHubDao.updateAttributes(hubId, ImmutableMap.of(HubZwaveCapability.ATTR_FIRMWARE, "firmwares"));
+      EasyMock.expectLastCall();
+      replay();
+
+      listener.onMessage(report);
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals("1.0.97", saved.getValue().getAgentver());
+      assertEquals("2.0.1.022", saved.getValue().getOsver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
    public void testValueChangeCannotChangeAccountOrPlace() throws Exception {
       // nothing the hub may change is in it, so nothing is saved
       expectGetHubByIdAndReturn(hub);
@@ -917,11 +949,11 @@ public class TestHubEventListener extends IrisMockTestCase {
       return value;
    }
 
+   // a hub's own message saves only the columns it can change; the whole-row save is never expected
    private Capture<Hub> expectSaveHub() {
       Capture<Hub> captured = EasyMock.newCapture();
-      EasyMock
-         .expect(mockHubDao.save(EasyMock.capture(captured)))
-         .andAnswer(() -> captured.getValue().copy());
+      mockHubDao.saveReported(EasyMock.capture(captured));
+      EasyMock.expectLastCall();
       return captured;
    }
 

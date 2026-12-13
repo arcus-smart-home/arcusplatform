@@ -574,6 +574,43 @@ public class HubConnectedHandlerTest {
    }
 
    @Test
+   public void doesNotAuthorizeAHubWhoseRowAReportLeftAfterItWasDeleted() {
+      // A report saved just after the hub was deleted leaves a row with what reports can change and
+      // nothing else (HubDAO.saveReported). The hub, still holding the account and place it was deleted
+      // from, is neither authorized nor sent a registration; the row is marked unregistered and the hub
+      // waits to be registered, as a new hub does.
+      Hub stub = new Hub();
+      stub.setId(HUB_ID);
+      // as HubDAOImpl reads a row without a created date
+      stub.setCreated(new Date(0));
+      stub.setName("Hub");
+      stub.setModel("IH300");
+      stub.setState(HubCapability.STATE_NORMAL);
+      Capture<Hub> saved = EasyMock.newCapture();
+      HubDAO hubDao = daoFor(stub, saved);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ID, HUB_ID,
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString(),
+            HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_REGISTERED)));
+
+      verify(hubDao);
+      assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertFalse("no place", place.hasCaptured());
+      assertEquals(UnauthorizedReason.UNREGISTERED, unauthReason.getValue());
+      assertSame(HUB_PARTITION, partition.getValue());
+      assertFalse(registrationStarted);
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertFalse("nothing sent for the hub", toPlatform.hasCaptured());
+      assertFalse("left waiting to be registered", closed.hasCaptured());
+      assertNull(saved.getValue().getAccount());
+      assertNull(saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_UNREGISTERED, saved.getValue().getRegistrationState());
+   }
+
+   @Test
    public void refusesASecondConnectBeforeReadingAnything() {
       // the agent sends one per connection, and a second one would race the first
       firstConnect = false;
