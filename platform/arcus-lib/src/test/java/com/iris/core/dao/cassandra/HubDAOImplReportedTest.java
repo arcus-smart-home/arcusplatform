@@ -20,6 +20,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -34,6 +35,7 @@ import com.iris.capability.registry.CapabilityRegistry;
 import com.iris.core.dao.cassandra.RecordingCqlSession.Bound;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.model.Hub;
+import com.iris.platform.partition.DefaultPartition;
 import com.iris.platform.partition.Partitioner;
 
 /**
@@ -44,11 +46,13 @@ import com.iris.platform.partition.Partitioner;
  */
 public class HubDAOImplReportedTest {
    private static final String HUB_ID = "ABC-1234";
+   private static final int PARTITION = 7;
+
+   private final Hub hub = registeredHub();
 
    @Test
    public void savesTheColumnsAReportCanChange() {
       RecordingCqlSession cassandra = new RecordingCqlSession();
-      Hub hub = registeredHub();
 
       dao(cassandra).saveReported(hub);
 
@@ -72,32 +76,74 @@ public class HubDAOImplReportedTest {
 
    @Test
    public void aReportSavedAfterTheHubWasDeletedWritesNoAccountPlaceRegistrationOrIndex() {
-      // the row is gone, so a read would find nothing; the hub is as it was read before the delete
+      // The hub is as the report path read it, registered at its place, and its row has been deleted
+      // since: every read finds nothing (RecordingCqlSession's default result).
       RecordingCqlSession cassandra = new RecordingCqlSession();
-      Hub hub = registeredHub();
+      HubDAOImpl dao = dao(cassandra);
 
-      dao(cassandra).saveReported(hub);
+      // the whole-row save reports used to get reads the missing row and puts the hub back at its place
+      dao.save(hub);
+      List<String> written = queries(cassandra.executed.get(cassandra.executed.size() - 1));
+      assertTrue(written.toString(), written.stream().anyMatch((query) -> query.contains("hub_accountid")));
+      assertTrue(written.toString(), written.stream().anyMatch((query) -> query.contains("hub_placeid")));
+      cassandra.executed.clear();
 
-      // nothing is read, so the missing row can't lead to index inserts, and nothing the
-      // registration set is written; what is left is a row without account, place or registration
-      // state (see HubDAO.saveReported)
-      for(List<Bound> executed : cassandra.executed) {
-         for(Bound statement : executed) {
-            String query = statement.query.toLowerCase();
-            assertTrue(query, query.startsWith("update hub set "));
-            assertFalse(query, query.contains(" if "));
-            for(String column : new String[] { "accountid", "placeid", "registrationstate", "partitionid" }) {
-               assertFalse(column + " in " + query, query.contains(column));
-            }
-            assertFalse(statement.values.toString(), statement.values.contains(hub.getAccount()));
-            assertFalse(statement.values.toString(), statement.values.contains(hub.getPlace()));
-            assertFalse(statement.values.toString(), statement.values.contains(HubCapability.REGISTRATIONSTATE_REGISTERED));
-         }
+      dao.saveReported(hub);
+
+      // nothing is read, so the missing row can't lead to index inserts, and nothing the registration
+      // set is written; what is left is a row without account, place or registration state (see
+      // HubDAO.saveReported)
+      assertEquals(cassandra.executed.toString(), 1, cassandra.executed.size());
+      assertEquals(1, cassandra.executed.get(0).size());
+      Bound statement = cassandra.executed.get(0).get(0);
+      String query = statement.query.toLowerCase();
+      assertTrue(query, query.startsWith("update hub set "));
+      assertFalse(query, query.contains(" if "));
+      for(String column : new String[] { "accountid", "placeid", "registrationstate", "partitionid" }) {
+         assertFalse(column + " in " + query, query.contains(column));
       }
+      assertFalse(statement.values.toString(), statement.values.contains(hub.getAccount()));
+      assertFalse(statement.values.toString(), statement.values.contains(hub.getPlace()));
+      assertFalse(statement.values.toString(), statement.values.contains(HubCapability.REGISTRATIONSTATE_REGISTERED));
    }
 
-   private static HubDAOImpl dao(RecordingCqlSession cassandra) {
-      return new HubDAOImpl(cassandra.session, EasyMock.createNiceMock(Partitioner.class), EasyMock.createNiceMock(CapabilityRegistry.class));
+   @Test
+   public void theWholeRowSaveStillWritesEveryColumn() {
+      // saveReported's columns and values are derived from the whole-row save's
+      RecordingCqlSession cassandra = new RecordingCqlSession();
+
+      dao(cassandra).save(hub);
+
+      Bound update = cassandra.executed.get(cassandra.executed.size() - 1).get(0);
+      assertEquals(
+            "UPDATE hub SET modified = ?, tags = ?, imageMap = ?, state = ?, accountId = ?, placeId = ?, caps = ?, name = ?, " +
+            "vendor = ?, model = ?, serialNum = ?, hardwareVer = ?, macAddress = ?, mfgInfo = ?, firmwareGroup = ?, osVer = ?, " +
+            "agentVer = ?, bootloaderVer = ?, registrationState = ?, partitionId = ?, lastDeviceAddRemove = ?, lastReset = ? " +
+            "WHERE id = ?",
+            update.query);
+      assertEquals(
+            Arrays.asList(
+                  hub.getTags(), hub.getImages(), HubCapability.STATE_NORMAL, hub.getAccount(), hub.getPlace(), hub.getCaps(),
+                  "Hall", "Centralite", "IH300", "serial", "2", "00:16:A2:00:00:01", "mfg", "beta", "2.2.0.009", "2.2.0.009",
+                  "1.0", HubCapability.REGISTRATIONSTATE_REGISTERED, PARTITION, hub.getLastDeviceAddRemove(), hub.getLastReset(),
+                  HUB_ID
+            ),
+            update.values.subList(1, update.values.size()));
+   }
+
+   private static List<String> queries(List<Bound> statements) {
+      List<String> queries = new ArrayList<>();
+      for(Bound statement : statements) {
+         queries.add(statement.query.toLowerCase());
+      }
+      return queries;
+   }
+
+   private HubDAOImpl dao(RecordingCqlSession cassandra) {
+      Partitioner partitioner = EasyMock.createNiceMock(Partitioner.class);
+      EasyMock.expect(partitioner.getPartitionForPlaceId(hub.getPlace())).andReturn(new DefaultPartition(PARTITION)).anyTimes();
+      EasyMock.replay(partitioner);
+      return new HubDAOImpl(cassandra.session, partitioner, EasyMock.createNiceMock(CapabilityRegistry.class));
    }
 
    // a hub's row as the report path reads it, merged with a report
