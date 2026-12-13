@@ -38,10 +38,10 @@ import com.iris.messages.model.Hub;
 
 /**
  * Hub ids are short and guessable, so reading a hub's attributes (its place among them) has to be
- * limited to the hub's own place: a client whose active place is the hub's place, or any source
- * whose place header is the hub's place. Hub-bridge forwards a hub's messages to any destination
- * stamped with the hub's place, so another hub's read carries another place. The transformer is
- * a strict mock: a refused read that still built the hub's attributes fails the test.
+ * limited to the hub's own place: any source whose place header is the hub's place, or a service
+ * without a place header. Hub-bridge forwards a hub's messages to any destination stamped with the
+ * hub's place, so another hub's read carries another place. The transformer is a strict mock: a
+ * refused read that still built the hub's attributes fails the test.
  */
 public class HubGetAttributesAuthorizationTest {
    private static final String HUB_ID = "ABC-1234";
@@ -140,6 +140,12 @@ public class HubGetAttributesAuthorizationTest {
    public void testAnotherHubCannotReadTheHub() {
       // hub-bridge stamps the other hub's place on everything it forwards
       assertRefused(request(Address.hubAddress("DEF-5678"), UUID.randomUUID()));
+   }
+
+   @Test
+   public void testHubWithoutAPlaceHeaderCannotReadTheHub() {
+      // hub-bridge puts the hub's place on every request it forwards from an authorized hub
+      assertRefused(request(Address.hubAddress("DEF-5678"), null));
    }
 
    @Test
