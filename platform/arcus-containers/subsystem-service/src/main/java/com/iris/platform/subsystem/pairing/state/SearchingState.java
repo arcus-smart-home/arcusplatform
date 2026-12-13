@@ -177,8 +177,12 @@ public class SearchingState extends PairingState {
 	
 	private void retry(SubsystemContext<PairingSubsystemModel> context) {
 		if(PairingStateMachine.get(context).current() == SearchingState.this) {
-			// retry
-			sendBridgePairingRequestIfNeeded(context);
+			// Asked again on the search's timer, as a device that isn't connected yet is. That timer holds
+			// one retry at a time, waits for the idle check or a request timeout, and stops with the search,
+			// and the retry asks for what the search is pairing then. Sending straight away would start a
+			// chain per request, from every Search and every earlier timeout, each repeating until the
+			// state left Searching.
+			scheduleRetry(context);
 		}
 	}
 

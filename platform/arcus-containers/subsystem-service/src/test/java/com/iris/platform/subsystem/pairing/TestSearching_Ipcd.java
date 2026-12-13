@@ -15,8 +15,12 @@
  */
 package com.iris.platform.subsystem.pairing;
 
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
+import com.iris.common.subsystem.SubsystemUtils;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.test.ModelFixtures;
@@ -33,6 +37,7 @@ import com.iris.messages.capability.PairingSubsystemCapability.SearchResponse;
 import com.iris.messages.capability.PairingSubsystemCapability.StopSearchingResponse;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
+import com.iris.platform.subsystem.pairing.state.PairingStateName;
 import com.iris.platform.subsystem.pairing.state.PairingSubsystemTestCase;
 
 public class TestSearching_Ipcd extends PairingSubsystemTestCase {
@@ -162,17 +167,66 @@ public class TestSearching_Ipcd extends PairingSubsystemTestCase {
 		assertBridgePairingRequest(ipcdRequest);
 		assertSearchingCloudNotFound(productAddress);
 		ipcdRequest.getAction().onTimeout(context);
+		// asked again by the idle check, not straight away
+		assertNoBridgeRequests();
 		assertSearchingCloudNotFound(productAddress);
 		
+		sendTimeout(); // idle
 		ipcdRequest = popRequest();
 		assertBridgePairingRequest(ipcdRequest);
-		sendTimeout();
-		sendTimeout();
+		sendTimeout(); // searching timeout
 		assertIdle();
 		
 		ipcdRequest.getAction().onTimeout(context); // verify this doesn't retry since we timedout in the meantime
 		assertEquals(ImmutableList.of(), sendAndExpectOperations);
 		assertIdle();
+	}
+
+	@Test
+	public void testBridgeThatNeverAnswersIsAskedABoundedNumberOfTimes() throws Exception {
+		// Searching asked once when it started, and each Search asks again, so requests overlap.
+		List<SendAndExpect> unanswered = new ArrayList<>();
+		for(int i = 0; i < 3; i++) {
+			search(productAddress, ProductFixtures.ipcdForm()).get();
+			unanswered.add(popRequest());
+		}
+		int sent = unanswered.size();
+
+		// None of them is answered. Their timeouts don't ask again themselves, they leave one retry
+		// to the search's timer.
+		for(SendAndExpect request: unanswered) {
+			request.getAction().onTimeout(context);
+		}
+		assertNoBridgeRequests();
+		assertSearchingCloudNotFound(productAddress);
+
+		// the idle check asks, once
+		sendTimeout();
+		SendAndExpect retry = popRequest();
+		assertBridgePairingRequest(retry);
+		assertNoBridgeRequests();
+		sent++;
+
+		// That gets no answer either, and the next ask waits a request timeout.
+		long timedOutAt = System.currentTimeMillis();
+		retry.getAction().onTimeout(context);
+		assertNoBridgeRequests();
+		Date next = SubsystemUtils.getTimeout(context, PairingStateName.Searching.name()).get();
+		assertTrue(next.getTime() >= timedOutAt + PairingUtils.requestTimeoutMs());
+		sendTimeout();
+		retry = popRequest();
+		assertBridgePairingRequest(retry);
+		assertNoBridgeRequests();
+		sent++;
+
+		// With less than a request timeout of the search left, the next timeout ends the search
+		// instead of asking again.
+		context.model().setSearchTimeout(new Date(System.currentTimeMillis() + 1000));
+		retry.getAction().onTimeout(context);
+		sendTimeout();
+		assertNoBridgeRequests();
+		assertIdle();
+		assertEquals(5, sent);
 	}
 
 	@Test
@@ -218,5 +272,8 @@ public class TestSearching_Ipcd extends PairingSubsystemTestCase {
 		assertIdle();
 	}
 
-}
+	private void assertNoBridgeRequests() {
+		assertEquals(ImmutableList.of(), sendAndExpectOperations);
+	}
 
+}
