@@ -103,6 +103,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private static final Timer findHubModelForPlaceTimer = DaoMetrics.readTimer(HubDAO.class, "findHubModelForPlace");
    private static final Counter hubUpdateAttributesFailure = DaoMetrics.counter(HubDAO.class, "update.attributes.failure");
    private static final Timer saveReportedTimer = DaoMetrics.updateTimer(HubDAO.class, "saveReported");
+   private static final Timer updateRegistrationStateTimer = DaoMetrics.updateTimer(HubDAO.class, "updateRegistrationState");
 
    private static final String TABLE = "hub";
    private static final String HUB_MAC_INDEX_TABLE = "hub_macaddr";
@@ -206,6 +207,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private final PreparedStatement listPaged;
 
    private final PreparedStatement saveReported;
+   private final PreparedStatement updateRegistrationState;
 
    private final Partitioner partitioner;
    private final CapabilityRegistry registry;
@@ -241,6 +243,14 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
                .addColumn(BaseEntityColumns.TAGS)
                .addColumn(BaseEntityColumns.IMAGES)
                .addColumns(REPORTED_COLUMN_ORDER)
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .prepare(session);
+
+      updateRegistrationState =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumn(BaseEntityColumns.MODIFIED)
+               .addColumn(HubEntityColumns.REGISTRATIONSTATE)
                .addWhereColumnEquals(HubEntityColumns.ID)
                .prepare(session);
 
@@ -635,6 +645,19 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       values.add(hub.getId());
       BoundStatement bs = saveReported.bind(values.toArray());
       try(Context ctxt = saveReportedTimer.time()) {
+         session.execute(bs);
+      }
+   }
+
+   /**
+    * One UPDATE of the registration state, with no read and no index statements. Not conditional:
+    * a condition would need a Paxos round at the platform's serial consistency.
+    */
+   @Override
+   public void updateRegistrationState(String hubId, String registrationState) {
+      Preconditions.checkNotNull(hubId, "hub id cannot be null");
+      BoundStatement bs = updateRegistrationState.bind(new Date().toInstant(), registrationState, hubId);
+      try(Context ctxt = updateRegistrationStateTimer.time()) {
          session.execute(bs);
       }
    }

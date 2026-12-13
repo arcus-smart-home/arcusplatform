@@ -214,7 +214,8 @@ public class HubConnectedHandlerTest {
       HubDAO hubDao = createMock(HubDAO.class);
       expect(hubDao.findById(HUB_ID)).andReturn(persisted);
       Capture<Hub> saved = EasyMock.newCapture();
-      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      hubDao.saveReported(capture(saved));
+      expectLastCall();
       Capture<Map<String, Object>> stored = EasyMock.newCapture();
       hubDao.updateAttributes(eq(HUB_ID), capture(stored));
       expectLastCall();
@@ -243,13 +244,15 @@ public class HubConnectedHandlerTest {
    public void connectCannotChangeTheStoredRegistrationState() {
       // An unregistered hub claiming to be registered at a place isn't authorized, and none of its
       // claims reach the attributes column. The row's own columns never came from these claims; the
-      // attributes column did.
+      // attributes column did. The row is already UNREGISTERED, so its registration state isn't
+      // written again (the mock refuses it), and a registration landing meanwhile can't be undone.
       Hub persisted = registeredHub(null, null);
       persisted.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
       HubDAO hubDao = createMock(HubDAO.class);
       expect(hubDao.findById(HUB_ID)).andReturn(persisted);
       Capture<Hub> saved = EasyMock.newCapture();
-      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      hubDao.saveReported(capture(saved));
+      expectLastCall();
       Capture<Map<String, Object>> stored = EasyMock.newCapture();
       hubDao.updateAttributes(eq(HUB_ID), capture(stored));
       expectLastCall();
@@ -578,7 +581,8 @@ public class HubConnectedHandlerTest {
       // A report saved just after the hub was deleted leaves a row with what reports can change and
       // nothing else (HubDAO.saveReported). The hub, still holding the account and place it was deleted
       // from, is neither authorized nor sent a registration; the row is marked unregistered and the hub
-      // waits to be registered, as a new hub does.
+      // waits to be registered. (A hub with no row that still holds an account is recorded as orphaned
+      // instead; see firstConnectReportingAnAccountCreatesAnOrphanedRow.)
       Hub stub = new Hub();
       stub.setId(HUB_ID);
       // as HubDAOImpl reads a row without a created date
@@ -587,7 +591,8 @@ public class HubConnectedHandlerTest {
       stub.setModel("IH300");
       stub.setState(HubCapability.STATE_NORMAL);
       Capture<Hub> saved = EasyMock.newCapture();
-      HubDAO hubDao = daoFor(stub, saved);
+      // the row has no registration state, so it is set
+      HubDAO hubDao = daoMarkingUnregistered(stub, saved);
       HubSession session = authenticatedSession();
 
       handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
@@ -607,7 +612,49 @@ public class HubConnectedHandlerTest {
       assertFalse("left waiting to be registered", closed.hasCaptured());
       assertNull(saved.getValue().getAccount());
       assertNull(saved.getValue().getPlace());
-      assertEquals(HubCapability.REGISTRATIONSTATE_UNREGISTERED, saved.getValue().getRegistrationState());
+   }
+
+   @Test
+   public void marksAnOrphanedRowUnregisteredWithOnlyItsRegistrationState() {
+      // An orphaned hub that has been reset reports no account. Its row is marked unregistered with an
+      // update of that column alone (HubDAO.updateRegistrationState), so a registration landing since
+      // the row was read keeps its account and place; the whole-row save wrote them back empty.
+      Hub orphaned = registeredHub(null, null);
+      orphaned.setRegistrationState(HubCapability.REGISTRATIONSTATE_ORPHANED);
+      Capture<Hub> saved = EasyMock.newCapture();
+      HubDAO hubDao = daoMarkingUnregistered(orphaned, saved);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(HubCapability.ATTR_ID, HUB_ID)));
+
+      verify(hubDao);
+      assertFalse("never authorized", state.hasCaptured() && state.getValue() == State.AUTHORIZED);
+      assertEquals(UnauthorizedReason.UNREGISTERED, unauthReason.getValue());
+      assertSame(HUB_PARTITION, partition.getValue());
+      assertFalse(registrationStarted);
+      assertFalse("nothing sent to the hub", toHub.hasCaptured());
+      assertFalse("left waiting to be registered", closed.hasCaptured());
+      assertEquals("2.13.0", saved.getValue().getAgentver());
+   }
+
+   @Test
+   public void savesARegisteredHubsConnectWithoutItsAccountPlaceRegistrationStateOrIndexes() {
+      // The owner can delete the hub after the connect checks for a revoked session, or before the
+      // revoke reaches this bridge. The whole-row save then wrote back the account, place and
+      // REGISTERED, and inserted the account and place index entries again, so the hub's next connect
+      // was authorized at that place. The connect now saves only what the hub owns (saveReported); the
+      // mock refuses the whole-row save and a registration state.
+      Capture<Hub> saved = EasyMock.newCapture();
+      HubDAO hubDao = daoFor(registeredHub(account, storedPlace), saved);
+      HubSession session = authenticatedSession();
+
+      handler(hubDao).handle(session, connected(HUB, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, account.toString(),
+            HubCapability.ATTR_PLACE, storedPlace.toString())));
+
+      verify(hubDao);
+      assertAuthorizedForStoredPlace();
+      assertEquals("2.13.0", saved.getValue().getAgentver());
    }
 
    @Test
@@ -663,7 +710,8 @@ public class HubConnectedHandlerTest {
    public void warnsAboutARefusedPlaceOnceAnHourPerHub() {
       HubDAO hubDao = createMock(HubDAO.class);
       expect(hubDao.findById(HUB_ID)).andReturn(registeredHub(account, storedPlace)).times(2);
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(null).times(2);
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall().times(2);
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall().times(2);
       replay(hubDao);
@@ -805,11 +853,28 @@ public class HubConnectedHandlerTest {
       return sent.get(0);
    }
 
-   // the hub's row, read once and saved once with its attributes
+   // The hub's row, read once and saved once with its attributes. It is saved with saveReported, never
+   // the whole-row save, which writes the account, place and registration state and the index tables
+   // (the mock refuses any call not expected here).
    private static HubDAO daoFor(Hub persisted, Capture<Hub> saved) {
       HubDAO hubDao = createMock(HubDAO.class);
       expect(hubDao.findById(HUB_ID)).andReturn(persisted);
-      expect(hubDao.save(capture(saved))).andAnswer(() -> saved.getValue());
+      hubDao.saveReported(capture(saved));
+      expectLastCall();
+      hubDao.updateAttributes(eq(HUB_ID), anyObject());
+      expectLastCall();
+      replay(hubDao);
+      return hubDao;
+   }
+
+   // as daoFor, for a row without an account whose registration state the connect sets, alone
+   private static HubDAO daoMarkingUnregistered(Hub persisted, Capture<Hub> saved) {
+      HubDAO hubDao = createMock(HubDAO.class);
+      expect(hubDao.findById(HUB_ID)).andReturn(persisted);
+      hubDao.saveReported(capture(saved));
+      expectLastCall();
+      hubDao.updateRegistrationState(HUB_ID, HubCapability.REGISTRATIONSTATE_UNREGISTERED);
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       replay(hubDao);

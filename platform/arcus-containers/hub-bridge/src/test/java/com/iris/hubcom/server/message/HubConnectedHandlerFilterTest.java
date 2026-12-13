@@ -179,7 +179,8 @@ public class HubConnectedHandlerFilterTest {
       // a registered hub that lost its data reports no account, and is sent its registration again
       Hub row = row(storedPlace);
       expect(hubDao.findById(HUB_ID)).andReturn(row);
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row);
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       expect(hubDao.findHubModel(HUB_ID)).andReturn(new ModelEntity(ImmutableMap.<String, Object>of(
@@ -228,7 +229,8 @@ public class HubConnectedHandlerFilterTest {
       unregistered.setPlace(null);
       unregistered.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
       expect(hubDao.findById(HUB_ID)).andReturn(unregistered);
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(unregistered);
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       // what RegisterHubV2Handler saved before sending the registration
@@ -261,7 +263,8 @@ public class HubConnectedHandlerFilterTest {
          registeredHandler().handle(session, registrationAnswer());
          return row(storedPlace);
       });
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
@@ -288,7 +291,8 @@ public class HubConnectedHandlerFilterTest {
          assertTrue(filter.acceptFromHub(session, registrationAnswer()));
          return row(storedPlace);
       });
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
@@ -312,7 +316,8 @@ public class HubConnectedHandlerFilterTest {
          registeredHandler().handle(session, registrationAnswer());
          return row(storedPlace);
       });
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row(storedPlace));
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall();
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
       expect(hubDao.findHubModel(HUB_ID)).andReturn(registeredModel());
@@ -364,12 +369,15 @@ public class HubConnectedHandlerFilterTest {
 
    @Test
    public void aHubDeletedJustBeforeItIsAuthorizedIsNotReported() {
+      // the delete lands after the connect's check for a revoked session, so its row is saved, with
+      // saveReported, which leaves no account, place or index entries (see HubDAOImplReportedTest)
       HubSession session = session(HUB_ID, true);
       channel.freezeTime();
       expect(hubDao.findById(HUB_ID)).andReturn(row(storedPlace));
-      expect(hubDao.save(anyObject(Hub.class))).andAnswer(() -> {
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall().andAnswer(() -> {
          busListener(session).onMessage(session.getClientToken(), deregistration());
-         return row(storedPlace);
+         return null;
       });
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall();
@@ -494,7 +502,8 @@ public class HubConnectedHandlerFilterTest {
    private void expectRow(UUID placeId, int connects) {
       Hub row = row(placeId);
       expect(hubDao.findById(HUB_ID)).andReturn(row).times(connects);
-      expect(hubDao.save(anyObject(Hub.class))).andReturn(row).times(connects);
+      hubDao.saveReported(anyObject(Hub.class));
+      expectLastCall().times(connects);
       hubDao.updateAttributes(eq(HUB_ID), anyObject());
       expectLastCall().times(connects);
       replay(hubDao);

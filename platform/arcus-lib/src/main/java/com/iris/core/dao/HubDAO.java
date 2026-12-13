@@ -96,10 +96,10 @@ public interface HubDAO extends CRUDDao<String, Hub> {
 	void updateAttributes(String hubId, Map<String, Object> attrs);
 
 	/**
-	 * Saves the columns a hub's own Reports and ValueChanges can change: its name, state, model,
-	 * versions and the like. Unlike {@link #save} it never writes the hub's account, place,
-	 * registration state or partition, nor any index table (account, place or MAC address), and
-	 * it doesn't read the row first.
+	 * Saves the columns a hub's own Reports, ValueChanges and connects can change: its name, state,
+	 * model, versions and the like, with the modified time, tags and images. Unlike {@link #save}
+	 * it never writes the hub's account, place, registration state or partition, nor any index
+	 * table (account, place or MAC address), and it doesn't read the row first.
 	 * <p>
 	 * It is a plain update, not conditional on the row existing. If the hub was deleted after
 	 * its row was read, it leaves a row holding only the hub ID and these columns: no account,
@@ -107,6 +107,14 @@ public interface HubDAO extends CRUDDao<String, Hub> {
 	 * authorizes it, and its next connect treats it as unregistered.
 	 */
 	void saveReported(Hub hub);
+
+	/**
+	 * Sets the hub's registration state, and its modified time, and nothing else. Like
+	 * {@link #saveReported} it is a plain update, not conditional, with no read and no index
+	 * table. If the hub was deleted since the caller read it, it leaves a row with no account
+	 * or place, which no place lists or authorizes.
+	 */
+	void updateRegistrationState(String hubId, String registrationState);
 
 	/**
 	 * Sets hubconn:state and hubconn:lastchange IF the stored hubconn:lastchange still

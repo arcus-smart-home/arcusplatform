@@ -344,8 +344,11 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
       // TODO record hub last connected and last authorized timestamps
 
+      // the only registration state the connect sets, and only on a row without an account
+      boolean markUnregistered = false;
       if(!isBelowMinimumFirmwareVersion && persistedHub.getAccount() == null) {
          updateUnauthorizedReason(session, UnauthorizedReason.UNREGISTERED);
+         markUnregistered = !HubCapability.REGISTRATIONSTATE_UNREGISTERED.equals(persistedHub.getRegistrationState());
          persistedHub.setRegistrationState(HubCapability.REGISTRATIONSTATE_UNREGISTERED);
       }
 
@@ -354,13 +357,26 @@ public class HubConnectedHandler extends DirectMessageHandler {
          changes.put(HubCapability.ATTR_NAME, DEFAULT_HUB_NAME);
       }
 
-      // Deleted, and revoked, since its row was read: saving would put the row back. This only narrows
-      // the window; the delete can land between this check and the save, or before the revoke reaches
-      // this bridge, and closing it needs a save that only updates a row that still exists.
+      // Deleted, and revoked, since its row was read: nothing is saved for it.
       if(((HubSession) session).isRevoked()) {
          return Outcome.REFUSED;
       }
-      hubDao.save(persistedHub);
+      // The connect never changes the account or place, so it saves neither, nor the index tables. The
+      // whole-row save wrote back the account, place and registration state as read: a delete landing
+      // after the check above, or before its revoke reached this bridge, put the hub back at its place,
+      // registered, and a registration landing since the read was undone. A delete now leaves only a
+      // row with no account or place, as a report saved after it does (HubDAO.saveReported), and a
+      // registration keeps its account and place.
+      hubDao.saveReported(persistedHub);
+      // Only when the row read had another state, so a hub reconnecting while it waits to be registered
+      // can't race its registration. A registration landing between the read and this write keeps its
+      // account and place, and the hub is authorized as usual, but its row reads UNREGISTERED until a
+      // later RegisterHubV2 for it; nothing gates on that for a row with an account. Not conditional on
+      // the account still being empty: that would need a Paxos round at the platform's serial
+      // consistency.
+      if(markUnregistered) {
+         hubDao.updateRegistrationState(persistedHub.getId(), HubCapability.REGISTRATIONSTATE_UNREGISTERED);
+      }
       if (allowUpdateAttributes) {
          hubDao.updateAttributes(persistedHub.getId(), reported);
       }
