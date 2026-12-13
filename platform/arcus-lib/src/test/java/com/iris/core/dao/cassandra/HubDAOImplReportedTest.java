@@ -108,6 +108,24 @@ public class HubDAOImplReportedTest {
    }
 
    @Test
+   public void setsTheRegistrationStateAlone() {
+      // what the connect does to a row without an account: one plain update of that column, which reads
+      // nothing and writes no account, place or index entries, whether or not the row still exists
+      RecordingCqlSession cassandra = new RecordingCqlSession();
+
+      dao(cassandra).updateRegistrationState(HUB_ID, HubCapability.REGISTRATIONSTATE_UNREGISTERED);
+
+      assertEquals(cassandra.executed.toString(), 1, cassandra.executed.size());
+      assertEquals("one statement, not a batch with index tables", 1, cassandra.executed.get(0).size());
+      Bound update = cassandra.executed.get(0).get(0);
+      assertEquals("UPDATE hub SET modified = ?, registrationState = ? WHERE id = ?", update.query);
+      assertTrue(update.values.get(0) instanceof Instant);
+      assertEquals(
+            Arrays.asList(HubCapability.REGISTRATIONSTATE_UNREGISTERED, HUB_ID),
+            update.values.subList(1, update.values.size()));
+   }
+
+   @Test
    public void theWholeRowSaveStillWritesEveryColumn() {
       // saveReported's columns and values are derived from the whole-row save's
       RecordingCqlSession cassandra = new RecordingCqlSession();
