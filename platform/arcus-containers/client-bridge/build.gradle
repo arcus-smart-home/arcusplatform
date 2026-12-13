@@ -31,7 +31,11 @@ dependencies {
    implementation netty
    implementation libraries.opencsv
    implementation libraries.webauthn
-   implementation libraries.httpClient5
+   // Strict because webauthn asks for httpclient5 {strictly [5.0.0,6)}, and the
+   // version check in gradle/subproject.gradle fails on any strict range left in
+   // the graph. This replaces webauthn's range and the versions it rejects, so
+   // check them when either library is bumped.
+   implementation(libraries.httpClient5) { version { strictly requiredVersion } }
    // Fixed versions for webauthn's version ranges (see gradle/dependencies.gradle)
    runtimeOnly libraries.upokecenterCbor
    runtimeOnly libraries.jacksonDataformatCbor

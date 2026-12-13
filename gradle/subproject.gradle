@@ -46,6 +46,15 @@ configurations.all {
    }
    // guice 5.x bundles multibindings in core jar; exclude old transitive versions
    exclude group: 'com.google.inject.extensions', module: 'guice-multibindings'
+   // Fail on a version range, a dynamic version (1.+, latest.release) or a
+   // snapshot: Gradle fetches maven-metadata.xml to settle those, and CI fails
+   // when Maven Central answers 429. Gradle still lets a range through when a
+   // fixed version elsewhere in the graph satisfies it, since it then takes
+   // that version without a lookup, but a strict range always fails.
+   resolutionStrategy {
+      failOnDynamicVersions()
+      failOnChangingVersions()
+   }
 }
 
 // Shared test dependencies for all subprojects
