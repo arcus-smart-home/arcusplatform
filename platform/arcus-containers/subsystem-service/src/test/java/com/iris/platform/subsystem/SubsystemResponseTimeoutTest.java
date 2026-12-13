@@ -16,16 +16,19 @@
 package com.iris.platform.subsystem;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.easymock.Capture;
@@ -43,6 +46,7 @@ import com.iris.common.subsystem.Subsystem;
 import com.iris.common.subsystem.SubsystemContext.ResponseAction;
 import com.iris.common.subsystem.SubsystemExecutor;
 import com.iris.common.subsystem.event.SubsystemResponseEvent;
+import com.iris.core.messaging.SingleThreadDispatcher;
 import com.iris.core.platform.PlatformDispatcherFactory;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.MessageBody;
@@ -171,56 +175,40 @@ public class SubsystemResponseTimeoutTest {
    }
 
    @Test
-   public void testOneFailedTimeoutDoesNotStopTheNext() throws Exception {
-      UUID brokenPlace = UUID.randomUUID();
-      PlatformSubsystemContext<SubsystemModel> broken = createContext(
-            new SimplePlaceContext(brokenPlace, "general", accountId, logger, new PlatformSubsystemModelStore()),
-            brokenPlace,
-            AlarmSubsystemCapability.NAMESPACE,
-            SubsystemModel.class
-      );
-      PlatformSubsystemContext<SubsystemModel> working = createContext(
-            new SimplePlaceContext(placeId, "general", accountId, logger, new PlatformSubsystemModelStore()),
-            placeId,
-            AlarmSubsystemCapability.NAMESPACE,
-            SubsystemModel.class
-      );
+   public void testTimeoutForAPlaceWithAFullQueueIsDroppedInItsOwnTask() throws Exception {
+      Address subsystem = Address.platformService(placeId, AlarmSubsystemCapability.NAMESPACE);
+      try(FullPlace place = new FullPlace(subsystem)) {
+         SubsystemExecutor executor = EasyMock.createMock(SubsystemExecutor.class);
+         executor.onSubystemResponse(EasyMock.anyObject());
+         EasyMock.expectLastCall().andAnswer(place::offer);
+         EasyMock.expect(registry.loadByPlace(placeId)).andReturn(Optional.of(executor));
+         EasyMock.replay(executor, registry);
 
-      SubsystemExecutor executor = EasyMock.createMock(SubsystemExecutor.class);
-      Capture<SubsystemResponseEvent> delivered = Capture.newInstance();
-      executor.onSubystemResponse(EasyMock.capture(delivered));
-      EasyMock.expectLastCall();
-      EasyMock.expect(registry.loadByPlace(brokenPlace)).andThrow(new IllegalStateException("load failed"));
-      EasyMock.expect(registry.loadByPlace(placeId)).andReturn(Optional.of(executor));
-      EasyMock.replay(executor, registry);
+         // The place's queue throws IllegalStateException("Internal queue at capacity!"), which mustn't
+         // escape: on the real pool it would end the task in the pool's worker instead of being logged here.
+         service.onEvent(SubsystemResponseEvent.timeout(subsystem, null));
 
-      @SuppressWarnings("unchecked")
-      ResponseAction<SubsystemModel> brokenAction = EasyMock.createMock(ResponseAction.class);
-      @SuppressWarnings("unchecked")
-      ResponseAction<SubsystemModel> workingAction = EasyMock.createMock(ResponseAction.class);
-      broken.sendAndExpectResponse(HUB, MessageBody.ping(), 30, TimeUnit.SECONDS, brokenAction);
-      working.sendAndExpectResponse(HUB, MessageBody.ping(), 30, TimeUnit.SECONDS, workingAction);
-      timer.fireAll();
-
-      EasyMock.verify(executor, registry);
-      assertSame(workingAction, delivered.getValue().getAction());
+         EasyMock.verify(executor, registry);
+         assertEquals("the place ran what it had queued, without the timeout", place.queued(), place.drain());
+      }
    }
 
    @Test
-   public void testFailedDeliveryIsHandledWhereItHappens() {
-      SubsystemExecutor executor = EasyMock.createMock(SubsystemExecutor.class);
-      executor.onSubystemResponse(EasyMock.anyObject());
-      EasyMock.expectLastCall();
-      UUID brokenPlace = UUID.randomUUID();
-      EasyMock.expect(registry.loadByPlace(brokenPlace)).andThrow(new IllegalStateException("load failed"));
-      EasyMock.expect(registry.loadByPlace(placeId)).andReturn(Optional.of(executor));
-      EasyMock.replay(executor, registry);
+   public void testScheduledEventForAPlaceWithAFullQueueIsDroppedInItsOwnTask() throws Exception {
+      Address subsystem = Address.platformService(placeId, AlarmSubsystemCapability.NAMESPACE);
+      try(FullPlace place = new FullPlace(subsystem)) {
+         SubsystemExecutor executor = EasyMock.createMock(SubsystemExecutor.class);
+         executor.onScheduledEvent(EasyMock.anyObject());
+         EasyMock.expectLastCall().andAnswer(place::offer);
+         EasyMock.expect(registry.loadByPlace(placeId)).andReturn(Optional.of(executor));
+         EasyMock.replay(executor, registry);
 
-      // neither call may throw: on the real pool that would kill the worker running it
-      service.onEvent(SubsystemResponseEvent.timeout(Address.platformService(brokenPlace, AlarmSubsystemCapability.NAMESPACE), null));
-      service.onEvent(SubsystemResponseEvent.timeout(Address.platformService(placeId, AlarmSubsystemCapability.NAMESPACE), null));
+         // as above, the full queue's exception stays in this task
+         service.onEvent(new ScheduledEvent(subsystem, System.currentTimeMillis()));
 
-      EasyMock.verify(executor, registry);
+         EasyMock.verify(executor, registry);
+         assertEquals("the place ran what it had queued, without the scheduled event", place.queued(), place.drain());
+      }
    }
 
    @Test
@@ -287,6 +275,66 @@ public class SubsystemResponseTimeoutTest {
             .withCorrelator(correlator)
             .withScheduledEventListener(service)
             .build(type, entity);
+   }
+
+   /**
+    * A place's event queue, the SingleThreadDispatcher that PlatformSubsystemExecutor hands events to,
+    * with no room left: its event loop is busy on another thread and one more event waits behind it,
+    * so anything else handed to it throws IllegalStateException("Internal queue at capacity!").
+    */
+   private static class FullPlace implements AutoCloseable {
+      private final CountDownLatch busy = new CountDownLatch(1);
+      private final CountDownLatch release = new CountDownLatch(1);
+      private final List<AddressableEvent> dispatched = Collections.synchronizedList(new ArrayList<>());
+      private final SingleThreadDispatcher<AddressableEvent> queue = new SingleThreadDispatcher<>(this::dispatch, 1);
+      private final List<AddressableEvent> queued;
+      private final Thread loop;
+
+      FullPlace(Address subsystem) throws InterruptedException {
+         ScheduledEvent running = new ScheduledEvent(subsystem, 1);
+         ScheduledEvent waiting = new ScheduledEvent(subsystem, 2);
+         queued = Arrays.asList(running, waiting);
+         loop = new Thread(() -> queue.dispatchOrQueue(running), "busy-place");
+         loop.start();
+         assertTrue("the place's event loop never started", busy.await(10, TimeUnit.SECONDS));
+         assertFalse("the second event should wait behind the first", queue.dispatchOrQueue(waiting));
+      }
+
+      /** Answers the mock executor by handing its event to the queue, as PlatformSubsystemExecutor does. */
+      Object offer() {
+         queue.dispatchOrQueue((AddressableEvent) EasyMock.getCurrentArguments()[0]);
+         return null;
+      }
+
+      List<AddressableEvent> queued() {
+         return queued;
+      }
+
+      /** Lets the event loop finish, and returns everything it ran. */
+      List<AddressableEvent> drain() throws InterruptedException {
+         release.countDown();
+         loop.join(TimeUnit.SECONDS.toMillis(10));
+         assertFalse("the place's event loop never finished", loop.isAlive());
+         return new ArrayList<>(dispatched);
+      }
+
+      @Override
+      public void close() {
+         release.countDown();
+      }
+
+      private void dispatch(AddressableEvent event) {
+         dispatched.add(event);
+         if(busy.getCount() > 0) {
+            busy.countDown();
+            try {
+               release.await(10, TimeUnit.SECONDS);
+            }
+            catch(InterruptedException e) {
+               Thread.currentThread().interrupt();
+            }
+         }
+      }
    }
 
    /** Holds timer tasks until the test fires them. */

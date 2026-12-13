@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -145,28 +146,17 @@ public class SubsystemServiceImpl
       }
    }
 
-   // These run on the service's thread pool. Each one catches its own failure, so one bad event
-   // is logged and dropped instead of escaping into the pool and taking the event with it.
    protected void handleScheduledEvent(ScheduledEvent event) {
-      UUID placeId = getPlaceId(event);
-      if(placeId == null) {
-         return;
-      }
-      try {
-         Optional<SubsystemExecutor> executor = registry.loadByPlace(placeId);
-         if(executor.isPresent()) {
-            executor.get().onScheduledEvent(event);
-         }
-         else {
-            logger.debug("Dropping scheduled event [{}] -- no executor available for place [{}]", event, placeId);
-         }
-      }
-      catch(Exception e) {
-         logger.warn("Unable to deliver scheduled event for [{}] to place [{}]", event.getAddress(), placeId, e);
-      }
+      deliver(event, "scheduled event", (executor) -> executor.onScheduledEvent(event));
    }
 
    protected void handleResponseEvent(SubsystemResponseEvent event) {
+      deliver(event, event.isTimeout() ? "response timeout" : "response", (executor) -> executor.onSubystemResponse(event));
+   }
+
+   // Runs on the service's thread pool, and catches its own failure, such as the place's queue
+   // being full, so one bad event is logged and dropped instead of escaping into the pool.
+   private void deliver(AddressableEvent event, String kind, Consumer<SubsystemExecutor> delivery) {
       UUID placeId = getPlaceId(event);
       if(placeId == null) {
          return;
@@ -174,14 +164,14 @@ public class SubsystemServiceImpl
       try {
          Optional<SubsystemExecutor> executor = registry.loadByPlace(placeId);
          if(executor.isPresent()) {
-            executor.get().onSubystemResponse(event);
+            delivery.accept(executor.get());
          }
          else {
-            logger.debug("Dropping response event [{}] -- no executor available for place [{}]", event, placeId);
+            logger.debug("Dropping {} [{}] -- no executor available for place [{}]", kind, event, placeId);
          }
       }
       catch(Exception e) {
-         logger.warn("Unable to deliver {} for [{}] to place [{}]", event.isTimeout() ? "response timeout" : "response", event.getAddress(), placeId, e);
+         logger.warn("Unable to deliver {} for [{}] to place [{}]", kind, event.getAddress(), placeId, e);
       }
    }
 
