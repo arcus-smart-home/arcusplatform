@@ -70,7 +70,7 @@ public class HubGetAttributesAuthorizationTest {
 
    private static PlatformMessage request(Address source, UUID placeHeader) {
       PlatformMessage.Builder builder = PlatformMessage
-            .buildRequest(Capability.CMD_GET_ATTRIBUTES, ImmutableMap.<String, Object>of(), source, Address.hubService(HUB_ID, "hub"));
+            .buildRequest(Capability.CMD_GET_ATTRIBUTES, ImmutableMap.<String, Object>of(), source, Address.fromString("SERV:hub:" + HUB_ID));
       if(placeHeader != null) {
          builder.withPlaceId(placeHeader);
       }
