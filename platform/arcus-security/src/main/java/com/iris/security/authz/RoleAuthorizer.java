@@ -80,6 +80,13 @@ public class RoleAuthorizer implements Authorizer {
          return deny("clientdestination", placeId, null, message);
       }
 
+      // nothing serves a bridge (BRDG:) address since ipcd-bridge went, and the checks below don't
+      // tie one to a place, so a request to one is refused rather than left on the bus
+      if(MessageConstants.BRIDGE.equals(message.getDestination().getNamespace())) {
+         this.metrics.onUnauthorizedBridgeDestination();
+         return deny("bridgedestination", placeId, null, message);
+      }
+
       // things that can bypass place header
       switch(message.getMessageType()) {
 

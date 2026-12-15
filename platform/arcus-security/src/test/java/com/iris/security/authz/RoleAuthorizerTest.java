@@ -36,6 +36,7 @@ import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
+import com.iris.messages.service.BridgeService;
 import com.iris.messages.service.RuleService;
 
 import ch.qos.logback.classic.Level;
@@ -183,6 +184,28 @@ public class RoleAuthorizerTest {
       PlatformMessage message = request(MessageConstants.MSG_PING_REQUEST, ImmutableMap.of(), Address.clientAddress("android", "other-session"));
       assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
       assertDenied("clientdestination", message);
+   }
+
+   @Test
+   public void testRequestToABridgeDenied() {
+      // BRDG::IPCD took bridgesvc:RegisterDevice from clients; nothing serves a bridge address now
+      metrics.onUnauthorizedBridgeDestination();
+      EasyMock.replay(metrics);
+
+      PlatformMessage message = request(BridgeService.RegisterDeviceRequest.NAME, ImmutableMap.of(), Address.bridgeAddress("IPCD"));
+      assertFalse(authorizer.isAuthorized(context, placeId.toString(), message));
+      assertDenied("bridgedestination", message, "activePlace=" + placeId);
+   }
+
+   @Test
+   public void testOpenRequestToABridgeDenied() {
+      // a ping is open to anyone, but not when it's addressed to a bridge
+      metrics.onUnauthorizedBridgeDestination();
+      EasyMock.replay(metrics);
+
+      PlatformMessage message = request(MessageConstants.MSG_PING_REQUEST, ImmutableMap.of(), Address.bridgeAddress("other"));
+      assertFalse(authorizer.isAuthorized(context, null, message));
+      assertDenied("bridgedestination", message);
    }
 
    @Test

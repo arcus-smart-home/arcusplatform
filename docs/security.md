@@ -80,6 +80,7 @@ Scope checks, using only the session's grants:
 - Place, account and mobile device destinations require a grant on that place or account, or for a mobile device to be the actor's own
 - Place-scoped service requests verify the user has at least one permission for the target place
 - Client (`CLNT:`) destinations are always denied: the bridges deliver whatever is addressed to a client straight into that session
+- Bridge (`BRDG:`) destinations are always denied: nothing has served one since ipcd-bridge was removed, and no place check covers them
 
 **PermissionsAuthorizer** (`platform/arcus-security/.../authz/PermissionsAuthorizer.java`):
 
