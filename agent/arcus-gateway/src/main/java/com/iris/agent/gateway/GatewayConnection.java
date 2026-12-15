@@ -100,6 +100,10 @@ public class GatewayConnection {
       return handler.isAuthorized();
    }
 
+   boolean execute(Runnable task) {
+      return handler.execute(task);
+   }
+
    long timeSinceLastPlatformMessage(TimeUnit unit) {
       return handler.timeSinceLastPlatformMessage(unit);
    }

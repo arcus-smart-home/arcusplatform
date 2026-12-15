@@ -20,6 +20,7 @@ import java.io.OutputStream;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPOutputStream;
@@ -125,6 +126,25 @@ class GatewayHandler extends SimpleChannelInboundHandler<Object> {
    
    boolean isAuthorized() {
       return authorized.get();
+   }
+
+   /**
+    * Runs the task on the channel's event loop, after the tasks already waiting there, which
+    * include writes other threads have made. Returns false once the connection is closed.
+    */
+   boolean execute(Runnable task) {
+      ChannelHandlerContext c = ctx;
+      if (c == null) {
+         return false;
+      }
+
+      try {
+         c.executor().execute(task);
+         return true;
+      } catch (RejectedExecutionException ex) {
+         // the event loop is shutting down
+         return false;
+      }
    }
 
    long timeSinceLastPlatformMessage(TimeUnit unit) {

@@ -319,8 +319,12 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
             log.trace("no gateway connection, dropping message: {}", message);
          } else if (conn != null && conn.isAuthorized()) {
             // The connection was authorized after the send failed, so the drain
-            // on authorization may have run before this was queued.
-            sendQueued(conn, queue);
+            // on authorization may have run before this was queued. Drain again on
+            // the connection's event loop, where that drain runs: the event loop
+            // writes what it sends at once, ahead of anything this thread writes
+            // later. Once the connection is closed this does nothing, and the
+            // message waits for the next connection.
+            conn.execute(() -> sendQueued(conn, queue));
          }
       }
    }

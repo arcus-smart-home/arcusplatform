@@ -17,9 +17,13 @@ package com.iris.agent.gateway;
 
 import static com.iris.agent.gateway.GatewayOutboundQueueTest.drainAll;
 import static org.easymock.EasyMock.anyObject;
+import static org.easymock.EasyMock.capture;
 import static org.easymock.EasyMock.createMock;
 import static org.easymock.EasyMock.expect;
+import static org.easymock.EasyMock.getCurrentArguments;
+import static org.easymock.EasyMock.newCapture;
 import static org.easymock.EasyMock.replay;
+import static org.easymock.EasyMock.reset;
 import static org.easymock.EasyMock.verify;
 import static org.junit.Assert.assertEquals;
 
@@ -27,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.easymock.Capture;
 import org.junit.Test;
 
 import com.iris.messages.MessageBody;
@@ -41,15 +46,25 @@ public class GatewayRecvTest {
 
    @Test
    public void sendsAMessageQueuedJustAfterTheConnectionWasAuthorized() {
+      Capture<Runnable> drain = newCapture();
       // not authorized yet when sent...
       expect(conn.send(message)).andReturn(false);
       // ...but authorized, and the queue drained, before it was queued
       expect(conn.isAuthorized()).andReturn(true);
-      // so it goes out now instead of waiting for the next reconnect
-      expect(conn.send(message)).andReturn(true);
+      // so the queue is drained again, on the connection's event loop
+      expect(conn.execute(capture(drain))).andReturn(true);
       replay(conn);
 
       Gateway.sendOrQueue(conn, queue, message);
+
+      // nothing was sent from this thread
+      verify(conn);
+
+      reset(conn);
+      expect(conn.send(message)).andReturn(true);
+      replay(conn);
+
+      drain.getValue().run();
 
       verify(conn);
       assertEquals(List.of(), drainAll(queue, System.nanoTime()));
@@ -83,6 +98,10 @@ public class GatewayRecvTest {
       // authorized until the event loop handles the close
       expect(conn.send(anyObject(PlatformMessage.class))).andReturn(false).anyTimes();
       expect(conn.isAuthorized()).andReturn(true).anyTimes();
+      expect(conn.execute(anyObject(Runnable.class))).andAnswer(() -> {
+         ((Runnable)getCurrentArguments()[0]).run();
+         return true;
+      }).anyTimes();
       replay(conn);
 
       Gateway.sendOrQueue(conn, queue, message);
