@@ -764,7 +764,10 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       List<LockAuthorizationOperation> operations = operationsFromMaps(AuthorizePeopleRequest.getOperations(body));
 
       // A removed person whose code is still being removed is not at the place, so their code can't
-      // be authorized.  Deauthorizing them asks the removal again, which keeps its record and ERROR.
+      // be authorized.  Deauthorizing anyone whose old code is still being removed, back at the place
+      // or not, asks the removal again, which keeps its record and ERROR.  Sent as an operation of its
+      // own, the lock's answer would not be taken for the removal's, and its timeout would revert the
+      // entry to AUTHORIZED.
       Set<String> atPlace = adapter.getAllPeople();
       boolean removalAsked = false;
       for(LockAuthorizationOperation op : operations) {
@@ -774,7 +777,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
       for(Iterator<LockAuthorizationOperation> it = operations.iterator(); it.hasNext(); ) {
          LockAuthorizationOperation op = it.next();
-         if(!atPlace.contains(op.getPerson()) && PinRemovals.isPending(adapter, device, op.getPerson())) {
+         if(LockAuthorizationOperation.OPERATION_DEAUTHORIZE.equals(op.getOperation()) && PinRemovals.isPending(adapter, device, op.getPerson())) {
             removalAsked |= PinRemovals.retryNow(adapter, lock, op.getPerson());
             it.remove();
          }
