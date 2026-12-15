@@ -673,8 +673,10 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
    @OnScheduledEvent
    public void onScheduledEvent(ScheduledEvent event, SubsystemContext<DoorsNLocksSubsystemModel> context) {
       DoorsNLocksContextAdapter adapter = new DoorsNLocksContextAdapter(context);
-      PinRemovals.onScheduledEvent(adapter, operationQueue, event);
+      // the timeout first: delivered late, its operation no longer counts as in flight, so PinRemovals
+      // would send the next one, which the timeout would then end
       operationTimedOut(adapter, event.getScheduledTimestamp());
+      PinRemovals.onScheduledEvent(adapter, operationQueue, event);
    }
 
    /** The timeout, or the delayed start, of the app operation scheduled for this time, if any. */
