@@ -1,6 +1,6 @@
 # Arcus Platform
 
-Java IoT platform (Iris by Lowe's fork). Gradle 8.12, Java 11/17/21 (agent + common target Java 11), Groovy drivers.
+Java IoT platform (Iris by Lowe's fork). Gradle 8.14.9, Java 11/17/21 (agent + common target Java 11), Groovy drivers.
 
 ## Repository Layout
 
