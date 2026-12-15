@@ -92,7 +92,7 @@ class GatewayOutboundQueue {
             break;
          }
 
-         if (next.expires < time) {
+         if (next.isExpired(time)) {
             expired++;
             log.trace("queued message expired, dropping: {}", next.message);
          } else if (sender.test(next.message)) {
@@ -124,7 +124,7 @@ class GatewayOutboundQueue {
             break;
          }
 
-         if (next.expires < currentTime) {
+         if (next.isExpired(currentTime)) {
             queue.pollFirst();
             expired++;
          } else {
@@ -182,6 +182,11 @@ class GatewayOutboundQueue {
          this.message = message;
          this.expires = expires;
          this.valueChange = valueChange;
+      }
+
+      // System.nanoTime() can wrap past Long.MAX_VALUE, so compare the difference
+      boolean isExpired(long time) {
+         return expires - time < 0;
       }
    }
 }

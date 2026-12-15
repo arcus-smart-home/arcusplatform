@@ -84,6 +84,20 @@ public class GatewayOutboundQueueTest {
    }
 
    @Test
+   public void expiresMessagesWhenTheClockWraps() {
+      // System.nanoTime() has an arbitrary origin, so it can pass Long.MAX_VALUE
+      long start = Long.MAX_VALUE - 10;
+      PlatformMessage first = valueChange("ON");
+      PlatformMessage second = valueChange("OFF");
+      assertTrue(queue.queueIfNeeded(first, start));
+      assertTrue(queue.queueIfNeeded(second, start + 5));
+      assertEquals(List.of(first, second), drainAll(queue, start + 20));
+
+      assertTrue(queue.queueIfNeeded(valueChange("ON"), start + 30));
+      assertEquals(List.of(), drainAll(queue, start + 30 + HOUR + 1));
+   }
+
+   @Test
    public void dropsTheOldestValueChangeOnceFull() {
       PlatformMessage oldest = valueChange("ON");
       PlatformMessage second = valueChange("ON");
