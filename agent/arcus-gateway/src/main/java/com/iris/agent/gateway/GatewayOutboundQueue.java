@@ -40,6 +40,11 @@ class GatewayOutboundQueue {
    // another drain or with queueing.
    private final Deque<Entry> queue = new ArrayDeque<>(MAX_QUEUE_SIZE);
 
+   // Messages dropped since the last drain summary. Each message is logged only at TRACE: the
+   // hub logs at DEBUG by default, and a long outage queues and drops thousands.
+   private int expired;
+   private int droppedWhileFull;
+
    boolean queueIfNeeded(PlatformMessage message) {
       return queueIfNeeded(message, System.nanoTime());
    }
@@ -80,18 +85,29 @@ class GatewayOutboundQueue {
     * is dropped. Holds the lock throughout, so two drains never interleave.
     */
    synchronized void drain(long time, Predicate<Object> sender) {
+      int sent = 0;
       while (true) {
          Entry next = queue.pollFirst();
          if (next == null) {
-            return;
+            break;
          }
 
          if (next.expires < time) {
-            log.info("queued message expired, dropping: {}", next.message);
-         } else if (!sender.test(next.message)) {
+            expired++;
+            log.trace("queued message expired, dropping: {}", next.message);
+         } else if (sender.test(next.message)) {
+            sent++;
+         } else {
             queue.addFirst(next);
-            return;
+            break;
          }
+      }
+
+      if (sent > 0 || expired > 0 || droppedWhileFull > 0) {
+         log.info("sent {} queued messages, {} still queued; dropped {} that expired and {} while the queue was full",
+               sent, queue.size(), expired, droppedWhileFull);
+         expired = 0;
+         droppedWhileFull = 0;
       }
    }
 
@@ -110,18 +126,19 @@ class GatewayOutboundQueue {
 
          if (next.expires < currentTime) {
             queue.pollFirst();
+            expired++;
          } else {
             break;
          }
       }
 
       if (queue.size() >= MAX_QUEUE_SIZE && !makeRoom(entry)) {
-         log.info("outbound queue full, dropping message: {}", message);
+         dropped(message);
          return false;
       }
 
       queue.addLast(entry);
-      log.info("queued message for later delivery: {}", message);
+      log.trace("queued message for later delivery: {}", message);
       return true;
    }
 
@@ -135,7 +152,7 @@ class GatewayOutboundQueue {
          Entry next = it.next();
          if (next.valueChange) {
             it.remove();
-            log.info("outbound queue full, dropping oldest value change: {}", next.message);
+            dropped(next.message);
             return true;
          }
       }
@@ -144,9 +161,16 @@ class GatewayOutboundQueue {
          return false;
       }
 
-      Entry oldest = queue.pollFirst();
-      log.info("outbound queue full, dropping oldest message: {}", oldest.message);
+      dropped(queue.pollFirst().message);
       return true;
+   }
+
+   private void dropped(Object message) {
+      if (droppedWhileFull++ == 0) {
+         log.info("outbound queue full at {} messages, dropping the oldest value changes first", MAX_QUEUE_SIZE);
+      }
+
+      log.trace("outbound queue full, dropping message: {}", message);
    }
 
    private static final class Entry {

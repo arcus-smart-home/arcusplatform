@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
@@ -36,6 +37,10 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.DeviceAdvancedCapability;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 public class GatewayOutboundQueueTest {
    private static final long HOUR = TimeUnit.HOURS.toNanos(1);
@@ -204,6 +209,26 @@ public class GatewayOutboundQueueTest {
 
       other.get(0).join(TimeUnit.SECONDS.toMillis(10));
       assertEquals(List.of(first, second, third), sent);
+   }
+
+   @Test
+   public void logsAnOutageInTwoLines() {
+      Logger logger = (Logger)LoggerFactory.getLogger(GatewayOutboundQueue.class);
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      try {
+         for (int i = 0; i < 300; i++) {
+            queue.queueIfNeeded(valueChange("ON"), i);
+         }
+
+         drainAll(queue, 300);
+      } finally {
+         logger.detachAppender(appender);
+      }
+
+      // the queue filling up, and the drain's summary; the hub logs at DEBUG by default
+      assertEquals(2, appender.list.size());
    }
 
    static List<Object> drainAll(GatewayOutboundQueue queue, long time) {
