@@ -111,6 +111,11 @@ instance 'button4', Button
 final int OFFLINE_TIMEOUT_SECS = 133200     // 37 hours
 final long RELEASE_DELAY_MSEC  = 1000       // simulate button RELEASED 1 second after PRESSED
 
+// A wake-up asks for the battery level once the last report is this old, so about
+// once a day however often the remote wakes. The reports the remote sends by
+// itself count, so while those come it isn't asked.
+final long BATTERY_GET_AFTER_MSEC = 20L * 60 * 60 * 1000
+
 // Central Scene Key Attributes (bits 0-2 of properties1)
 @Field final byte KEY_PRESSED_1_TIME  = 0x00
 @Field final byte KEY_RELEASED        = 0x01
@@ -269,12 +274,21 @@ onZWaveMessage.central_scene.notification {
 }
 
 onZWaveMessage.battery.report {
+   // Only a level GenericZWaveBattery accepts (1-100, or 0xFF for low) counts as a report
+   int reportedLevel = (message.command.get('level') ?: 0) & 0xFF
+   if (reportedLevel == 0xFF || (reportedLevel >= 1 && reportedLevel <= 100)) {
+      vars.'LAST_BATTERY_REPORT_MSEC' = now().getTime()
+   }
    GenericZWaveBattery.handleBatteryReport(this, DEVICE_NAME, message)
 }
 
 onZWaveMessage.wake_up.notification {
    log.trace "Wakeup Notification"
-   ZWave.battery.get()
+   // A stamp in the future (a clock that ran fast) counts as stale
+   long sinceReport = now().getTime() - ((vars.'LAST_BATTERY_REPORT_MSEC' ?: 0) as long)
+   if (sinceReport < 0 || sinceReport >= BATTERY_GET_AFTER_MSEC) {
+      ZWave.battery.get()
+   }
    ZWave.wake_up.no_more_information()
 }
 

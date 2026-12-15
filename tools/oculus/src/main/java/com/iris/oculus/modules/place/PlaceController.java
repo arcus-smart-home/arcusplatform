@@ -23,7 +23,6 @@ import javax.inject.Inject;
 import javax.swing.Action;
 import javax.swing.JOptionPane;
 
-import com.iris.bootstrap.ServiceLocator;
 import com.iris.capability.util.Addresses;
 import com.iris.client.ClientEvent;
 import com.iris.client.ClientRequest;
@@ -66,8 +65,6 @@ public class PlaceController extends SessionAwareController {
    private Action addPlace = Actions.build("Add Place...", () -> promptForAddPlace());
 	private Action deletePlace = Actions.build("Delete Current", () -> doDeletePlace());
 	private Action setTimezone = Actions.build("Set Timezone", () -> promptForTimezone());
-   private Action startAddingDevices = Actions.build("Start Adding Devices", () -> startAddingDevices());
-   private Action stopAddingDevices = Actions.build("Stop Adding Devices", () -> stopAddingDevices());
    private Action validateAddress = Actions.build("Validate Address", this::promptForValidateAddress);
 
 	@Inject
@@ -94,12 +91,6 @@ public class PlaceController extends SessionAwareController {
 	   return setTimezone;
 	}
 
-	public Action actionStartAddingDevices() {
-      return startAddingDevices;
-   }
-   public Action actionStopAddingDevices() {
-      return stopAddingDevices;
-   }
    public Action actionValidateAddress() { return validateAddress; }
 
 	public SelectionModel<PlaceModel> getActivePlace() {
@@ -133,14 +124,6 @@ public class PlaceController extends SessionAwareController {
 	      .prompt(timezoneSource)
 	      .onSuccess((tz) -> setTimezone(tz));
 	}
-
-	public void startAddingDevices() {
-	   ServiceLocator.getInstance(PlaceAddDevicesController.class).startAddingDevices();
-	}
-
-   public void stopAddingDevices() {
-      ServiceLocator.getInstance(PlaceAddDevicesController.class).stopAddingDevices();
-   }
 
    private void promptForValidateAddress() {
 		ValidateAddressPrompt.prompt(client);

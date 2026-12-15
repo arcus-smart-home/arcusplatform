@@ -42,10 +42,6 @@ repositories {
    mavenCentral()
 }
 
-configurations.all {
-    resolutionStrategy.cacheDynamicVersionsFor 10, 'minutes'
-}
-
 
 ////////////////////////////////////////////////////////////////////////////////
 // Figure out the version number to used using the following:

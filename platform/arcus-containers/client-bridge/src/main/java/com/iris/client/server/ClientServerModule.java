@@ -93,7 +93,6 @@ import com.iris.client.server.rest.ListSameCountiesRESTHandler;
 import com.iris.client.server.rest.ListSameStatesRESTHandler;
 import com.iris.client.server.rest.ListTimezonesRESTHandler;
 import com.iris.client.server.rest.LoadLocalizedStringsRESTHandler;
-import com.iris.client.server.rest.LockDeviceRESTHandler;
 import com.iris.client.server.rest.RequestEmailVerificatonRESTHandler;
 import com.iris.client.server.rest.ResetPasswordRESTHandler;
 import com.iris.client.server.rest.SendPasswordResetRESTHandler;
@@ -300,7 +299,6 @@ public class ClientServerModule extends AbstractIrisModule {
       bindHandler(rhBindings, ListTimezonesRESTHandler.class);
       bindHandler(rhBindings, AcceptInvitationCreateLoginRESTHandler.class);
       bindHandler(rhBindings, GetInvitationRESTHandler.class);
-      bindHandler(rhBindings, LockDeviceRESTHandler.class);
       bindHandler(rhBindings, RequestEmailVerificatonRESTHandler.class);
       bindHandler(rhBindings, VerifyEmailRESTHandler.class);
 

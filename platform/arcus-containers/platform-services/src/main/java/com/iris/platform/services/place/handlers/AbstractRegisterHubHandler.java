@@ -43,16 +43,13 @@ import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
-import com.iris.messages.model.Model;
 import com.iris.messages.model.Place;
 import com.iris.messages.model.HubRegistration.RegistrationState;
-import com.iris.messages.model.hub.HubModel;
 import com.iris.messages.model.serv.ProductModel;
 import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.service.SubsystemService;
 import com.iris.messages.services.PlatformConstants;
 import com.iris.platform.services.AccountOwnerCheck;
-import com.iris.population.PlacePopulationCacheManager;
 
 public abstract class AbstractRegisterHubHandler implements ContextualRequestMessageHandler<Place> {
    private static final Logger logger = LoggerFactory.getLogger(AbstractRegisterHubHandler.class);
@@ -62,18 +59,15 @@ public abstract class AbstractRegisterHubHandler implements ContextualRequestMes
    protected final AccountDAO accountDao;
    protected final HubDAO hubDao;
    protected final HubRegistrationDAO hubRegistrationDao;
-   protected final PlacePopulationCacheManager populationCacheMgr;
 
-   public AbstractRegisterHubHandler(PlatformMessageBus bus, 
+   public AbstractRegisterHubHandler(PlatformMessageBus bus,
          AccountDAO accountDao,
-   		HubDAO hubDao, 
-   		HubRegistrationDAO hubRegistrationDao,
-   		PlacePopulationCacheManager populationCacheMgr) {
+         HubDAO hubDao,
+         HubRegistrationDAO hubRegistrationDao) {
       this.bus = bus;
       this.accountDao = accountDao;
       this.hubDao = hubDao;
       this.hubRegistrationDao = hubRegistrationDao;
-      this.populationCacheMgr = populationCacheMgr;
    }
 
    public abstract String getMessageType() ;
@@ -98,17 +92,6 @@ public abstract class AbstractRegisterHubHandler implements ContextualRequestMes
       if(existingHub != null && !existingHub.getId().equals(hub.getId())) {
          throw new ErrorEventException(Errors.fromCode(RegisterHubV2Response.CODE_ERROR_REGISTER_ACTIVEHUB, String.format(HUB_REGISTER_ACTIVEHUB_MSG, place.getId())));
       }
-   }
-
-   protected void emitAddedEvent(Model hub, String correlationId) {
-      MessageBody body = MessageBody.buildMessage(Capability.EVENT_ADDED, hub.toMap());
-      String placeId = HubModel.getPlace(hub);
-      PlatformMessage added = PlatformMessage.buildBroadcast(body, hub.getAddress())
-         .withCorrelationId(correlationId)
-         .withPlaceId(placeId)
-         .withPopulation(populationCacheMgr.getPopulationByPlaceId(placeId))
-         .create();
-      bus.send(added);
    }
 
    protected void sendHubRegistered(String hubId, UUID accountId, UUID placeId, String population) {

@@ -22,11 +22,16 @@ ZOOKEEPER_MEMORY=${ZOOKEEPER_MEMORY:-512m}
 KAFKA_CPUSHARES=${KAFKA_CPUSHARES:-4}
 KAFKA_MEMORY=${KAFKA_MEMORY:-768m}
 CASSANDRA_CPUSHARES=${CASSANDRA_CPUSHARES:-4}
-CASSANDRA_MEMORY=${CASSANDRA_MEMORY:-768m}
+# Cassandra 4.0 with its 512 MB heap holds about 870 MB once the schemas are
+# installed; at 768m the kernel kills it within seconds of starting.
+CASSANDRA_MEMORY=${CASSANDRA_MEMORY:-1536m}
 
 
 ZOOKEEPER_CMD="--name=eyeris-zookeeper --cpu-shares=$ZOOKEEPER_CPUSHARES --memory=$ZOOKEEPER_MEMORY $ZOOKEEPER_IMAGE"
-KAFKA_CMD="--name=eyeris-kafka --cpu-shares=$KAFKA_CPUSHARES --memory=$KAFKA_MEMORY  -e KAFKA_REPLICATION=1 -e KAFKAOPS_REPLICATION=1 -e KAFKA_HSIZE=512 -e ADVERTISED_HSTN=kafka.eyeris -e ZOOKEEPER=zookeeper.eyeris:2181 -e ZOOKEEPEROPS=zookeeper.eyeris:2181 --link eyeris-zookeeper:zookeeper.eyeris $KAFKA_IMAGE"
+# The broker advertises kafka.eyeris, and its controller connects to that name
+# too, so it has to resolve inside the container. --hostname adds it to the
+# container's /etc/hosts.
+KAFKA_CMD="--name=eyeris-kafka --hostname=kafka.eyeris --cpu-shares=$KAFKA_CPUSHARES --memory=$KAFKA_MEMORY  -e KAFKA_REPLICATION=1 -e KAFKAOPS_REPLICATION=1 -e KAFKA_HSIZE=512 -e ADVERTISED_HSTN=kafka.eyeris -e ZOOKEEPER=zookeeper.eyeris:2181 -e ZOOKEEPEROPS=zookeeper.eyeris:2181 --link eyeris-zookeeper:zookeeper.eyeris $KAFKA_IMAGE"
 CASSANDRA_CMD="--name=eyeris-cassandra --cpu-shares=$CASSANDRA_CPUSHARES --memory=$CASSANDRA_MEMORY -e CASSANDRA_REPLICATION=1 -e CASSANDRA_HEAPSIZE=512 $CASSANDRA_IMAGE"
 
 

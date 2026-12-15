@@ -46,15 +46,6 @@ public interface DeviceDAO extends CRUDDao<UUID, Device> {
 
 	public Device findByProtocolAddress(String protocolAddress);
 	
-	/**
-    * Loads the devices transformed into a capability set.  Unlike loadAttributes,
-    * this will merge the static device keys and the attributes.
-	 * @param accountId
-	 * @return
-	 */
-	public default List<Map<String, Object>> listDeviceAttributesByAccountId(UUID accountId) { return listDeviceAttributesByAccountId(accountId, false); }
-	
-	public List<Map<String, Object>> listDeviceAttributesByAccountId(UUID accountId, boolean includeTombstoned);
 
 	/**
 	 * Loads the devices transformed into a capability set.  Unlike loadAttributes,

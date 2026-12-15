@@ -180,9 +180,7 @@ public class NotificationStrategyTestCase extends IrisMockTestCase {
          .withCancelledBy(cancelledByPerson.getAddress())
          .build();
       EasyMock.expect(personDao.findById(cancelledByPerson.getId())).andReturn(cancelledByPerson).anyTimes();
-      callTreeExecutor.stopSequential(incidentAddress, NotificationConstants.SECURITY_KEY);
-      EasyMock.expectLastCall();
-      callTreeExecutor.stopSequential(incidentAddress, NotificationConstants.PANIC_KEY);
+      callTreeExecutor.stopSequential(incidentAddress);
       EasyMock.expectLastCall();
       
       return incident;

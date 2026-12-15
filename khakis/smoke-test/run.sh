@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Starts ZooKeeper, Kafka and Cassandra, sets up the schema, then starts each
-# service a deployment runs and waits for its health check. Fails if any
-# service exits, or is not healthy within the timeout.
+# service a deployment runs, waits for its health check and checks it got a
+# cluster id. Fails if any service exits, is not healthy within the timeout,
+# or has no cluster id a minute after that.
 #
 # Usage: khakis/smoke-test/run.sh [--build] [--keep] [service ...]
 #
@@ -153,6 +154,15 @@ state() {
    docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}}' "${id}"
 }
 
+# What became of a service that isn't running, from the words state printed.
+stopped() {
+   case "$1" in
+      exited) echo "exited with status $3" ;;
+      missing) echo "has no container" ;;
+      *) echo "is $1 (exit status $3)" ;;
+   esac
+}
+
 echo "==> Starting ZooKeeper, Kafka and Cassandra"
 compose up -d zookeeper kafka cassandra
 
@@ -193,7 +203,7 @@ while [ -n "${pending}" ]; do
             healthy="${healthy} ${s}"
             ;;
          exited/*|dead/*|missing/*)
-            echo "    FAIL  ${s} exited with status $3"
+            echo "    FAIL  ${s} $(stopped "$@")"
             failed="${failed} ${s}"
             ;;
          *)
@@ -214,16 +224,44 @@ done
 
 # A service that answers its health check and then falls over a moment later
 # is not started either.
+running=""
 if [ -n "${healthy}" ]; then
    sleep 15
    for s in ${healthy}; do
       set -- $(state "${s}")
       if [ "$1" != "running" ]; then
-         echo "    FAIL  ${s} exited with status $3 after becoming healthy"
+         echo "    FAIL  ${s} $(stopped "$@") after becoming healthy"
          failed="${failed} ${s}"
+      else
+         running="${running} ${s}"
       fi
    done
 fi
+
+# Nor is one without a cluster id. The health port opens before the service
+# has one, and until it does it consumes nothing (a bridge doesn't even take
+# connections), so look for the line ClusterService logs when it registers.
+# grep reads to the end rather than -q, so pipefail doesn't see compose logs
+# killed by SIGPIPE.
+pending=$(echo ${running})
+deadline=$((SECONDS + 60))
+while [ -n "${pending}" ]; do
+   still=""
+   for s in ${pending}; do
+      if ! compose logs --no-color "${s}" 2>/dev/null | grep 'Registered as cluster node' >/dev/null; then
+         still="${still} ${s}"
+      fi
+   done
+   pending=$(echo ${still})
+   if [ -n "${pending}" ] && [ ${SECONDS} -ge ${deadline} ]; then
+      for s in ${pending}; do
+         echo "    FAIL  ${s} has no cluster id: it never logged 'Registered as cluster node'"
+         failed="${failed} ${s}"
+      done
+      break
+   fi
+   [ -n "${pending}" ] && sleep 2
+done
 
 # Every service follows ZooKeeper, Kafka or Cassandra down, so name the one
 # that went first rather than leave it to be read from a dozen logs.
@@ -251,4 +289,4 @@ if [ -n "${failed}" ]; then
 fi
 
 echo
-echo "Smoke test passed: every service started ($((SECONDS - started))s)."
+echo "Smoke test passed: every service started and got a cluster id ($((SECONDS - started))s)."

@@ -18,12 +18,22 @@ fi
 # Stop the each container and then delete its definition
 ################################################################################
 
+# Kafka's controlled shutdown needs ZooKeeper, which stops within a second of
+# SIGTERM, so stop ZooKeeper after everything else. Stopped together, Kafka
+# hangs on the lost session until Docker kills it 10 seconds later.
 for process in ${PROCESSES}; do
+   [ "${process}" == "eyeris-zookeeper" ] && continue
    echo "Stopping process ${process}..."
    docker_stop "${process}" &
 done
 
 wait
+
+for process in ${PROCESSES}; do
+   [ "${process}" == "eyeris-zookeeper" ] || continue
+   echo "Stopping process ${process}..."
+   docker_stop "${process}"
+done
 
 for process in ${PROCESSES}; do
    echo "Deleting process ${process}..."
