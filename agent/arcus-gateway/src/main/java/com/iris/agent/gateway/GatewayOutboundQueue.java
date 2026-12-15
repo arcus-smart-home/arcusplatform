@@ -17,6 +17,7 @@ package com.iris.agent.gateway;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
@@ -45,12 +46,16 @@ class GatewayOutboundQueue {
 
    boolean queueIfNeeded(PlatformMessage message, long currentTime) {
       switch (message.getMessageType()) {
+      case Capability.EVENT_VALUE_CHANGE:
+         // a later value change, or the device state in the reflex sync after
+         // reconnect, reports the attribute again
+         return queue(message, currentTime, true);
+
       case MessageConstants.MSG_ADD_DEVICE_REQUEST:
       case MessageConstants.MSG_REMOVE_DEVICE_REQUEST:
-      case Capability.EVENT_VALUE_CHANGE:
       case HubWiFiCapability.WiFiConnectResultEvent.NAME:
       case DeviceAdvancedCapability.RemovedDeviceEvent.NAME:
-         return queue(message, currentTime);
+         return queue(message, currentTime, false);
 
       default:
          // not important enough to keep
@@ -90,8 +95,8 @@ class GatewayOutboundQueue {
       }
    }
 
-   private synchronized boolean queue(Object message, long currentTime) {
-      Entry entry = new Entry(message, currentTime + RETENTION_TIME);
+   private synchronized boolean queue(Object message, long currentTime, boolean valueChange) {
+      Entry entry = new Entry(message, currentTime + RETENTION_TIME, valueChange);
 
       // Remove expired entries from the queue, the entries should
       // be in chronological order, so start at the front of the
@@ -110,11 +115,9 @@ class GatewayOutboundQueue {
          }
       }
 
-      if (queue.size() >= MAX_QUEUE_SIZE) {
-         // Full: drop the oldest message rather than this one. Later messages and
-         // the reflex sync after reconnect are more likely to cover an old one.
-         Entry oldest = queue.pollFirst();
-         log.info("outbound queue full, dropping oldest message: {}", oldest.message);
+      if (queue.size() >= MAX_QUEUE_SIZE && !makeRoom(entry)) {
+         log.info("outbound queue full, dropping message: {}", message);
+         return false;
       }
 
       queue.addLast(entry);
@@ -122,13 +125,39 @@ class GatewayOutboundQueue {
       return true;
    }
 
+   /**
+    * Makes room by dropping the oldest queued value change. With none queued, it drops the new
+    * message instead if that is a value change, and otherwise the oldest message. Returns false
+    * if the new message is the one to drop.
+    */
+   private boolean makeRoom(Entry entry) {
+      for (Iterator<Entry> it = queue.iterator(); it.hasNext();) {
+         Entry next = it.next();
+         if (next.valueChange) {
+            it.remove();
+            log.info("outbound queue full, dropping oldest value change: {}", next.message);
+            return true;
+         }
+      }
+
+      if (entry.valueChange) {
+         return false;
+      }
+
+      Entry oldest = queue.pollFirst();
+      log.info("outbound queue full, dropping oldest message: {}", oldest.message);
+      return true;
+   }
+
    private static final class Entry {
       private final long expires;
       private final Object message;
+      private final boolean valueChange;
 
-      public Entry(Object message, long expires) {
+      public Entry(Object message, long expires, boolean valueChange) {
          this.message = message;
          this.expires = expires;
+         this.valueChange = valueChange;
       }
    }
 }

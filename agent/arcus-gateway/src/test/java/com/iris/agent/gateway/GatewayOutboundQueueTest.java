@@ -31,9 +31,11 @@ import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 import com.iris.messages.MessageBody;
+import com.iris.messages.MessageConstants;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceAdvancedCapability;
 
 public class GatewayOutboundQueueTest {
    private static final long HOUR = TimeUnit.HOURS.toNanos(1);
@@ -77,7 +79,7 @@ public class GatewayOutboundQueueTest {
    }
 
    @Test
-   public void dropsTheOldestMessageOnceFull() {
+   public void dropsTheOldestValueChangeOnceFull() {
       PlatformMessage oldest = valueChange("ON");
       PlatformMessage second = valueChange("ON");
       assertTrue(queue.queueIfNeeded(oldest, 0));
@@ -93,6 +95,60 @@ public class GatewayOutboundQueueTest {
       assertEquals(256, sent.size());
       assertSame(second, sent.get(0));
       assertSame(newest, sent.get(255));
+   }
+
+   @Test
+   public void keepsDeviceMessagesAndDropsTheOldestValueChangeOnceFull() {
+      PlatformMessage added = message(MessageConstants.MSG_ADD_DEVICE_REQUEST);
+      PlatformMessage oldestValueChange = valueChange("ON");
+      PlatformMessage removed = message(DeviceAdvancedCapability.RemovedDeviceEvent.NAME);
+      assertTrue(queue.queueIfNeeded(added, 0));
+      assertTrue(queue.queueIfNeeded(oldestValueChange, 1));
+      assertTrue(queue.queueIfNeeded(removed, 2));
+      for (int i = 3; i < 256; i++) {
+         assertTrue(queue.queueIfNeeded(valueChange("ON"), i));
+      }
+
+      PlatformMessage newest = valueChange("OFF");
+      assertTrue(queue.queueIfNeeded(newest, 256));
+
+      List<Object> sent = drainAll(queue, 256);
+      assertEquals(256, sent.size());
+      assertSame(added, sent.get(0));
+      assertSame(removed, sent.get(1));
+      assertFalse(sent.contains(oldestValueChange));
+      assertSame(newest, sent.get(255));
+   }
+
+   @Test
+   public void dropsANewValueChangeRatherThanADeviceMessage() {
+      List<Object> removals = new ArrayList<>();
+      for (int i = 0; i < 256; i++) {
+         PlatformMessage removal = message(MessageConstants.MSG_REMOVE_DEVICE_REQUEST);
+         removals.add(removal);
+         assertTrue(queue.queueIfNeeded(removal, i));
+      }
+
+      assertFalse(queue.queueIfNeeded(valueChange("ON"), 256));
+
+      assertEquals(removals, drainAll(queue, 256));
+   }
+
+   @Test
+   public void dropsTheOldestDeviceMessageWhenNoValueChangeIsQueued() {
+      List<Object> removals = new ArrayList<>();
+      for (int i = 0; i < 256; i++) {
+         PlatformMessage removal = message(MessageConstants.MSG_REMOVE_DEVICE_REQUEST);
+         removals.add(removal);
+         assertTrue(queue.queueIfNeeded(removal, i));
+      }
+
+      PlatformMessage newest = message(MessageConstants.MSG_ADD_DEVICE_REQUEST);
+      assertTrue(queue.queueIfNeeded(newest, 256));
+
+      List<Object> expected = new ArrayList<>(removals.subList(1, 256));
+      expected.add(newest);
+      assertEquals(expected, drainAll(queue, 256));
    }
 
    @Test
@@ -168,6 +224,12 @@ public class GatewayOutboundQueueTest {
       }
 
       fail("the other drain neither blocked nor finished");
+   }
+
+   private static PlatformMessage message(String type) {
+      return PlatformMessage
+            .buildBroadcast(MessageBody.buildMessage(type, Map.of()), device())
+            .create();
    }
 
    private static PlatformMessage valueChange(String state) {
