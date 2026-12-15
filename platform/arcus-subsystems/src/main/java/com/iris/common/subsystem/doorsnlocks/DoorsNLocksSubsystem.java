@@ -796,6 +796,16 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          Map<String,LockAuthorizationState> stateByPerson = stateByPeople(lockState);
 
          Set<String> pendingOperations = checkPending(stateByPerson, operations);
+         // A request to remove their old code is waiting for the lock's answer.  Dropping the removal
+         // for a new code now would leave that answer to be taken for the new operation's.
+         DoorsNLocksContextAdapter.InFlight inFlight = adapter.getInFlight(lock, DoorsNLocksContextAdapter.now());
+         if(inFlight != null && inFlight.isRemoval()) {
+            for(LockAuthorizationOperation op : operations) {
+               if(inFlight.getPerson().equals(op.getPerson())) {
+                  pendingOperations.add(op.getPerson());
+               }
+            }
+         }
          if(!pendingOperations.isEmpty()) {
             return Errors.fromCode("doorsnlocks.already.pending", "An existing pin operation is already taking place for " + pendingOperations);
          }

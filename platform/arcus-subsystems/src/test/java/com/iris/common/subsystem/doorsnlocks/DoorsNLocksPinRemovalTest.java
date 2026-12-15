@@ -1075,6 +1075,35 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
+   public void testAuthorizingAPersonBackAtThePlaceWaitsForTheRemovalRequestInFlight() {
+      String person = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      runUntil(t0 + 2480 * MINUTE);
+      addModel(people.get(person));
+      // the lock reconnects, so the stuck removal is asked again
+      clock.set(t0 + 2490 * MINUTE);
+      disconnect(Address.fromString(lockAddr));
+      connect(Address.fromString(lockAddr));
+      assertEquals(PinRemovals.MAX_ATTEMPTS + 1, deauthorizeCount(person));
+
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+
+      // dropping the removal now would leave its answer to be taken for the authorization's
+      assertErrorResponse("doorsnlocks.already.pending");
+      assertTrue(isPending(person));
+      assertAuthorizeRequests();
+
+      lockSends(personDeauthorized(person));
+      assertState(person, LockAuthorizationState.STATE_UNAUTHORIZED);
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      assertAuthorizeRequests(person);
+      lockSends(personAuthorized(person));
+      assertState(person, LockAuthorizationState.STATE_AUTHORIZED);
+   }
+
+   @Test
    public void testStartingWithNothingPendingLeavesTheVariablesAlone() {
       String person = addPerson();
       addLock(person);
