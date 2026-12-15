@@ -42,11 +42,13 @@ import com.iris.device.attributes.AttributeMap;
 import com.iris.driver.groovy.GroovyProtocolPluginModule;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
+import com.iris.messages.address.ProtocolDeviceId;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.DeviceConnectionCapability;
 import com.iris.messages.model.Device;
 import com.iris.messages.model.Fixtures;
+import com.iris.protocol.RetiredProtocol;
 import com.iris.protocol.mock.MockProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.test.IrisMockTestCase;
@@ -109,6 +111,23 @@ public class TestDeviceServiceLost extends IrisMockTestCase {
       verify();
    }
    
+   @Test
+   public void testLostDeviceOfRetiredProtocol() throws Exception {
+      // a leftover IPCD device: its protocol is retired, but it can still be marked lost
+      device = getDevice(RetiredProtocol.IPCD.getNamespace());
+      device.setProtocolAddress(Address.protocolAddress(RetiredProtocol.IPCD.getNamespace(), ProtocolDeviceId.hashDeviceId("leftover")).getRepresentation());
+      expectFindByDeviceIdAndUpdateState();
+      Device dev2=device.copy();
+      dev2.setState(Device.STATE_LOST_RECOVERABLE);
+      EasyMock.expect(mockDeviceDao.save(dev2)).andReturn(dev2);
+      replay();
+
+      deviceService.lostDevice(Address.fromString(device.getAddress()));
+      assertValueChange(ImmutableMap.<String, Object>of(DeviceConnectionCapability.ATTR_STATUS, DeviceConnectionCapability.STATUS_LOST));
+
+      verify();
+   }
+
    @Test
    public void testLostTombstonedDevice() throws Exception {
       device = getDevice(MockProtocol.NAME);

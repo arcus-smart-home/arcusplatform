@@ -59,6 +59,11 @@ public final class Protocols {
          named.put(protocol.getName(), protocol);
          namespaced.put(protocol.getNamespace(), protocol);
       }
+      // leftover devices and pairing devices still name these
+      for (RetiredProtocol protocol : RetiredProtocol.values()) {
+         named.put(protocol.getName(), protocol);
+         namespaced.put(protocol.getNamespace(), protocol);
+      }
    }
 
    private Protocols() {
