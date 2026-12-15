@@ -16,6 +16,7 @@
 package com.iris.common.subsystem.alarm.security;
 
 import static com.iris.model.predicate.Predicates.attributeEquals;
+import static com.iris.model.predicate.Predicates.attributeNotEquals;
 import static com.iris.model.predicate.Predicates.isA;
 
 import java.util.Date;
@@ -41,6 +42,7 @@ import com.iris.messages.address.Address;
 import com.iris.messages.capability.AlarmCapability;
 import com.iris.messages.capability.AlarmSubsystemCapability;
 import com.iris.messages.capability.ContactCapability;
+import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.GlassCapability;
 import com.iris.messages.capability.KeyPadCapability;
 import com.iris.messages.capability.MotionCapability;
@@ -73,7 +75,10 @@ public class SecurityAlarm extends AlarmStateMachine<AlarmSubsystemModel> {
 							isA(MotionCapability.NAMESPACE),
 							Predicates.not(isA(KeyPadCapability.NAMESPACE))
 					),
-               isA(MotorizedDoorCapability.NAMESPACE)
+					Predicates.and(
+							isA(MotorizedDoorCapability.NAMESPACE),
+							attributeNotEquals(DeviceCapability.ATTR_PRODUCTID, "aeda44")
+					)
 			);
 	
 	@SuppressWarnings("unchecked")

@@ -20,6 +20,7 @@ import org.junit.Test;
 
 import com.iris.common.subsystem.alarm.ArmingInfo;
 import com.iris.common.subsystem.security.SecuritySubsystemV1;
+import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.SecuritySubsystemCapability;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.model.Model;
@@ -69,6 +70,17 @@ public class TestSecurityAlarm_Inactive extends SecurityAlarmTestCase {
 		assertInactive();
 	}
 	
+	@Test
+	public void testAddBlackListedGarageDoor() {
+		addModel(
+				ModelFixtures
+					.buildMotorizedDoorAttributes()
+					.put(DeviceCapability.ATTR_PRODUCTID, "aeda44")
+					.create()
+		);
+		assertInactive();
+	}
+
 	@Test
 	public void testArm() {
 		try {
