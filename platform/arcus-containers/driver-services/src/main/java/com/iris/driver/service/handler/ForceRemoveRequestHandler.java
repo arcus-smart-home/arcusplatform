@@ -30,6 +30,7 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.DeviceCapability.ForceRemoveResponse;
 import com.iris.messages.model.Device;
+import com.iris.protocol.RetiredProtocol;
 
 public class ForceRemoveRequestHandler extends AbstractRemoveRequestHandler {
    private static final Logger logger = LoggerFactory.getLogger(ForceRemoveRequestHandler.class);
@@ -55,7 +56,8 @@ public class ForceRemoveRequestHandler extends AbstractRemoveRequestHandler {
    public MessageBody handleMessage(PlatformMessage message) throws Exception {
       logger.debug("received a force remove device request: {}", message);
       Device device = loadDevice(message);
-      if(device.isLost()) {
+      // nothing can answer a remove for a lost device or one of a retired protocol, so delete it here
+      if(device.isLost() || RetiredProtocol.isRetired(device.getProtocol())) {
          service.delete(device);
       }
       else {
