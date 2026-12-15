@@ -1104,6 +1104,30 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
+   public void testALateTimeoutDoesNotEndTheOperationSentAfterIt() {
+      String y = addPerson();
+      String z = addPerson();
+      addLock();
+      start();
+      // the same operation twice for one person, which AuthorizePeople accepts
+      subsystem.onEvent(authorizePeople(
+            op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE),
+            op(y, LockAuthorizationOperation.OPERATION_AUTHORIZE),
+            op(z, LockAuthorizationOperation.OPERATION_AUTHORIZE)
+      ), context);
+      assertAuthorizeRequests(y);
+
+      // delivered after the operation stopped counting as in flight
+      deliverNextWakeUpLate(10 * SECOND);
+
+      // the second is in flight, so z waits for it
+      assertAuthorizeRequests(y, y);
+      assertFalse(context.getVariable(opVariable(y)).isNull());
+      runUntil(clock.millis() + 5 * MINUTE);
+      assertAuthorizeRequests(y, y, z);
+   }
+
+   @Test
    public void testStartingWithNothingPendingLeavesTheVariablesAlone() {
       String person = addPerson();
       addLock(person);
@@ -1165,6 +1189,14 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
          subsystem.onEvent(new ScheduledEvent(context.model().getAddress(), next.getTime()), context);
       }
       clock.set(Math.max(clock.millis(), time));
+   }
+
+   /** Delivers the next scheduled wake-up this long after it was due, as a busy scheduler might. */
+   private void deliverNextWakeUpLate(long by) {
+      Date next = takeWakeUp(Long.MAX_VALUE);
+      assertNotNull(next);
+      clock.set(next.getTime() + by);
+      subsystem.onEvent(new ScheduledEvent(context.model().getAddress(), next.getTime()), context);
    }
 
    private String opVariable(String person) {
