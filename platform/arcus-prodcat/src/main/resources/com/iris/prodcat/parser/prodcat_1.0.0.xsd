@@ -328,7 +328,6 @@
       <xs:enumeration value="Z-Wave"/>
       <xs:enumeration value="ZigBee"/>
       <xs:enumeration value="Cloud-to-cloud"/>
-      <xs:enumeration value="IP"/>
       <xs:enumeration value="USB"/>
       <xs:enumeration value="Proprietary"/>
       <xs:enumeration value=""/>
