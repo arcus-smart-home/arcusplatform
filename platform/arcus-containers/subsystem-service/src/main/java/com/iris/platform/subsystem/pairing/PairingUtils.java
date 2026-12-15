@@ -44,7 +44,6 @@ public enum PairingUtils {
 	private static final LazyReference<PairingConfig> PairingConfigRef = LazyReference.fromCallable(() -> ServiceLocator.getInstance(PairingConfig.class));
 	
 	private enum Variable {
-		bridgeInfo,
 		mock,
 		zwaveRebuild,
 		pendingPairingState,
@@ -119,19 +118,6 @@ public enum PairingUtils {
 	
 	public static long requestTimeoutMs() {
 		return config().getRequestTimeoutMs();
-	}
-	
-	public static Optional<BridgePairingInfo> getBridgePairingInfo(SubsystemContext<PairingSubsystemModel> context) {
-		BridgePairingInfo info = Variable.bridgeInfo.get(context).as(BridgePairingInfo.class);
-		return Optional.ofNullable(info);
-	}
-	
-	public static void setBridgePairingInfo(SubsystemContext<PairingSubsystemModel> context, BridgePairingInfo info) {
-		Variable.bridgeInfo.set(context, info);
-	}
-	
-	public static void clearBridgePairingInfo(SubsystemContext<PairingSubsystemModel> context) {
-		Variable.bridgeInfo.clear(context);
 	}
 	
 	public static boolean isMockPairing(SubsystemContext<PairingSubsystemModel> context) {
