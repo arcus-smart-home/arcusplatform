@@ -15,7 +15,7 @@
  */
 package com.iris.client.server.rest;
 
-import java.util.Arrays;
+import java.lang.reflect.Field;
 import java.util.UUID;
 
 import io.netty.buffer.Unpooled;
@@ -34,7 +34,7 @@ import org.junit.Test;
 import com.google.inject.Inject;
 import com.iris.bridge.metrics.BridgeMetrics;
 import com.iris.bridge.server.client.Client;
-import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.bridge.server.http.impl.RequestHandlerImpl;
 import com.iris.bridge.server.http.impl.auth.SessionAuth;
 import com.iris.bridge.server.netty.BridgeHeaders;
 import com.iris.bridge.server.noauth.NoAuthModule;
@@ -92,7 +92,7 @@ public class TestChangePasswordRESTHandler extends IrisMockTestCase {
    }
 
    @Test
-   public void testChangePasswordNoEmailAddressUsesTheSession() throws Exception {
+   public void testChangePasswordNoEmailAddressUsesTheSessionsPerson() throws Exception {
       FullHttpResponse response = callRestChangePassword("", "test@test.com", true);
       MessageBody mb = toClientRequest(response);
       assertEquals(HttpResponseStatus.OK,response.getStatus());
@@ -108,8 +108,16 @@ public class TestChangePasswordRESTHandler extends IrisMockTestCase {
    }
 
    @Test
+   public void testChangePasswordAfterTheEmailChangedInTheSession() throws Exception {
+      // the session logged in as the old email; the apps send the person's current one
+      FullHttpResponse response = callRestChangePassword("new@test.com", "new@test.com", true);
+      MessageBody mb = toClientRequest(response);
+      assertEquals(HttpResponseStatus.OK,response.getStatus());
+      assertEquals(true,PersonService.ChangePasswordResponse.getSuccess(mb));
+   }
+
+   @Test
    public void testChangePasswordForAnotherPersonRefused() throws Exception {
-      // no expectations on the DAO: neither the lookup nor the update may happen
       FullHttpResponse response = callRestChangePassword("someone_else@test.com", "test@test.com", true);
       MessageBody mb = toClientRequest(response);
       assertEquals(HttpResponseStatus.BAD_REQUEST,response.getStatus());
@@ -125,22 +133,25 @@ public class TestChangePasswordRESTHandler extends IrisMockTestCase {
    }
 
    @Test
-   public void testChangePasswordRequiresASession() throws Exception {
-      // the bridge checks the session before the handler runs
-      Class<?>[] params = ChangePasswordRESTHandler.class.getConstructors()[0].getParameterTypes();
-      assertTrue(Arrays.asList(params).contains(SessionAuth.class));
-      assertFalse(Arrays.asList(params).contains(AlwaysAllow.class));
+   public void testChangePasswordIsAuthorizedBySession() throws Exception {
+      // the bridge runs the handler's authorizer before respond()
+      Field authorizer = RequestHandlerImpl.class.getDeclaredField("authorizer");
+      authorizer.setAccessible(true);
+      assertTrue(authorizer.get(handler) instanceof SessionAuth);
    }
 
-   // sessionEmail null: the client on the channel isn't logged in
-   private FullHttpResponse callRestChangePassword(String emailAddress, String sessionEmail, boolean daoReturn) throws Exception {
+   // personEmail: the email of the session's person now; null when the client isn't logged in. The
+   // session's login name is always the stale "old@test.com", which the handler must not use.
+   private FullHttpResponse callRestChangePassword(String emailAddress, String personEmail, boolean daoReturn) throws Exception {
       Person person = new Person();
       person.setId(UUID.randomUUID());
+      person.setEmail(personEmail);
       EasyMock.expect(request.content()).andReturn(Unpooled.copiedBuffer(generateClientMessage(generateRequest(emailAddress, "old_password", "new_password")).getBytes()));
-      boolean allowed = sessionEmail != null && (emailAddress.isEmpty() || emailAddress.equalsIgnoreCase(sessionEmail));
-      if(allowed) {
-         EasyMock.expect(personDAO.findByEmail(sessionEmail)).andReturn(person).anyTimes();
-         EasyMock.expect(personDAO.updatePassword(sessionEmail, "old_password", "new_password")).andReturn(daoReturn).anyTimes();
+      if(personEmail != null) {
+         EasyMock.expect(personDAO.findById(person.getId())).andReturn(person).anyTimes();
+      }
+      if(personEmail != null && (emailAddress.isEmpty() || emailAddress.equalsIgnoreCase(personEmail))) {
+         EasyMock.expect(personDAO.updatePassword(personEmail, "old_password", "new_password")).andReturn(daoReturn).anyTimes();
       }
       EasyMock.expect(platformBus.send(EasyMock.anyObject())).andReturn(null).anyTimes();
       EasyMock.expect(this.ctx.channel()).andReturn(new LocalChannel()).anyTimes();
@@ -148,8 +159,9 @@ public class TestChangePasswordRESTHandler extends IrisMockTestCase {
       replay();
 
       Client client = EasyMock.createNiceMock(ShiroClient.class);
-      EasyMock.expect(client.isAuthenticated()).andReturn(sessionEmail != null).anyTimes();
-      EasyMock.expect(client.getPrincipalName()).andReturn(sessionEmail).anyTimes();
+      EasyMock.expect(client.isAuthenticated()).andReturn(personEmail != null).anyTimes();
+      EasyMock.expect(client.getPrincipalId()).andReturn(personEmail == null ? null : person.getId()).anyTimes();
+      EasyMock.expect(client.getPrincipalName()).andReturn("old@test.com").anyTimes();
       EasyMock.replay(client);
       Client.bind(ctx.channel(), client);
 

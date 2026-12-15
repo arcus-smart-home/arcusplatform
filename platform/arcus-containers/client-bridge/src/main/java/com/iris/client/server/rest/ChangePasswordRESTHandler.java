@@ -110,27 +110,26 @@ public class ChangePasswordRESTHandler extends HttpResource {
       HttpResponseStatus status;
 
       // Only the logged-in person's password: SessionAuth refuses a request without a session. The
-      // email used to come from the body, which let anyone guess any person's password here.
+      // email used to come from the body, which let anyone guess any person's password here. The person
+      // is found by the session's person ID, not its login name, which stays the old email after the
+      // person changes theirs.
       Client client =  clientFactory.get(ctx.channel());
-      if(client == null || !client.isAuthenticated() || StringUtils.isBlank(client.getPrincipalName())) {
+      if(client == null || !client.isAuthenticated() || client.getPrincipalId() == null) {
          return new ImmutablePair<MessageBody, HttpResponseStatus>(Errors.invalidRequest("Log in to change your password"), HttpResponseStatus.UNAUTHORIZED);
       }
-      if(!StringUtils.isBlank(emailAddress) && !StringUtils.equalsIgnoreCase(emailAddress.trim(), client.getPrincipalName())) {
-         return new ImmutablePair<MessageBody, HttpResponseStatus>(Errors.invalidRequest("Email address isn't the logged-in person's"), HttpResponseStatus.BAD_REQUEST);
-      }
-      emailAddress = client.getPrincipalName();
-
-      Person person = personDao.findByEmail(emailAddress);
-
-      if (person==null) {
-         responseBody = ErrorEvent.fromCode(EMAIL_NOT_FOUND_ERROR_CODE, "Email address is required for operation");
+      Person person = personDao.findById(client.getPrincipalId());
+      if (person == null || StringUtils.isBlank(person.getEmail())) {
+         responseBody = ErrorEvent.fromCode(EMAIL_NOT_FOUND_ERROR_CODE, "No login found for this session");
+         status = HttpResponseStatus.BAD_REQUEST;
+      } else if(!StringUtils.isBlank(emailAddress) && !StringUtils.equalsIgnoreCase(emailAddress.trim(), person.getEmail())) {
+         responseBody = Errors.invalidRequest("Email address isn't the logged-in person's");
          status = HttpResponseStatus.BAD_REQUEST;
       } else {
-         boolean success = personDao.updatePassword(emailAddress, currentPassword, newPassword);
+         boolean success = personDao.updatePassword(person.getEmail(), currentPassword, newPassword);
          if(success){
             logger.info("person=[{}] changed their password.", person.getId()); // Audit event
             notify(person, client);
-            if(client != null) { client.getAuthorizationContext(true); }
+            client.getAuthorizationContext(true);
          } else {
             logger.info("person=[{}] failed to change their password.", person.getId()); // Audit event
          }
@@ -146,7 +145,7 @@ public class ChangePasswordRESTHandler extends HttpResource {
       // has changed
       platformBus.send(
          PlatformMessage.buildBroadcast(
-            PersonCapability.PasswordChangedEvent.builder().withSession(client == null ? null : client.getSessionId()).build(),
+            PersonCapability.PasswordChangedEvent.builder().withSession(client.getSessionId()).build(),
             Address.fromString(person.getAddress())
          )
          .create()
