@@ -27,7 +27,7 @@ import com.iris.bootstrap.ServiceLocator;
 import com.iris.bridge.server.BridgeServer;
 import com.iris.bridge.server.ServerRunner;
 import com.iris.bridge.server.cluster.ClusterAwareServerModule;
-import com.iris.client.server.healthcheck.ClientBridgeHealthCheckModule;
+import com.iris.bridge.server.http.health.HttpHealthCheckModule;
 import com.iris.client.server.session.ClientBridgeSecurityModule;
 import com.iris.core.IrisAbstractApplication;
 import com.iris.core.dao.cassandra.CassandraDAOModule;
@@ -61,7 +61,7 @@ public class ClientServer extends BridgeServer {
          AuthzModule.class,
          MetricsTopicReporterBuilderModule.class,
          MetricsExporterBuilderModule.class,
-         ClientBridgeHealthCheckModule.class,
+         HttpHealthCheckModule.class,
          SubsystemDaoModule.class
       );
 
