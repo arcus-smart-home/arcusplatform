@@ -17,10 +17,13 @@ package com.iris.agent.gateway;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -47,11 +50,7 @@ public class GatewayOutboundQueueTest {
       assertTrue(queue.queueIfNeeded(second));
       assertTrue(queue.queueIfNeeded(third));
 
-      long now = System.nanoTime();
-      assertSame(first, queue.take(now));
-      assertSame(second, queue.take(now));
-      assertSame(third, queue.take(now));
-      assertNull(queue.take(now));
+      assertEquals(List.of(first, second, third), drainAll(queue, System.nanoTime()));
    }
 
    @Test
@@ -66,18 +65,15 @@ public class GatewayOutboundQueueTest {
       // old has expired by now, recent has not
       assertTrue(queue.queueIfNeeded(latest, start + HOUR + 1));
 
-      long now = start + HOUR + 1;
-      assertSame(recent, queue.take(now));
-      assertSame(latest, queue.take(now));
-      assertNull(queue.take(now));
+      assertEquals(List.of(recent, latest), drainAll(queue, start + HOUR + 1));
    }
 
    @Test
-   public void takeSkipsMessagesThatExpiredWhileWaiting() {
+   public void drainSkipsMessagesThatExpiredWhileWaiting() {
       PlatformMessage message = valueChange("ON");
       assertTrue(queue.queueIfNeeded(message, 0));
 
-      assertNull(queue.take(HOUR + 1));
+      assertEquals(List.of(), drainAll(queue, HOUR + 1));
    }
 
    @Test
@@ -93,15 +89,10 @@ public class GatewayOutboundQueueTest {
       PlatformMessage newest = valueChange("OFF");
       assertTrue(queue.queueIfNeeded(newest, 256));
 
-      assertSame(second, queue.take(256));
-      int count = 1;
-      Object last = null;
-      for (Object message = queue.take(256); message != null; message = queue.take(256)) {
-         last = message;
-         count++;
-      }
-      assertEquals(256, count);
-      assertSame(newest, last);
+      List<Object> sent = drainAll(queue, 256);
+      assertEquals(256, sent.size());
+      assertSame(second, sent.get(0));
+      assertSame(newest, sent.get(255));
    }
 
    @Test
@@ -111,7 +102,72 @@ public class GatewayOutboundQueueTest {
             .create();
 
       assertFalse(queue.queueIfNeeded(message));
-      assertNull(queue.take(System.nanoTime()));
+      assertEquals(List.of(), drainAll(queue, System.nanoTime()));
+   }
+
+   @Test
+   public void keepsTheMessageWhoseSendFailedAndEverythingAfterIt() {
+      PlatformMessage first = valueChange("ON");
+      PlatformMessage second = valueChange("OFF");
+      PlatformMessage third = valueChange("ON");
+      queue.queueIfNeeded(first);
+      queue.queueIfNeeded(second);
+      queue.queueIfNeeded(third);
+
+      // the connection drops after the first send
+      List<Object> sent = new ArrayList<>();
+      queue.drain(System.nanoTime(), message -> sent.isEmpty() && sent.add(message));
+
+      assertEquals(List.of(first), sent);
+      assertEquals(List.of(second, third), drainAll(queue, System.nanoTime()));
+   }
+
+   @Test
+   public void aSecondDrainWaitsForTheFirstToFinish() throws Exception {
+      PlatformMessage first = valueChange("ON");
+      PlatformMessage second = valueChange("OFF");
+      PlatformMessage third = valueChange("ON");
+      queue.queueIfNeeded(first);
+      queue.queueIfNeeded(second);
+      queue.queueIfNeeded(third);
+
+      long now = System.nanoTime();
+      List<Object> sent = Collections.synchronizedList(new ArrayList<>());
+      List<Thread> other = new ArrayList<>();
+      queue.drain(now, message -> {
+         if (other.isEmpty()) {
+            // a drain on another thread starts while this send is still in progress
+            Thread thread = new Thread(() -> queue.drain(now, sent::add));
+            other.add(thread);
+            thread.start();
+            awaitBlockedOrDone(thread);
+         }
+
+         return sent.add(message);
+      });
+
+      other.get(0).join(TimeUnit.SECONDS.toMillis(10));
+      assertEquals(List.of(first, second, third), sent);
+   }
+
+   static List<Object> drainAll(GatewayOutboundQueue queue, long time) {
+      List<Object> sent = new ArrayList<>();
+      queue.drain(time, sent::add);
+      return sent;
+   }
+
+   private static void awaitBlockedOrDone(Thread thread) {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (System.nanoTime() - deadline < 0) {
+         Thread.State state = thread.getState();
+         if (state == Thread.State.BLOCKED || state == Thread.State.WAITING || state == Thread.State.TERMINATED) {
+            return;
+         }
+
+         Thread.yield();
+      }
+
+      fail("the other drain neither blocked nor finished");
    }
 
    private static PlatformMessage valueChange(String state) {

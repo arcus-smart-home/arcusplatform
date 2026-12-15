@@ -488,19 +488,15 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
    }
    
    private static void sendQueued(GatewayConnection conn, GatewayOutboundQueue queue) {
-      long time = System.nanoTime();
-      while (true) {
-         Object message = queue.take(time);
-         if (message == null) {
-            break;
+      queue.drain(System.nanoTime(), message -> {
+         if (message instanceof PlatformMessage) {
+            return conn.send((PlatformMessage)message);
+         } else if (message instanceof ProtocolMessage) {
+            return conn.send((ProtocolMessage)message);
          }
 
-         if (message instanceof PlatformMessage) {
-            conn.send((PlatformMessage)message);
-         } else if (message instanceof ProtocolMessage) {
-            conn.send((ProtocolMessage)message);
-         }
-      }
+         return true;
+      });
    }
 
    private final class HandleAuthorizedEvent implements rx.Observer<PlatformMessage> {

@@ -15,13 +15,15 @@
  */
 package com.iris.agent.gateway;
 
+import static com.iris.agent.gateway.GatewayOutboundQueueTest.drainAll;
+import static org.easymock.EasyMock.anyObject;
 import static org.easymock.EasyMock.createMock;
 import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertEquals;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,9 +37,7 @@ import com.iris.messages.capability.Capability;
 public class GatewayRecvTest {
    private final GatewayConnection conn = createMock(GatewayConnection.class);
    private final GatewayOutboundQueue queue = new GatewayOutboundQueue();
-   private final PlatformMessage message = PlatformMessage
-         .buildBroadcast(MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, Map.of("swit:state", "ON")), Address.platformDriverAddress(UUID.randomUUID()))
-         .create();
+   private final PlatformMessage message = valueChange("ON");
 
    @Test
    public void sendsAMessageQueuedJustAfterTheConnectionWasAuthorized() {
@@ -52,7 +52,7 @@ public class GatewayRecvTest {
       Gateway.sendOrQueue(conn, queue, message);
 
       verify(conn);
-      assertNull(queue.take(System.nanoTime()));
+      assertEquals(List.of(), drainAll(queue, System.nanoTime()));
    }
 
    @Test
@@ -64,13 +64,35 @@ public class GatewayRecvTest {
       Gateway.sendOrQueue(conn, queue, message);
 
       verify(conn);
-      assertSame(message, queue.take(System.nanoTime()));
+      assertEquals(List.of(message), drainAll(queue, System.nanoTime()));
    }
 
    @Test
    public void queuesWithoutAConnection() {
       Gateway.sendOrQueue(null, queue, message);
 
-      assertSame(message, queue.take(System.nanoTime()));
+      assertEquals(List.of(message), drainAll(queue, System.nanoTime()));
+   }
+
+   @Test
+   public void keepsQueuedMessagesWhenTheConnectionHasClosed() {
+      PlatformMessage earlier = valueChange("OFF");
+      Gateway.sendOrQueue(null, queue, earlier);
+
+      // close() clears the channel, so every send fails, but the connection still reads as
+      // authorized until the event loop handles the close
+      expect(conn.send(anyObject(PlatformMessage.class))).andReturn(false).anyTimes();
+      expect(conn.isAuthorized()).andReturn(true).anyTimes();
+      replay(conn);
+
+      Gateway.sendOrQueue(conn, queue, message);
+
+      assertEquals(List.of(earlier, message), drainAll(queue, System.nanoTime()));
+   }
+
+   private static PlatformMessage valueChange(String state) {
+      return PlatformMessage
+            .buildBroadcast(MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, Map.of("swit:state", state)), Address.platformDriverAddress(UUID.randomUUID()))
+            .create();
    }
 }

@@ -15,11 +15,11 @@
  */
 package com.iris.agent.gateway;
 
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
-import org.eclipse.jdt.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +35,9 @@ class GatewayOutboundQueue {
    private static final int MAX_QUEUE_SIZE = 256;
    private static final long RETENTION_TIME = TimeUnit.NANOSECONDS.convert(1, TimeUnit.HOURS);
 
-   private final BlockingQueue<Entry> queue = new ArrayBlockingQueue<>(MAX_QUEUE_SIZE);
+   // Oldest first. Every access holds this object's lock, so a drain never interleaves with
+   // another drain or with queueing.
+   private final Deque<Entry> queue = new ArrayDeque<>(MAX_QUEUE_SIZE);
 
    boolean queueIfNeeded(PlatformMessage message) {
       return queueIfNeeded(message, System.nanoTime());
@@ -66,23 +68,29 @@ class GatewayOutboundQueue {
       return false;
    }
 
-   @Nullable
-   Object take(long time) {
+   /**
+    * Hands the queued messages to the sender, oldest first, and drops the ones that have expired.
+    * Stops at the first message the sender could not send and keeps it at the head of the queue,
+    * so it and everything after it go out in order on the next drain. A message whose send throws
+    * is dropped. Holds the lock throughout, so two drains never interleave.
+    */
+   synchronized void drain(long time, Predicate<Object> sender) {
       while (true) {
-         Entry next = queue.poll();
+         Entry next = queue.pollFirst();
          if (next == null) {
-            return null;
+            return;
          }
 
-         if (next.expires >= time) {
-            return next.message;
-         } else {
+         if (next.expires < time) {
             log.info("queued message expired, dropping: {}", next.message);
+         } else if (!sender.test(next.message)) {
+            queue.addFirst(next);
+            return;
          }
       }
    }
 
-   private boolean queue(Object message, long currentTime) {
+   private synchronized boolean queue(Object message, long currentTime) {
       Entry entry = new Entry(message, currentTime + RETENTION_TIME);
 
       // Remove expired entries from the queue, the entries should
@@ -90,37 +98,28 @@ class GatewayOutboundQueue {
       // queue and proceed forward until we find a non-expired
       // message in the queue.
       while (true) {
-         Entry next = queue.peek();
+         Entry next = queue.peekFirst();
          if (next == null) {
             break;
          }
 
          if (next.expires < currentTime) {
-            queue.poll();
+            queue.pollFirst();
          } else {
             break;
          }
       }
 
-      if (queue.offer(entry)) {
-         log.info("queued message for later delivery: {}", message);
-         return true;
-      }
-
-      // Full: drop the oldest message rather than this one. Later messages and
-      // the reflex sync after reconnect are more likely to cover an old one.
-      Entry oldest = queue.poll();
-      if (oldest != null) {
+      if (queue.size() >= MAX_QUEUE_SIZE) {
+         // Full: drop the oldest message rather than this one. Later messages and
+         // the reflex sync after reconnect are more likely to cover an old one.
+         Entry oldest = queue.pollFirst();
          log.info("outbound queue full, dropping oldest message: {}", oldest.message);
       }
 
-      if (queue.offer(entry)) {
-         log.info("queued message for later delivery: {}", message);
-         return true;
-      }
-
-      log.info("could not queue message for later delivery, dropping: {}", message);
-      return false;
+      queue.addLast(entry);
+      log.info("queued message for later delivery: {}", message);
+      return true;
    }
 
    private static final class Entry {
