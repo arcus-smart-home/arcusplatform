@@ -350,7 +350,8 @@ class PinRemovals {
    }
 
    /**
-    * The app asked to deauthorize a removed person whose code is still being removed: send the
+    * The app asked to deauthorize a person whose old code is still being removed, whether or not they
+    * are back at the place: send the
     * request again now, at most every {@link #MIN_RESEND_GAP_MS}.  Not when the driver has dropped the
     * slot: it would answer "no slot", which proves nothing then.  Returns whether a request went out or
     * is scheduled.

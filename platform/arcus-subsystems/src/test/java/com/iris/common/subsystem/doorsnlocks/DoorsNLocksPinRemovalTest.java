@@ -1015,6 +1015,66 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
+   public void testDeauthorizingAPersonBackAtThePlaceAsksTheRemovalAgain() {
+      String person = addPerson();
+      String other = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      runUntil(t0 + 2480 * MINUTE);
+      addModel(people.get(person));
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+      subsystem.onEvent(authorizePeople(op(other, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      assertEquals(PinRemovals.MAX_ATTEMPTS + 1, deauthorizeCount(person));
+      assertAuthorizeRequests();
+
+      lockSends(personDeauthorized(person));
+
+      assertState(person, LockAuthorizationState.STATE_UNAUTHORIZED);
+      assertFalse(isPending(person));
+      // the lock answered what the queue was waiting on
+      assertAuthorizeRequests(other);
+      assertTrue(context.getVariable(opVariable(person)).isNull());
+   }
+
+   @Test
+   public void testAnUnansweredDeauthorizationKeepsTheErrorOfAPersonBackAtThePlace() {
+      String person = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      runUntil(t0 + 2480 * MINUTE);
+      addModel(people.get(person));
+
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+      runUntil(t0 + 2490 * MINUTE);
+
+      // not reverted to authorized: the code may still be on the lock
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+      assertTrue(isPending(person));
+   }
+
+   @Test
+   public void testDeauthorizingAPersonBackAtThePlaceAfterAFailedClearSendsNothing() {
+      String person = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      lockSends(pinOperationFailed(person, "1", "received failure code 1"));
+      addModel(people.get(person));
+      clearRequests();
+
+      subsystem.onEvent(authorizePeople(op(person, LockAuthorizationOperation.OPERATION_DEAUTHORIZE)), context);
+
+      // the driver dropped the slot, so it could only answer "no slot", which proves nothing then
+      assertDeauthorizeRequests();
+      assertState(person, LockAuthorizationState.STATE_ERROR);
+      assertTrue(isPending(person));
+   }
+
+   @Test
    public void testStartingWithNothingPendingLeavesTheVariablesAlone() {
       String person = addPerson();
       addLock(person);
