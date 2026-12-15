@@ -39,7 +39,7 @@ import com.iris.bridge.server.client.ClientFactory;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.annotation.HttpPost;
 import com.iris.bridge.server.http.impl.HttpResource;
-import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.bridge.server.http.impl.auth.SessionAuth;
 import com.iris.bridge.server.netty.BridgeHeaders;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.notification.Notifications;
@@ -70,8 +70,8 @@ public class ChangePasswordRESTHandler extends HttpResource {
    private final PlatformMessageBus platformBus;
    
    @Inject
-   public ChangePasswordRESTHandler(ClientFactory clientFactory, PersonDAO personDao, BridgeMetrics metrics, AlwaysAllow alwaysAllow, PlatformMessageBus platformBus) {
-      super(alwaysAllow, new HttpSender(ChangePasswordRESTHandler.class, metrics));
+   public ChangePasswordRESTHandler(ClientFactory clientFactory, PersonDAO personDao, BridgeMetrics metrics, SessionAuth auth, PlatformMessageBus platformBus) {
+      super(auth, new HttpSender(ChangePasswordRESTHandler.class, metrics));
       this.personDao = personDao;
       this.platformBus  = platformBus;
       this.clientFactory = clientFactory;
@@ -109,15 +109,20 @@ public class ChangePasswordRESTHandler extends HttpResource {
       MessageBody responseBody;
       HttpResponseStatus status;
 
+      // Only the logged-in person's password: SessionAuth refuses a request without a session. The
+      // email used to come from the body, which let anyone guess any person's password here.
       Client client =  clientFactory.get(ctx.channel());
-
-      if(StringUtils.isBlank(emailAddress) && client!=null && client.isAuthenticated()){
-         emailAddress=client.getPrincipalName();
+      if(client == null || !client.isAuthenticated() || StringUtils.isBlank(client.getPrincipalName())) {
+         return new ImmutablePair<MessageBody, HttpResponseStatus>(Errors.invalidRequest("Log in to change your password"), HttpResponseStatus.UNAUTHORIZED);
       }
-      
+      if(!StringUtils.isBlank(emailAddress) && !StringUtils.equalsIgnoreCase(emailAddress.trim(), client.getPrincipalName())) {
+         return new ImmutablePair<MessageBody, HttpResponseStatus>(Errors.invalidRequest("Email address isn't the logged-in person's"), HttpResponseStatus.BAD_REQUEST);
+      }
+      emailAddress = client.getPrincipalName();
+
       Person person = personDao.findByEmail(emailAddress);
-      
-      if (StringUtils.isBlank(emailAddress) || person==null) {
+
+      if (person==null) {
          responseBody = ErrorEvent.fromCode(EMAIL_NOT_FOUND_ERROR_CODE, "Email address is required for operation");
          status = HttpResponseStatus.BAD_REQUEST;
       } else {

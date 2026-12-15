@@ -15,6 +15,7 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.Arrays;
 import java.util.UUID;
 
 import io.netty.buffer.Unpooled;
@@ -33,6 +34,8 @@ import org.junit.Test;
 import com.google.inject.Inject;
 import com.iris.bridge.metrics.BridgeMetrics;
 import com.iris.bridge.server.client.Client;
+import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.bridge.server.http.impl.auth.SessionAuth;
 import com.iris.bridge.server.netty.BridgeHeaders;
 import com.iris.bridge.server.noauth.NoAuthModule;
 import com.iris.bridge.server.shiro.ShiroClient;
@@ -71,63 +74,90 @@ public class TestChangePasswordRESTHandler extends IrisMockTestCase {
    @Test
    public void testChangePasswordSuccess() throws Exception {
 
-      FullHttpResponse response = callRestChangePassword("some_email",true,false);
+      FullHttpResponse response = callRestChangePassword("some_email", "some_email", true);
 
       MessageBody mb = toClientRequest(response);
       assertEquals(BridgeHeaders.CONTENT_TYPE_JSON_UTF8, response.headers().get(HttpHeaders.Names.CONTENT_TYPE));
       assertEquals(HttpResponseStatus.OK,response.getStatus());
       assertEquals(true,PersonService.ChangePasswordResponse.getSuccess(mb));
    }
-   
+
    @Test
    public void testChangePasswordFail() throws Exception {
 
-      FullHttpResponse response = callRestChangePassword("some_email", false,false);
+      FullHttpResponse response = callRestChangePassword("some_email", "some_email", false);
       MessageBody mb = toClientRequest(response);
       assertEquals(HttpResponseStatus.BAD_REQUEST,response.getStatus());
       assertEquals(false,PersonService.ChangePasswordResponse.getSuccess(mb));
    }
-   
+
    @Test
-   public void testChangePasswordNoEmailAddressNoLogin() throws Exception {
-      FullHttpResponse response = callRestChangePassword("", false,false);
+   public void testChangePasswordNoEmailAddressUsesTheSession() throws Exception {
+      FullHttpResponse response = callRestChangePassword("", "test@test.com", true);
       MessageBody mb = toClientRequest(response);
+      assertEquals(HttpResponseStatus.OK,response.getStatus());
+      assertEquals(true,PersonService.ChangePasswordResponse.getSuccess(mb));
+   }
+
+   @Test
+   public void testChangePasswordEmailAddressInAnotherCase() throws Exception {
+      FullHttpResponse response = callRestChangePassword("Test@Test.com", "test@test.com", true);
+      MessageBody mb = toClientRequest(response);
+      assertEquals(HttpResponseStatus.OK,response.getStatus());
+      assertEquals(true,PersonService.ChangePasswordResponse.getSuccess(mb));
+   }
+
+   @Test
+   public void testChangePasswordForAnotherPersonRefused() throws Exception {
+      // no expectations on the DAO: neither the lookup nor the update may happen
+      FullHttpResponse response = callRestChangePassword("someone_else@test.com", "test@test.com", true);
+      MessageBody mb = toClientRequest(response);
+      assertEquals(HttpResponseStatus.BAD_REQUEST,response.getStatus());
       assertEquals("Error",mb.getMessageType());
    }
-   
-   @Test
-   public void testChangePasswordNoEmailAddressWithLogin() throws Exception {
-      
-      FullHttpResponse response = callRestChangePassword("test@test.com", true,true);
-      MessageBody mb = toClientRequest(response);
-      assertEquals(true,PersonService.ChangePasswordResponse.getSuccess(mb));
-   }   
-   
 
-   private FullHttpResponse callRestChangePassword(String emailAddress, boolean daoReturn, boolean bindClient) throws Exception {
+   @Test
+   public void testChangePasswordWithoutASessionRefused() throws Exception {
+      FullHttpResponse response = callRestChangePassword("test@test.com", null, true);
+      MessageBody mb = toClientRequest(response);
+      assertEquals(HttpResponseStatus.UNAUTHORIZED,response.getStatus());
+      assertEquals("Error",mb.getMessageType());
+   }
+
+   @Test
+   public void testChangePasswordRequiresASession() throws Exception {
+      // the bridge checks the session before the handler runs
+      Class<?>[] params = ChangePasswordRESTHandler.class.getConstructors()[0].getParameterTypes();
+      assertTrue(Arrays.asList(params).contains(SessionAuth.class));
+      assertFalse(Arrays.asList(params).contains(AlwaysAllow.class));
+   }
+
+   // sessionEmail null: the client on the channel isn't logged in
+   private FullHttpResponse callRestChangePassword(String emailAddress, String sessionEmail, boolean daoReturn) throws Exception {
       Person person = new Person();
       person.setId(UUID.randomUUID());
       EasyMock.expect(request.content()).andReturn(Unpooled.copiedBuffer(generateClientMessage(generateRequest(emailAddress, "old_password", "new_password")).getBytes()));
-      EasyMock.expect(personDAO.findByEmail(emailAddress)).andReturn(person).anyTimes();
-      EasyMock.expect(personDAO.updatePassword(emailAddress, "old_password", "new_password")).andReturn(daoReturn).anyTimes();
+      boolean allowed = sessionEmail != null && (emailAddress.isEmpty() || emailAddress.equalsIgnoreCase(sessionEmail));
+      if(allowed) {
+         EasyMock.expect(personDAO.findByEmail(sessionEmail)).andReturn(person).anyTimes();
+         EasyMock.expect(personDAO.updatePassword(sessionEmail, "old_password", "new_password")).andReturn(daoReturn).anyTimes();
+      }
       EasyMock.expect(platformBus.send(EasyMock.anyObject())).andReturn(null).anyTimes();
       EasyMock.expect(this.ctx.channel()).andReturn(new LocalChannel()).anyTimes();
- 
+
       replay();
-      
-      if(true){
-         Client client = EasyMock.createNiceMock(ShiroClient.class);
-         EasyMock.expect(client.isAuthenticated()).andReturn(true);
-         EasyMock.expect(client.getPrincipalName()).andReturn(emailAddress);
-         EasyMock.replay(client);
-         Client.bind(ctx.channel(), client);
-      }
-      
+
+      Client client = EasyMock.createNiceMock(ShiroClient.class);
+      EasyMock.expect(client.isAuthenticated()).andReturn(sessionEmail != null).anyTimes();
+      EasyMock.expect(client.getPrincipalName()).andReturn(sessionEmail).anyTimes();
+      EasyMock.replay(client);
+      Client.bind(ctx.channel(), client);
+
       FullHttpResponse response = handler.respond(request, ctx);
       verify();
       return response;
    }
-   
+
    private MessageBody toClientRequest(FullHttpResponse response) {
       String json = response.content().toString(CharsetUtil.UTF_8);
       ClientMessage clientMessage = JSON.fromJson(json, ClientMessage.class);
