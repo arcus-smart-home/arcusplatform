@@ -46,7 +46,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
    @Named("kafka.topic.intraservice") @Inject(optional = true)
    private String topicIntraService = "intraservice";
 
-   private Map<String, String> topicProtocols;
    private Map<String, String> topicServices;
    
    @Inject
@@ -63,13 +62,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
    @Override
    public void init() {
       super.init();
-      if (topicProtocols == null) {
-         this.topicProtocols =
-                  IrisCollections
-                     .<String, String>immutableMap()
-                     .create();
-      }
-
       if (topicServices == null) {
          this.topicServices =
                   IrisCollections
@@ -156,23 +148,6 @@ public class KafkaConfig extends AbstractKafkaConfig {
 
    public KafkaConfig setTopicServices(Map<String, String> serviceTopics) {
       this.topicServices = IrisCollections.unmodifiableCopy(topicServices);
-      return this;
-   }
-
-   public Map<String, String> getTopicProtocols() {
-      return this.topicProtocols;
-   }
-
-   public String getTopicProtocol(String protocolName) {
-      String topic = topicProtocols.get(protocolName);
-      if(topic == null) {
-         throw new IllegalArgumentException("No topic defined for protocol [" + protocolName + "]");
-      }
-      return topic;
-   }
-
-   public KafkaConfig setTopicProtocols(Map<String, String> topicProtocols) {
-      this.topicProtocols = IrisCollections.unmodifiableCopy(topicProtocols);
       return this;
    }
 
