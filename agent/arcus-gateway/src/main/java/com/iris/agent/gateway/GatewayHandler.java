@@ -91,7 +91,8 @@ class GatewayHandler extends SimpleChannelInboundHandler<Object> {
    private final WebSocketClientHandshaker handshaker;
    private final ByteBuf websocketFrameBuf;
 
-   private ChannelHandlerContext ctx;
+   // close() clears this from other threads; volatile so a send on another thread sees that
+   private volatile ChannelHandlerContext ctx;
    private ChannelPromise handshakeFuture;
 
    private final AtomicBoolean authorized = new AtomicBoolean(false);
@@ -226,7 +227,7 @@ class GatewayHandler extends SimpleChannelInboundHandler<Object> {
       }
 
       try {
-         ByteBuf buffer = ctx.alloc().ioBuffer();
+         ByteBuf buffer = c.alloc().ioBuffer();
          byte[] payload = platformSerializer.serialize(msg);
          ByteBufOutputStream out = new ByteBufOutputStream(buffer);
          hubSerializer.serialize(HubMessage.createPlatform(payload), out);
@@ -256,7 +257,7 @@ class GatewayHandler extends SimpleChannelInboundHandler<Object> {
       }
    
       try {
-         ByteBuf buffer = ctx.alloc().ioBuffer();
+         ByteBuf buffer = c.alloc().ioBuffer();
          byte[] payload = protocolSerializer.serialize(msg);
          ByteBufOutputStream out = new ByteBufOutputStream(buffer);
          hubSerializer.serialize(HubMessage.createProtocol(payload), out);
