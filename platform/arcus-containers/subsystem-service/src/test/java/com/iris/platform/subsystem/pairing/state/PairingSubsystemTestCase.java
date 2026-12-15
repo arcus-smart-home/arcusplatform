@@ -355,7 +355,6 @@ public class PairingSubsystemTestCase extends SubsystemTestCase<PairingSubsystem
       assertEquals(new Date(0), context.model().getSearchIdleTimeout());
       assertEquals(new Date(0), context.model().getSearchTimeout());
       
-      assertEquals(Optional.empty(), PairingUtils.getBridgePairingInfo(context));
       if(pending.isPresent()) {
          assertEquals(pending.get(), PairingUtils.getHubPairingInfo(context).get().getPending());
       }
