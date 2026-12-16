@@ -89,6 +89,8 @@ Fine-grained Shiro permission checking:
 1. Extracts required permissions from the message via `PermissionExtractorRegistry`, chosen by the named type, so `base:SetAttributes:x` needs write permission for each attribute like `base:SetAttributes`
 2. Checks instance-specific permissions first (per-device overrides), then wildcard permissions
 
+Before that it refuses a disabled risky operation and a device firmware update itself, the same as RoleAuthorizer, because it is the authorizer a bridge gets when `authz.algorithm` isn't set.
+
 It doesn't look at where the destination belongs, so it isn't enough by itself: a key with `*:*:*` on one place would pass for any object.
 
 **Services** check whatever needs a lookup. A service that loads an object from a client-chosen address must compare the object's place to the message's place header with `Errors.assertPlaceMatches`, or refuse it some other way. `assertPlaceMatches` lets a message without a place header through, as from a service. `Errors.assertSenderAtPlace` also needs a place header from a client or a hub. RoleAuthorizer can't compare places, so a new handler on one of these paths has to:
