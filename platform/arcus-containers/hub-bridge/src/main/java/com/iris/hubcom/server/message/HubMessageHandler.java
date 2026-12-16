@@ -53,6 +53,7 @@ import com.iris.bridge.bus.ProtocolBusService;
 import com.iris.bridge.hub.HubLogger;
 import com.iris.bridge.server.message.DeviceMessageHandler;
 import com.iris.bridge.server.netty.BridgeMdcUtil;
+import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.session.ClientToken;
 import com.iris.bridge.server.session.Session;
 import com.iris.core.messaging.kafka.KafkaOpsConfig;
@@ -185,11 +186,14 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          break;
 
       case LOG:
-         if(isAuthorized(session)) {
+         // A hub that is held back, for its firmware or because it isn't registered
+         // yet, still has to be diagnosed, so logs need only a hub that has proved
+         // who it is.
+         if(isAuthorized(session) || isAuthenticated(session)) {
             hubLogger.log(msgObj, session.getActivePlace(), session.getClientToken().getRepresentation());
          } else {
             UNAUTHORIZED_LOG_DROPPED.inc();
-            logger.debug("Dropping log message because hub is not authorized yet: {}", session);
+            logger.debug("Dropping log message because hub is not authenticated: {}", session);
          }
          break;
 
@@ -212,6 +216,11 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
 
    private static boolean isAuthorized(Session session) {
       return ((HubSession) session).getState() == State.AUTHORIZED;
+   }
+
+   private static boolean isAuthenticated(Session session) {
+      Client client = session.getClient();
+      return client != null && client.isAuthenticated();
    }
 
    private void handleMetricsMessage(JsonObject metrics, String placeId, ClientToken token) {
