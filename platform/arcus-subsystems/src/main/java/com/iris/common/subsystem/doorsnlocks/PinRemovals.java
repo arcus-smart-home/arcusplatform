@@ -235,7 +235,8 @@ class PinRemovals {
     * <ul>
     * <li>Slot 0 or none: the driver has no slot for them, so nothing of theirs is on the lock as far
     * as it knows, unless a ClearAllPins it was asked for is unconfirmed (it empties its slot map
-    * before the lock answers).</li>
+    * before the lock answers).  Only when it answers a removal request in flight on the lock: any
+    * other such answer leaves the removal pending.</li>
     * <li>A real slot before any removal was sent, while their own authorization of a new code is
     * the latest thing sent for them: that code was never written.</li>
     * <li>Any other real slot: a clear failed, and every lock driver drops its record of the slot when
@@ -265,6 +266,14 @@ class PinRemovals {
          if(removal.slotStateUnknown) {
             slotLost(adapter, removals, removal, lock,
                   "the lock answered the request with \"slot state not available\" and the driver dropped the slot, so the code can't be confirmed gone");
+            return outcome;
+         }
+         if(!removalAnswered) {
+            save(adapter, removals);
+            adapter.logger().info(
+                  "the driver of lock {} holds no slot for {}, but no removal request was waiting for an answer on it, so the removal stays pending",
+                  lock.getAddress().getRepresentation(), person
+            );
             return outcome;
          }
          confirm(adapter, lock, person, "the driver holds no slot for them");

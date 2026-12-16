@@ -216,6 +216,30 @@ public class DoorsNLocksPinRemovalTest extends DoorsNLocksSubsystemTestCase {
    }
 
    @Test
+   public void testNoSlotWithNoRemovalRequestInFlightLeavesTheRemovalPending() {
+      String person = addPerson();
+      addLock(person);
+      start();
+      removeModel(person);
+      // the removal request goes unanswered, and its time runs out
+      runUntil(t0 + 3 * MINUTE);
+      assertEquals(1, deauthorizeCount(person));
+
+      // not the answer to a request of ours, e.g. a late answer to an older operation
+      lockSends(pinOperationFailed(person, "0", "No slot assigned to ${personId}"));
+
+      assertState(person, LockAuthorizationState.STATE_PENDING);
+      assertTrue(isPending(person));
+
+      // the same answer to the next request confirms it
+      runUntil(t0 + 5 * MINUTE);
+      assertEquals(2, deauthorizeCount(person));
+      lockSends(pinOperationFailed(person, "0", "No slot assigned to ${personId}"));
+      assertNull(getAuthorization(person));
+      assertFalse(isPending(person));
+   }
+
+   @Test
    public void testSlotStateNotAvailableOnTheRemovalEndsInError() {
       String person = addPerson();
       addLock(person);
