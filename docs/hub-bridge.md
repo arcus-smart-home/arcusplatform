@@ -285,7 +285,7 @@ The `authorized()` method on `DirectMessageHandler`:
 
 `LOG` and `METRICS` don't go through `HubMessageFilter`; `HubMessageHandler` checks them itself. `METRICS` are dropped until the session is `AUTHORIZED`. `LOG` is taken from any hub that authenticated with its certificate, whatever the session state: a hub sends logs as soon as its socket is up, and the logs of a hub that is unregistered or held below the minimum firmware are the ones needed to see why. Drops are counted in `bridge.hub.message.unauthorized.log.dropped` and `.unauthorized.metrics.dropped`.
 
-Aggregated metrics are kept in one histogram per name for all hubs, so only the names in `IrisHubMetrics.HUB_METRIC_*_NAMES` are taken, each under its own reporting period. Any other name is counted in `bridge.hub.message.unknown.metric.dropped` and logged at most once a minute. A new aggregated metric in the agent has to be added to that list too.
+Aggregated metrics are kept in one histogram per name for all hubs, so only the names in `IrisHubMetrics.HUB_METRIC_*_NAMES` are taken, each under its own reporting period. Any other name is counted in `bridge.hub.message.unknown.metric.dropped` and logged at most once a minute. The agent registers its aggregated metrics under the name constants in the same class, and a new one has to be added to the list for its period too.
 
 ### Direct Message Handlers
 
