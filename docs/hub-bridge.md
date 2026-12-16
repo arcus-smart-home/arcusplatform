@@ -111,7 +111,7 @@ Writes to a hub never block and are never dropped; they queue in memory until th
 
 Each close is logged and counted in `bridge.backpressure.closed.pending` or `bridge.backpressure.closed.unwritable`.
 
-The other bridges also stop reading from a connection while it is unwritable, so a client that sends requests without reading the replies stops producing more. Hub-bridge turns that off (`web.socket.unwritable.pause.reads=false`): what a hub sends doesn't make the bridge write back to it directly, and holding back an alarm or a pong because a download to the hub is slow would be worse.
+The other bridges also stop reading from a connection while it is unwritable, so a client that sends requests without reading the replies stops producing more. Each bridge sets `web.socket.unwritable.pause.reads` in its own properties file: on for the client, API and IPCD bridges. Hub-bridge turns that off (`web.socket.unwritable.pause.reads=false`): what a hub sends doesn't make the bridge write back to it directly, and holding back an alarm or a pong because a download to the hub is slow would be worse.
 
 ---
 
