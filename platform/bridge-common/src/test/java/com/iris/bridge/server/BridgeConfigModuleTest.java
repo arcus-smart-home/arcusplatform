@@ -16,6 +16,8 @@
 package com.iris.bridge.server;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.Map;
 
@@ -48,5 +50,46 @@ public class BridgeConfigModuleTest {
       WriteBufferWaterMark waterMark = (WriteBufferWaterMark) options.get(ChannelOption.WRITE_BUFFER_WATER_MARK);
       assertEquals(32 * 1024, waterMark.low());
       assertEquals(64 * 1024, waterMark.high());
+   }
+
+   @Test
+   public void testHighWaterMarkBelowLowNamesTheSettings() {
+      BridgeServerConfig config = new BridgeServerConfig();
+      config.setWriteBufferLowWaterMark(2000);
+      config.setWriteBufferHighWaterMark(1000);
+
+      assertInvalidWaterMark(config, "[low=2000, high=1000]");
+   }
+
+   @Test
+   public void testNegativeLowWaterMarkNamesTheSettings() {
+      BridgeServerConfig config = new BridgeServerConfig();
+      config.setWriteBufferLowWaterMark(-1);
+
+      assertInvalidWaterMark(config, "[low=-1, high=65536]");
+   }
+
+   @Test
+   public void testEqualWaterMarksAreAllowed() {
+      BridgeServerConfig config = new BridgeServerConfig();
+      config.setWriteBufferLowWaterMark(1000);
+      config.setWriteBufferHighWaterMark(1000);
+
+      Map<ChannelOption<?>, Object> options = new BridgeConfigModule(null).provideTcpChannelOptions(config);
+
+      WriteBufferWaterMark waterMark = (WriteBufferWaterMark) options.get(ChannelOption.WRITE_BUFFER_WATER_MARK);
+      assertEquals(1000, waterMark.low());
+      assertEquals(1000, waterMark.high());
+   }
+
+   private static void assertInvalidWaterMark(BridgeServerConfig config, String values) {
+      try {
+         new BridgeConfigModule(null).provideTcpChannelOptions(config);
+         fail("Expected the water marks to be refused");
+      } catch (IllegalArgumentException e) {
+         assertTrue(e.getMessage(), e.getMessage().contains("web.socket.write.buffer.low.bytes"));
+         assertTrue(e.getMessage(), e.getMessage().contains("web.socket.write.buffer.high.bytes"));
+         assertTrue(e.getMessage(), e.getMessage().contains(values));
+      }
    }
 }
