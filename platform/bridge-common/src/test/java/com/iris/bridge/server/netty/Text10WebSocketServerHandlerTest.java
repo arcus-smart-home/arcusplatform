@@ -21,6 +21,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -41,6 +42,7 @@ import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionFactory;
 import com.iris.bridge.server.session.SessionRegistry;
 
+import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
@@ -151,6 +153,19 @@ public class Text10WebSocketServerHandlerTest {
 
       assertTrue(received.isEmpty());
       assertClosedMessageTooBig();
+   }
+
+   @Test
+   public void testCharacterSplitBetweenFragmentsIsDecodedWhole() {
+      // the euro sign is 3 bytes, the first fragment ends after 2 of them
+      String text = "{\"price\":\"5\u20ac\"}";
+      byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+      int split = text.indexOf('\u20ac') + 2;
+      channel.writeInbound(new TextWebSocketFrame(false, 0, Unpooled.copiedBuffer(bytes, 0, split)));
+      channel.writeInbound(new ContinuationWebSocketFrame(true, 0, Unpooled.copiedBuffer(bytes, split, bytes.length - split)));
+
+      assertEquals(Collections.singletonList(text), received);
+      assertTrue(channel.isOpen());
    }
 
    @Test
