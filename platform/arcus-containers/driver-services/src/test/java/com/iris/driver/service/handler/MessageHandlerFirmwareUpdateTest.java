@@ -29,11 +29,13 @@ import org.junit.Test;
 import com.codahale.metrics.Counter;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.Futures;
+import com.google.gson.JsonObject;
 import com.iris.device.attributes.AttributeMap;
 import com.iris.driver.DeviceDriver;
 import com.iris.driver.DeviceDriverContext;
 import com.iris.driver.service.executor.DriverExecutor;
 import com.iris.driver.service.executor.DriverExecutorRegistry;
+import com.iris.io.json.JSON;
 import com.iris.messages.ErrorEvent;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
@@ -191,6 +193,32 @@ public class MessageHandlerFirmwareUpdateTest {
          assertTrue(type, response instanceof ErrorEvent);
          assertEquals(type, Errors.CODE_UNSUPPORTED_TYPE, ((ErrorEvent) response).getCode());
       }
+   }
+
+   // as it arrives off the bus, with the type field outside the payload replaced
+   private static PlatformMessage received(PlatformMessage message, String envelopeType) {
+      JsonObject json = JSON.fromJson(JSON.toJson(message), JsonObject.class);
+      assertEquals(message.getMessageType(), json.get("type").getAsString());
+      json.addProperty("type", envelopeType);
+      return JSON.fromJson(JSON.toJson(json), PlatformMessage.class);
+   }
+
+   // The handler checks the message's type and the driver dispatches on the payload's. A message
+   // read off the bus takes its type from the payload, whatever the field beside it says, so the
+   // two can't differ and there is nothing for the handler to compare.
+   @Test
+   public void testMessageTypeIsThePayloadsWhateverTheEnvelopeSays() throws Exception {
+      PlatformMessage update = received(request(firmwareUpdate(), Address.hubService("ABC-1234", "hub")), DeviceOtaCapability.FirmwareUpdateCancelRequest.NAME);
+      PlatformMessage cancel = received(request(DeviceOtaCapability.FirmwareUpdateCancelRequest.instance(), Address.hubService("ABC-1234", "hub")), DeviceOtaCapability.FirmwareUpdateRequest.NAME);
+      assertEquals(DeviceOtaCapability.FirmwareUpdateRequest.NAME, update.getMessageType());
+      assertEquals(update.getMessageType(), update.getValue().getMessageType());
+      assertEquals(DeviceOtaCapability.FirmwareUpdateCancelRequest.NAME, cancel.getMessageType());
+      assertEquals(cancel.getMessageType(), cancel.getValue().getMessageType());
+      EasyMock.expect(executor.fire(cancel)).andReturn(Futures.immediateFuture(null));
+      replay();
+
+      assertRefused(update);
+      assertNull(handler.handleMessage(cancel));
    }
 
    @Test
