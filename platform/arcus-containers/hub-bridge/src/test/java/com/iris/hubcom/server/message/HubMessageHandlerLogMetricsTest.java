@@ -31,6 +31,7 @@ import com.google.gson.JsonObject;
 import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.bus.ProtocolBusService;
 import com.iris.bridge.hub.HubLogger;
+import com.iris.bridge.server.client.Client;
 import com.iris.bridge.server.session.ClientToken;
 import com.iris.core.messaging.kafka.KafkaOpsConfig;
 import com.iris.hubcom.authz.HubMessageFilter;
@@ -90,16 +91,42 @@ public class HubMessageHandlerLogMetricsTest {
    }
 
    @Test
-   public void testLogBeforeAuthorizationIsDropped() {
+   public void testLogFromUnauthenticatedHubIsDropped() {
       HubMessage log = HubMessage.createLog("[{\"msg\":\"hello\"}]".getBytes(StandardCharsets.UTF_8));
       EasyMock.replay(hubLogger);
 
-      send(session(State.CONNECTED), log);
-      send(session(State.PENDING_REG_ACK), log);
-      send(session(State.REGISTERED), log);
+      send(session(State.CONNECTED, false), log);
+      send(session(State.PENDING_REG_ACK, false), log);
+      send(session(State.REGISTERED, false), log);
 
       // the strict mock fails on any call
       EasyMock.verify(hubLogger);
+   }
+
+   @Test
+   public void testLogFromAuthenticatedHubIsForwardedBeforeAuthorization() {
+      // a hub refused for its firmware, or not registered yet, stays in these states
+      HubMessage log = HubMessage.createLog("[{\"msg\":\"hello\"}]".getBytes(StandardCharsets.UTF_8));
+      hubLogger.log(EasyMock.anyObject(HubMessage.class), EasyMock.eq(placeId), EasyMock.eq(HUB_ID));
+      EasyMock.expectLastCall().times(3);
+      EasyMock.replay(hubLogger);
+
+      send(session(State.CONNECTED, true), log);
+      send(session(State.PENDING_REG_ACK, true), log);
+      send(session(State.REGISTERED, true), log);
+
+      EasyMock.verify(hubLogger);
+   }
+
+   @Test
+   public void testMetricsFromAuthenticatedHubAreDroppedBeforeAuthorization() {
+      EasyMock.replay(hubLogger);
+
+      send(session(State.CONNECTED, true), knownMetrics());
+      send(session(State.PENDING_REG_ACK, true), knownMetrics());
+      send(session(State.REGISTERED, true), knownMetrics());
+
+      assertEquals(0, handler.getAggregatedMetricCount());
    }
 
    @Test
@@ -183,13 +210,20 @@ public class HubMessageHandlerLogMetricsTest {
    }
 
    private HubSession session(State state) {
+      return session(state, false);
+   }
+
+   private HubSession session(State state, boolean authenticated) {
+      Client client = EasyMock.createNiceMock(Client.class);
+      EasyMock.expect(client.isAuthenticated()).andReturn(authenticated).anyTimes();
       ClientToken token = EasyMock.createNiceMock(ClientToken.class);
       EasyMock.expect(token.getRepresentation()).andReturn(HUB_ID).anyTimes();
       HubSession session = EasyMock.createNiceMock(HubSession.class);
       EasyMock.expect(session.getState()).andReturn(state).anyTimes();
       EasyMock.expect(session.getActivePlace()).andReturn(placeId).anyTimes();
       EasyMock.expect(session.getClientToken()).andReturn(token).anyTimes();
-      EasyMock.replay(token, session);
+      EasyMock.expect(session.getClient()).andReturn(client).anyTimes();
+      EasyMock.replay(client, token, session);
       return session;
    }
 
