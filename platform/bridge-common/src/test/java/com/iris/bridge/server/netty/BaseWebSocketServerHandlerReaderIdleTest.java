@@ -101,6 +101,35 @@ public class BaseWebSocketServerHandlerReaderIdleTest {
       assertTrue(channel.isOpen());
    }
 
+   @Test
+   public void testReadIdleClosesWhileReadsArePausedWithNoUnwritableTimeout() {
+      BridgeServerConfig config = new BridgeServerConfig();
+      config.setCloseOnReadIdle(true);
+      config.setUnwritableTimeout(0);
+      start(config);
+      channel.config().setAutoRead(false);
+
+      channel.pipeline().fireUserEventTriggered(IdleStateEvent.READER_IDLE_STATE_EVENT);
+
+      assertFalse(channel.isOpen());
+   }
+
+   @Test
+   public void testReadIdleStartsPongTimeoutWhileReadsArePausedWithNoUnwritableTimeout() {
+      BridgeServerConfig config = new BridgeServerConfig();
+      config.setWebSocketPongTimeout(30);
+      config.setUnwritableTimeout(0);
+      start(config);
+      channel.config().setAutoRead(false);
+
+      channel.pipeline().fireUserEventTriggered(IdleStateEvent.READER_IDLE_STATE_EVENT);
+
+      PingWebSocketFrame ping = channel.readOutbound();
+      assertNotNull(ping);
+      ping.release();
+      assertNotNull(PingPong.get(channel).getTimeOfOldestPing());
+   }
+
    private void start(BridgeServerConfig config) {
       SessionFactory sessionFactory = EasyMock.createNiceMock(SessionFactory.class);
       SessionRegistry sessionRegistry = EasyMock.createNiceMock(SessionRegistry.class);
