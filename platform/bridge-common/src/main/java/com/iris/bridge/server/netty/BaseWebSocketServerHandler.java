@@ -149,10 +149,12 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
          if (event.state() == IdleState.READER_IDLE) {
             logger.trace("Reader Idle");
 
-            if(!ctx.channel().config().isAutoRead()) {
+            if(!ctx.channel().config().isAutoRead() && serverConfig.getUnwritableTimeout() > 0) {
                // Reads are paused while the connection can't take more writes, so
                // nothing was read on purpose. OutboundBackPressureHandler closes
-               // the connection if that goes on for too long.
+               // the connection if that goes on for too long. With that timeout
+               // turned off nothing else would close a peer that has gone away,
+               // so the checks below still apply.
                super.userEventTriggered(ctx, evt);
                return;
             }
