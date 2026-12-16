@@ -92,8 +92,15 @@ public class HubPlatformBusListener implements PlatformBusListener {
          HubSession hubSession = (HubSession) session;
          // registering the hub at a place (AbstractRegisterHubHandler): its answer authorizes it, and
          // the filter only lets through an answer to a registration that was sent. An authorized hub,
-         // or one that has answered already, is left as it is.
-         if (isRegistration(msg) && hubSession.startRegistration()) {
+         // or one that has answered already, is left as it is. So is one whose connect was refused
+         // (below the minimum firmware, say): none of them is sent the registration, since the agent
+         // would store the account from it while its answer is dropped, and then report that account
+         // on its next connect instead of being sent the registration again.
+         if (isRegistration(msg)) {
+            if (!hubSession.startRegistration()) {
+               logger.info("Not forwarding a registration to hub [{}]: its session is in state [{}], unauthorized reason [{}]", hubSession.getHubId(), hubSession.getState(), hubSession.getUnauthReason());
+               return;
+            }
             hubSession.setUnauthReason(UnauthorizedReason.REGISTERING);
          }
 

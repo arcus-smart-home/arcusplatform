@@ -274,6 +274,36 @@ public class HubPlatformBusListenerTest {
       assertFalse(filter.acceptFromHub(session, registrationAnswer()));
    }
 
+   @Test
+   public void doesNotForwardARegistrationToAHubWhoseConnectWasRefused() {
+      // e.g. a hub below the minimum firmware: its answer would be dropped, so it must not be left
+      // holding an account it was never authorized for
+      replay(registry);
+      unregistered();
+      session.setUnauthReason(UnauthorizedReason.BELOW_MIN_FW);
+      assertTrue(session.markRefused());
+
+      listener.onMessage(session.getClientToken(), registration(HUB_SERVICE));
+
+      assertNull("nothing written", channel.readOutbound());
+      assertEquals(State.CONNECTED, session.getState());
+      assertEquals(UnauthorizedReason.BELOW_MIN_FW, session.getUnauthReason());
+      assertFalse(filter.acceptFromHub(session, registrationAnswer()));
+      assertTrue(channel.isOpen());
+   }
+
+   @Test
+   public void doesNotForwardARegistrationToAnAuthorizedHub() {
+      // the agent ignores a registration once it has an account
+      replay(registry);
+
+      listener.onMessage(session.getClientToken(), registration(HUB_SERVICE));
+
+      assertNull("nothing written", channel.readOutbound());
+      assertEquals(State.AUTHORIZED, session.getState());
+      assertEquals(placeId.toString(), session.getActivePlace());
+   }
+
    // a connected hub that isn't registered, waiting for the account owner to register it
    private void unregistered() {
       session.setActivePlace(null);
