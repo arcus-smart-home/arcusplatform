@@ -15,6 +15,8 @@
  */
 package com.iris.bridge.server.netty;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 import com.iris.bridge.metrics.BridgeMetrics;
@@ -30,6 +32,7 @@ import com.iris.bridge.server.session.SessionListener;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.util.MdcContext.MdcContextReference;
 
+import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.ContinuationWebSocketFrame;
@@ -47,7 +50,9 @@ public class Text10WebSocketServerHandler extends BaseWebSocketServerHandler {
    private static final Logger logger = LoggerFactory.getLogger(Text10WebSocketServerHandler.class);
    private static final Logger comlog = LoggerFactory.getLogger("COMLOG");
 
-   private StringBuilder jsonBuffer = null;
+   // Kept as bytes until the message is whole: a fragment can end part way
+   // through a character, so fragments can't be decoded one at a time.
+   private ByteArrayOutputStream jsonBuffer = null;
    private long jsonBytes = 0;
    private boolean messageTooBig = false;
    protected final DeviceMessageHandler<String> deviceMessageHandler;
@@ -96,8 +101,8 @@ public class Text10WebSocketServerHandler extends BaseWebSocketServerHandler {
             closeMessageTooBig(ctx);
             return;
          }
-         jsonBuffer = new StringBuilder();
-         jsonBuffer.append(((TextWebSocketFrame)frame).text());
+         jsonBuffer = new ByteArrayOutputStream(frame.content().readableBytes());
+         appendFragment(frame);
       } else if (frame instanceof ContinuationWebSocketFrame) {
          metrics.incFramesReceivedCounter();
          if (jsonBuffer != null) {
@@ -105,7 +110,7 @@ public class Text10WebSocketServerHandler extends BaseWebSocketServerHandler {
                closeMessageTooBig(ctx);
                return;
             }
-            jsonBuffer.append(((ContinuationWebSocketFrame)frame).text());
+            appendFragment(frame);
          } else {
             comlog.warn("Continuation frame received without initial frame.");
          }
@@ -116,7 +121,7 @@ public class Text10WebSocketServerHandler extends BaseWebSocketServerHandler {
 
       // Check if Text or Continuation Frame is final fragment and handle if needed.
       if (jsonBuffer != null && frame.isFinalFragment()) {
-         String json = jsonBuffer.toString();
+         String json = new String(jsonBuffer.toByteArray(), StandardCharsets.UTF_8);
          releasePartialMessage();
          handleMessageCompleted(ctx, json);
       }
@@ -141,6 +146,11 @@ public class Text10WebSocketServerHandler extends BaseWebSocketServerHandler {
    private boolean isMessageTooBig(WebSocketFrame frame) {
       jsonBytes += frame.content().readableBytes();
       return jsonBytes > serverConfig.getMaxFrameSize();
+   }
+
+   private void appendFragment(WebSocketFrame frame) {
+      byte[] bytes = ByteBufUtil.getBytes(frame.content());
+      jsonBuffer.write(bytes, 0, bytes.length);
    }
 
    private void closeMessageTooBig(ChannelHandlerContext ctx) {
