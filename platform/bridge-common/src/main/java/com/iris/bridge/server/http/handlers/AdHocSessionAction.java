@@ -32,7 +32,7 @@ import com.iris.bridge.server.http.annotation.HttpPost;
 import com.iris.bridge.server.http.handlers.SessionActionHelper.Action;
 import com.iris.bridge.server.http.impl.HttpRequestParameters;
 import com.iris.bridge.server.http.impl.HttpResource;
-import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.bridge.server.http.health.SessionPagesAuth;
 import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
 import com.iris.netty.server.session.IrisNettyClientClientToken;
@@ -46,8 +46,8 @@ public class AdHocSessionAction extends HttpResource {
 	private static final String redirectUri = "/sessions";
 	
 	@Inject
-	public AdHocSessionAction(SessionRegistry registry, ClientFactory factory, AlwaysAllow alwaysAllow, BridgeMetrics metrics) {
-      super(alwaysAllow, new HttpSender(AdHocSessionAction.class, metrics));
+	public AdHocSessionAction(SessionRegistry registry, ClientFactory factory, SessionPagesAuth auth, BridgeMetrics metrics) {
+      super(auth, new HttpSender(AdHocSessionAction.class, metrics));
       this.registry = registry;
       this.factory = factory;
 	}
