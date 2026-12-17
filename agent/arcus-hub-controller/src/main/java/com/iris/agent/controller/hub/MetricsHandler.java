@@ -235,18 +235,20 @@ enum MetricsHandler implements PortHandler {
       //////////////////////////////////////////////////////////////////////////
       // Register the system level aggregated metrics
       //////////////////////////////////////////////////////////////////////////
+      // The hub bridge only takes the names listed in IrisHubMetrics, each under
+      // its own period, so a new one goes in that list too.
       
-      MetricsService.registerAggregatedMetricFast("hub.system.mem.free", sysMemoryFree);
-      MetricsService.registerAggregatedMetricFast("hub.system.load.15min", sysLoadAverage15Min);
-      MetricsService.registerAggregatedMetricFast("hub.system.cpu.user", sysCpuUserAgg);
-      MetricsService.registerAggregatedMetricFast("hub.system.cpu.system", sysCpuSystemAgg);
-      MetricsService.registerAggregatedMetricFast("hub.system.cpu.iowait", sysCpuIoWaitAgg);
-      MetricsService.registerAggregatedMetricFast("hub.system.cpu.idle", sysCpuIdleAgg);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_MEM_FREE, sysMemoryFree);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_LOAD_15MIN, sysLoadAverage15Min);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_CPU_USER, sysCpuUserAgg);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_CPU_SYSTEM, sysCpuSystemAgg);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_CPU_IOWAIT, sysCpuIoWaitAgg);
+      MetricsService.registerAggregatedMetricFast(IrisHubMetrics.HUB_METRIC_CPU_IDLE, sysCpuIdleAgg);
 
-      MetricsService.registerAggregatedMetricMedium("hub.system.net.pri.inerr", sysPrimaryNetworkInErr);
-      MetricsService.registerAggregatedMetricMedium("hub.system.net.pri.outerr", sysPrimaryNetworkOutErr);
+      MetricsService.registerAggregatedMetricMedium(IrisHubMetrics.HUB_METRIC_NET_PRI_INERR, sysPrimaryNetworkInErr);
+      MetricsService.registerAggregatedMetricMedium(IrisHubMetrics.HUB_METRIC_NET_PRI_OUTERR, sysPrimaryNetworkOutErr);
 
-      MetricsService.registerAggregatedMetricSlow("hub.system.disk.data.free", sysDataDiskFree);
+      MetricsService.registerAggregatedMetricSlow(IrisHubMetrics.HUB_METRIC_DISK_DATA_FREE, sysDataDiskFree);
 
       this.aggMetricReporter = new AggregatedMetricsReporter();
    }

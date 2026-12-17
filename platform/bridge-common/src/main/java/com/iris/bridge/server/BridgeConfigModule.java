@@ -39,6 +39,7 @@ import com.iris.bridge.server.traffic.DefaultTrafficProvider;
 import com.iris.bridge.server.traffic.TrafficHandler;
 
 import io.netty.channel.ChannelOption;
+import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.EventLoopGroup;
 
 public class BridgeConfigModule extends AbstractIrisModule {
@@ -61,8 +62,18 @@ public class BridgeConfigModule extends AbstractIrisModule {
       return ImmutableMap.of(
          ChannelOption.TCP_NODELAY, true,
          ChannelOption.AUTO_CLOSE, true,
-         ChannelOption.SO_KEEPALIVE, serverConfig.isSoKeepAlive()
+         ChannelOption.SO_KEEPALIVE, serverConfig.isSoKeepAlive(),
+         ChannelOption.WRITE_BUFFER_WATER_MARK, writeBufferWaterMark(serverConfig)
       );
+   }
+
+   private static WriteBufferWaterMark writeBufferWaterMark(BridgeServerConfig serverConfig) {
+      int low = serverConfig.getWriteBufferLowWaterMark();
+      int high = serverConfig.getWriteBufferHighWaterMark();
+      if (low < 0 || high < low) {
+         throw new IllegalArgumentException("web.socket.write.buffer.low.bytes must be 0 or more and web.socket.write.buffer.high.bytes must not be below it, invalid values: [low=" + low + ", high=" + high + "]");
+      }
+      return new WriteBufferWaterMark(low, high);
    }
 
    @Provides @Named("tcpParentChannelOptions")

@@ -139,6 +139,28 @@ public class BridgeServerConfig {
 
    @Inject(optional=true) @Named("web.socket.read.idle.close")
    private boolean closeOnReadIdle = false;
+
+   // A connection is unwritable while more than the high mark is waiting to be
+   // sent, until that drains to the low mark. These are Netty's own defaults.
+   @Inject(optional=true) @Named("web.socket.write.buffer.low.bytes")
+   private int writeBufferLowWaterMark = 32 * 1024;
+
+   @Inject(optional=true) @Named("web.socket.write.buffer.high.bytes")
+   private int writeBufferHighWaterMark = 64 * 1024;
+
+   // Close a connection with more than this waiting to be sent, 0 for no limit.
+   // No message off the bus is over about 1 MiB, so this is several of the largest.
+   @Inject(optional=true) @Named("web.socket.write.pending.max.bytes")
+   private long maxPendingWriteBytes = 8L * 1024 * 1024;
+
+   // Seconds a connection may stay unwritable without a break before it is
+   // closed, 0 for no limit.
+   @Inject(optional=true) @Named("web.socket.unwritable.timeout")
+   private int unwritableTimeout = 120;
+
+   // Stop reading from a connection while it is unwritable.
+   @Inject(optional=true) @Named("web.socket.unwritable.pause.reads")
+   private boolean pauseReadsWhenUnwritable = true;
    
    @Inject(optional=true) @Named("allow.forwardedfor")
    private boolean allowForwardedFor = false;
@@ -406,6 +428,46 @@ public class BridgeServerConfig {
 
    public void setMaxFrameSize(int maxFrameSize) {
       this.maxFrameSize = maxFrameSize;
+   }
+
+   public int getWriteBufferLowWaterMark() {
+      return writeBufferLowWaterMark;
+   }
+
+   public void setWriteBufferLowWaterMark(int writeBufferLowWaterMark) {
+      this.writeBufferLowWaterMark = writeBufferLowWaterMark;
+   }
+
+   public int getWriteBufferHighWaterMark() {
+      return writeBufferHighWaterMark;
+   }
+
+   public void setWriteBufferHighWaterMark(int writeBufferHighWaterMark) {
+      this.writeBufferHighWaterMark = writeBufferHighWaterMark;
+   }
+
+   public long getMaxPendingWriteBytes() {
+      return maxPendingWriteBytes;
+   }
+
+   public void setMaxPendingWriteBytes(long maxPendingWriteBytes) {
+      this.maxPendingWriteBytes = maxPendingWriteBytes;
+   }
+
+   public int getUnwritableTimeout() {
+      return unwritableTimeout;
+   }
+
+   public void setUnwritableTimeout(int unwritableTimeout) {
+      this.unwritableTimeout = unwritableTimeout;
+   }
+
+   public boolean isPauseReadsWhenUnwritable() {
+      return pauseReadsWhenUnwritable;
+   }
+
+   public void setPauseReadsWhenUnwritable(boolean pauseReadsWhenUnwritable) {
+      this.pauseReadsWhenUnwritable = pauseReadsWhenUnwritable;
    }
 
    public boolean isCloseOnReadIdle() {
