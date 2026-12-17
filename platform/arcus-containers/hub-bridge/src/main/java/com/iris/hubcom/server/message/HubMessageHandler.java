@@ -47,6 +47,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.inject.Inject;
+import com.google.inject.name.Named;
 import com.google.inject.Singleton;
 import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.bus.ProtocolBusService;
@@ -90,9 +91,15 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
    private static final int MAX_LOGGED_METRIC_NAME = 64;
 
    private static final IrisMetricSet METRICS = IrisMetrics.metrics("bridge.hub.message");
+   private static final Counter DISABLED_LOG_DROPPED = METRICS.counter("disabled.log.dropped");
    private static final Counter UNAUTHORIZED_LOG_DROPPED = METRICS.counter("unauthorized.log.dropped");
    private static final Counter UNAUTHORIZED_METRICS_DROPPED = METRICS.counter("unauthorized.metrics.dropped");
    private static final Counter UNKNOWN_METRIC_DROPPED = METRICS.counter("unknown.metric.dropped");
+
+   public static final String NAME_LOGS_ENABLED = "hub.bridge.logs.enabled";
+
+   @Inject(optional = true) @Named(NAME_LOGS_ENABLED)
+   private boolean logsEnabled = false;
 
    private final HubLogger hubLogger;
    private final KafkaProducer<Void, JsonObject> irisMetricsSender;
@@ -186,10 +193,12 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
          break;
 
       case LOG:
-         // A hub that is held back, for its firmware or because it isn't registered
-         // yet, still has to be diagnosed, so logs need only a hub that has proved
-         // who it is.
-         if(isAuthorized(session) || isAuthenticated(session)) {
+         // Off unless the deployment asks for hub logs. When on, a hub that is held
+         // back, for its firmware or because it isn't registered yet, still has to be
+         // diagnosed, so logs need only a hub that has proved who it is.
+         if(!logsEnabled) {
+            DISABLED_LOG_DROPPED.inc();
+         } else if(isAuthorized(session) || isAuthenticated(session)) {
             hubLogger.log(msgObj, session.getActivePlace(), session.getClientToken().getRepresentation());
          } else {
             UNAUTHORIZED_LOG_DROPPED.inc();
@@ -212,6 +221,14 @@ public class HubMessageHandler implements Closeable, DeviceMessageHandler<ByteBu
       }
 
       return null;
+   }
+
+   public boolean isLogsEnabled() {
+      return logsEnabled;
+   }
+
+   public void setLogsEnabled(boolean logsEnabled) {
+      this.logsEnabled = logsEnabled;
    }
 
    private static boolean isAuthorized(Session session) {

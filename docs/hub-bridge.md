@@ -280,10 +280,10 @@ The `authorized()` method on `DirectMessageHandler`:
 |------|----------|
 | `PLATFORM` | Deserialize, filter, timestamp → platform bus |
 | `PROTOCOL` | Filter (hub authorized, source belongs to the hub) → protocol bus |
-| `LOG` | Authenticated hubs only. Route to hub logger with place ID |
+| `LOG` | Dropped unless `hub.bridge.logs.enabled` is set. Then authenticated hubs only: tagged with hub and place ID → Kafka `irisLog` topic |
 | `METRICS` | `AUTHORIZED` hubs only. Tagged → Kafka metrics topic; Aggregated → HdrHistogram collection |
 
-`LOG` and `METRICS` don't go through `HubMessageFilter`; `HubMessageHandler` checks them itself. `METRICS` are dropped until the session is `AUTHORIZED`. `LOG` is taken from any hub that authenticated with its certificate, whatever the session state: a hub sends logs as soon as its socket is up, and the logs of a hub that is unregistered or held below the minimum firmware are the ones needed to see why. Drops are counted in `bridge.hub.message.unauthorized.log.dropped` and `.unauthorized.metrics.dropped`.
+`LOG` and `METRICS` don't go through `HubMessageFilter`; `HubMessageHandler` checks them itself. `METRICS` are dropped until the session is `AUTHORIZED`. `LOG` is dropped unless `hub.bridge.logs.enabled` is `true` (the default is `false`: nothing in the platform reads the `irisLog` topic, so the lines are only useful to someone tailing it, for example with `eye-kat`). When it is on, `LOG` is taken from any hub that authenticated with its certificate, whatever the session state: a hub sends logs as soon as its socket is up, and the logs of a hub that is unregistered or held below the minimum firmware are the ones needed to see why. Drops are counted in `bridge.hub.message.disabled.log.dropped`, `.unauthorized.log.dropped` and `.unauthorized.metrics.dropped`.
 
 Aggregated metrics are kept in one histogram per name for all hubs, so only the names in `IrisHubMetrics.HUB_METRIC_*_NAMES` are taken, each under its own reporting period. Any other name is counted in `bridge.hub.message.unknown.metric.dropped` and logged at most once a minute. The agent registers its aggregated metrics under the name constants in the same class, and a new one has to be added to the list for its period too.
 
@@ -411,6 +411,7 @@ When a hub becomes authorized, `HubConnectionSessionListener.onAuthorized()`:
 | `hub.heartbeat.partitionsPerHeartbeat` | `4` | Partitions per heartbeat cycle |
 | `hub.bridge.admin.addresses` | `SERV:hub:` | Admin address whitelist |
 | `hub.bridge.admin.only.messages` | (see above) | Admin-only message types |
+| `hub.bridge.logs.enabled` | `false` | Publish hub agent log lines to the `irisLog` topic |
 
 ---
 
