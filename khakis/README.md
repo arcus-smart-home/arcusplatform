@@ -45,7 +45,7 @@ There are several environment variables that control container configuration:
 * `KAFKA_CPUSHARES` (default: 4) - CPU shares for Kafka
 * `KAFKA_MEMORY` (default: 768m) - Memory limit for Kafka
 * `CASSANDRA_CPUSHARES` (default: 4) - CPU shares for Cassandra
-* `CASSANDRA_MEMORY` (default: 768m) - Memory limit for Cassandra
+* `CASSANDRA_MEMORY` (default: 1536m) - Memory limit for Cassandra. Cassandra needs about 870 MB once the schemas are installed, so 768m gets it killed
 * `EYERIS_PLATFORM_DIRECT_PORTS` (default: 1) - Maps container ports to the same host ports
 * `EYERIS_DEVELOPER_MODE` (default: true) - Runs Cassandra in single-node mode
 
@@ -67,10 +67,12 @@ To stop a specific container:
 ./khakis/bin/connect.sh <container-name> [command]
 ```
 
-If a command is not given then the script will start a bash shell by default. For example:
+If a command is not given then the script will start a bash shell by default.
+
+For a CQL shell, give `cqlsh` the container's address, since Cassandra doesn't listen on localhost:
 
 ```
-./khakis/bin/connect.sh eyeris-cassandra cqlsh
+docker exec -it eyeris-cassandra sh -c 'cqlsh $HOSTNAME'
 ```
 
 ## Versioning, Tagging, and Pushing

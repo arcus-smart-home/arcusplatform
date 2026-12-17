@@ -1,6 +1,6 @@
 # Build System
 
-The Arcus platform uses Gradle 8.12 with a multi-project build spanning about 70 subprojects. Gradle runs on Java 11, 17, or 21; platform modules target the JDK running Gradle, while `common` and `agent` modules target Java 11, the JDK the hub runs. Docker images are built via Gradle tasks wrapping shell scripts.
+The Arcus platform uses Gradle 8.14.9 with a multi-project build spanning about 70 subprojects. Gradle runs on Java 11, 17, or 21; platform modules target the JDK running Gradle, while `common` and `agent` modules target Java 11, the JDK the hub runs. Docker images are built via Gradle tasks wrapping shell scripts.
 
 ---
 

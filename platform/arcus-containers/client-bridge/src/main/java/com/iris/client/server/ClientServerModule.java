@@ -93,11 +93,9 @@ import com.iris.client.server.rest.ListSameCountiesRESTHandler;
 import com.iris.client.server.rest.ListSameStatesRESTHandler;
 import com.iris.client.server.rest.ListTimezonesRESTHandler;
 import com.iris.client.server.rest.LoadLocalizedStringsRESTHandler;
-import com.iris.client.server.rest.LockDeviceRESTHandler;
 import com.iris.client.server.rest.RequestEmailVerificatonRESTHandler;
 import com.iris.client.server.rest.ResetPasswordRESTHandler;
 import com.iris.client.server.rest.SendPasswordResetRESTHandler;
-import com.iris.client.server.rest.SessionLogRESTHandler;
 import com.iris.client.server.rest.VerifyEmailRESTHandler;
 import com.iris.client.server.rest.VerifyPinRESTHandler;
 import com.iris.client.server.rest.passkey.PasskeyDeleteRESTHandler;
@@ -296,11 +294,9 @@ public class ClientServerModule extends AbstractIrisModule {
       bindHandler(rhBindings, ResetPasswordRESTHandler.class);
       bindHandler(rhBindings, SendPasswordResetRESTHandler.class);
       bindHandler(rhBindings, SessionLogout.class);
-      bindHandler(rhBindings, SessionLogRESTHandler.class);
       bindHandler(rhBindings, ListTimezonesRESTHandler.class);
       bindHandler(rhBindings, AcceptInvitationCreateLoginRESTHandler.class);
       bindHandler(rhBindings, GetInvitationRESTHandler.class);
-      bindHandler(rhBindings, LockDeviceRESTHandler.class);
       bindHandler(rhBindings, RequestEmailVerificatonRESTHandler.class);
       bindHandler(rhBindings, VerifyEmailRESTHandler.class);
 

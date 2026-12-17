@@ -143,6 +143,34 @@ public class TestCallTreeExecutorImpl extends IrisMockTestCase {
       }
    }
 
+   @Test
+   public void testStopAllSequentialForIncident() throws Exception {
+      List<CallTreeEntry> callTree = ImmutableList.of(
+            createCallTreeEntry(UUID.randomUUID(), true),
+            createCallTreeEntry(UUID.randomUUID(), true)
+      );
+      Address otherIncident = Address.platformService(UUID.randomUUID(), "incident");
+      executor.startSequential(createContext(INCIDENT_ADDRESS, "alarm.panic.triggered.rule", callTree));
+      executor.startSequential(createContext(INCIDENT_ADDRESS, "alarm.security.triggered", callTree));
+      executor.startSequential(createContext(otherIncident, "alarm.panic.triggered", callTree));
+      for(int i = 0; i < 3; i++) {
+         assertNotification(bus.take());
+      }
+
+      executor.stopSequential(INCIDENT_ADDRESS);
+
+      // only the other incident's call tree carries on
+      PlatformMessage next = bus.take();
+      assertNotification(next);
+      assertEquals("alarm.panic.triggered", NotificationCapability.NotifyRequest.getMsgKey(next.getValue()));
+      try {
+         bus.take();
+         fail("no subsequent messages should be present");
+      } catch(TimeoutException te) {
+         // expected
+      }
+   }
+
    private void assertCallTree(List<CallTreeEntry> callTree) throws Exception {
       int enabledCount = (int) callTree.stream().filter(CallTreeEntry::getEnabled).count();
       for(int i = 0; i < enabledCount; i++) {
@@ -165,10 +193,14 @@ public class TestCallTreeExecutorImpl extends IrisMockTestCase {
    }
 
    private CallTreeContext createContext(List<CallTreeEntry> callTree) {
+      return createContext(INCIDENT_ADDRESS, MSG_KEY, callTree);
+   }
+
+   private CallTreeContext createContext(Address incidentAddress, String msgKey, List<CallTreeEntry> callTree) {
       return CallTreeContext.builder()
             .withPlaceId(PLACE_ID)
-            .withIncidentAddress(INCIDENT_ADDRESS)
-            .withMsgKey(MSG_KEY)
+            .withIncidentAddress(incidentAddress)
+            .withMsgKey(msgKey)
             .withPriority(NotificationCapability.NotifyRequest.PRIORITY_CRITICAL)
             .addCallTreeEntries(callTree)
             .withSequentialDelaySecs(DELAY_SECS)

@@ -157,6 +157,11 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    public void removeGrantsForEntity(UUID entityId) {
       try(Context ctxt = removeGrantsForEntityTimer.time()) {
          List<AuthorizationGrant> grants = findForEntity(entityId);
+         if(grants.isEmpty()) {
+            // driver 4 renders an empty IN as "IN" with no list, which Cassandra rejects
+            session.execute(removeForEntity.bind(entityId));
+            return;
+         }
          Statement<?> statement = deleteFrom("authorization_grant_by_place")
                .whereColumn("placeId").in(grants.stream().map(g -> literal(g.getPlaceId())).collect(Collectors.toList()))
                .whereColumn("entityId").isEqualTo(literal(entityId))
@@ -172,6 +177,11 @@ public class AuthorizationGrantDAOImpl implements AuthorizationGrantDAO {
    public void removeForPlace(UUID placeId) {
       try(Context ctxt = removeForPlaceTimer.time()) {
          List<AuthorizationGrant> grants = findForPlace(placeId);
+         if(grants.isEmpty()) {
+            // driver 4 renders an empty IN as "IN" with no list, which Cassandra rejects
+            session.execute(removeForPlace.bind(placeId));
+            return;
+         }
          Statement<?> statement = deleteFrom(AUTHORIZATION_GRANT_TABLE)
                .whereColumn(Cols.ENTITY_ID).in(grants.stream().map(g -> literal(g.getEntityId())).collect(Collectors.toList()))
                .whereColumn(Cols.PLACE_ID).isEqualTo(literal(placeId))

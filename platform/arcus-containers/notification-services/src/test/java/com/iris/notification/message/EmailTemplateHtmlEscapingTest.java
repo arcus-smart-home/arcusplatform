@@ -28,6 +28,7 @@ import org.junit.Test;
 import com.iris.core.dao.DeviceDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
+import com.iris.core.notification.Notifications;
 import com.iris.core.template.HandlebarsTemplateService;
 import com.iris.messages.model.BaseEntity;
 import com.iris.messages.model.Person;
@@ -175,6 +176,29 @@ public class EmailTemplateHtmlEscapingTest extends IrisTestCase {
             "products in Jo & Sam's home.",
             "aspects of Jo & Sam's smart",
             "please contact " + APOSTROPHE + " " + LINK + "."
+      );
+   }
+
+   @Test
+   public void apiKeyLabelAndPlaceNameAreEscapedInHtmlBody() {
+      Map<String, String> parts = render(
+            Notifications.ApiKeyCreated.KEY,
+            entities(place(APOSTROPHE), person("Alex", "Sample"), null),
+            Notifications.ApiKeyCreated.PARAM_LABEL, LINK,
+            Notifications.ApiKeyCreated.PARAM_CREATED, "January 15, 2026 at 2:30 PM CST"
+      );
+
+      assertEquals("An API Key Was Created For Your Arcus Account", parts.get(EmailSections.SUBJECT));
+      String html = parts.get(EmailSections.HTML_BODY);
+      assertEscaped(html, LINK, LINK_ESCAPED);
+      assertEscaped(html, APOSTROPHE, APOSTROPHE_ESCAPED);
+      assertTrue(html, html.contains("on January 15, 2026 at 2:30 PM CST."));
+      assertTrue(html, html.contains("Hi Alex,"));
+      assertPlainText(
+            parts,
+            "Hi Alex,",
+            "An API key named \"" + LINK + "\" was created for " + APOSTROPHE + " on January 15, 2026 at 2:30 PM CST.",
+            "Changing your password does not revoke the key."
       );
    }
 

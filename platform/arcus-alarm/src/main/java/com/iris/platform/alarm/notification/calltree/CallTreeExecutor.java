@@ -80,6 +80,21 @@ public class CallTreeExecutor {
       }
    }
 
+   /**
+    * Stops every sequential call tree running for the incident, whatever message it is sending.
+    */
+   public void stopSequential(Address incidentAddress) {
+      for(SequentialCallTaskKey key: sequentialTasks.keySet()) {
+         if(key.incidentAddress != null && key.incidentAddress.equals(incidentAddress)) {
+            SequentialCallTask task = sequentialTasks.remove(key);
+            if(task != null) {
+               logger.debug("{}: stopping sequential call tree", key);
+               task.cancel();
+            }
+         }
+      }
+   }
+
    public void notifyParallel(CallTreeContext context) {
       context.getCallTree().stream().filter(CallTreeEntry::getEnabled).forEach(entry -> notifyPerson(context, entry.getPerson()));
    }

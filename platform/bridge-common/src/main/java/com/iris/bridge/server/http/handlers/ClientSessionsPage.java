@@ -32,7 +32,7 @@ import com.iris.bridge.server.client.ClientFactory;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.annotation.HttpGet;
 import com.iris.bridge.server.http.impl.HttpPageResource;
-import com.iris.bridge.server.http.impl.auth.AlwaysAllow;
+import com.iris.bridge.server.http.health.SessionPagesAuth;
 import com.iris.bridge.server.session.Session;
 import com.iris.bridge.server.session.SessionRegistry;
 
@@ -100,8 +100,8 @@ public class ClientSessionsPage extends HttpPageResource {
    private final SessionRegistry registry;
    
    @Inject
-   public ClientSessionsPage(SessionRegistry registry, AlwaysAllow alwaysAllow, BridgeMetrics metrics, ClientFactory factory) {
-      super(alwaysAllow, new HttpSender(ClientSessionsPage.class, metrics), factory);
+   public ClientSessionsPage(SessionRegistry registry, SessionPagesAuth auth, BridgeMetrics metrics, ClientFactory factory) {
+      super(auth, new HttpSender(ClientSessionsPage.class, metrics), factory);
       this.registry = registry;
    }
    

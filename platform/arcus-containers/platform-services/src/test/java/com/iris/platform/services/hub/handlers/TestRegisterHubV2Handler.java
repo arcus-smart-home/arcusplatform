@@ -50,7 +50,6 @@ import com.iris.messages.model.Hub;
 import com.iris.messages.model.HubRegistration;
 import com.iris.messages.model.HubRegistration.RegistrationState;
 import com.iris.messages.model.Place;
-import com.iris.messages.type.Population;
 import com.iris.platform.hub.registration.HubRegistrationConfig;
 import com.iris.platform.model.ModelEntity;
 import com.iris.platform.services.place.handlers.RegisterHubV2Handler;
@@ -59,7 +58,6 @@ import com.iris.platform.manufacture.kitting.kit.Kit;
 import com.iris.platform.manufacture.kitting.kit.KitDevice;
 import com.iris.platform.pairing.PairingDevice;
 import com.iris.platform.pairing.PairingDeviceDao;
-import com.iris.population.PlacePopulationCacheManager;
 import com.iris.security.authz.AuthzUtil;
 import com.iris.test.HubRegistrationFixtures;
 import com.iris.test.IrisMockTestCase;
@@ -70,7 +68,6 @@ import com.iris.test.Modules;
    AccountDAO.class,
    HubDAO.class,
    HubRegistrationDAO.class, 
-   PlacePopulationCacheManager.class,
    PairingDeviceDao.class,
    ManufactureKittingDao.class  
 })
@@ -84,7 +81,6 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
    @Inject private HubRegistrationDAO hubRegDao;
    @Inject private RegisterHubV2Handler handler;
    @Inject private HubRegistrationConfig config;
-   @Inject protected PlacePopulationCacheManager mockPopulationCacheMgr;
    
    private Place place;
    private ClientAddress msgSource;
@@ -102,8 +98,6 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       account.setId(place.getAccount());
       account.setOwner(ownerId);
       EasyMock.expect(accountDao.findById(place.getAccount())).andReturn(account).anyTimes();
-      
-      EasyMock.expect(mockPopulationCacheMgr.getPopulationByPlaceId(EasyMock.anyObject(UUID.class))).andReturn(Population.NAME_GENERAL).anyTimes();
    }
 
    @Override
@@ -452,6 +446,48 @@ public class TestRegisterHubV2Handler extends IrisMockTestCase {
       replay();
       assertErrorResponse(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build(), RegisterHubV2Response.CODE_ERROR_REGISTER_ACTIVEHUB);
 
+      verify();
+   }
+
+   // These two cases were covered only by RegisterHubHandlerTest, removed with v1
+
+   @Test
+   public void testRequestWithoutAnActorIsRefused() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      replay();
+
+      PlatformMessage msg = PlatformMessage.builder()
+            .withPayload(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build())
+            .from(msgSource)
+            .create();
+      try {
+         handler.handleRequest(place, msg);
+         fail("a request without an actor was handled");
+      } catch(ErrorEventException e) {
+         assertEquals(Errors.CODE_INVALID_REQUEST, e.getCode());
+      }
+      verify();
+   }
+
+   @Test
+   public void testReregisteringTheSameHubSucceeds() {
+      HubRegistration hubReg = HubRegistrationFixtures.createHubRegistration();
+      Hub hub = createHubFromHubRegistration(hubReg);
+      hub.setAccount(place.getAccount());
+      hub.setPlace(place.getId());
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      EasyMock.expect(hubDao.findById(hubReg.getId())).andReturn(hub);
+      // already registered here, so this only reports the hub (the handler may
+      // save the row again: it compares the registered state with getState())
+      EasyMock.expect(hubDao.save(hub)).andReturn(hub).anyTimes();
+      ModelEntity model = new ModelEntity();
+      model.setAttribute(HubCapability.ATTR_ID, hub.getId());
+      EasyMock.expect(hubDao.findHubModel(hubReg.getId())).andReturn(model);
+      replay();
+
+      MessageBody response = handler.handleRequest(place, request(RegisterHubV2Request.builder().withHubId(hubReg.getId()).build()));
+      assertEquals(RegisterHubV2Response.NAME, response.getMessageType());
+      assertEquals(RegisterHubV2Response.STATE_REGISTERED, RegisterHubV2Response.getState(response));
       verify();
    }
 

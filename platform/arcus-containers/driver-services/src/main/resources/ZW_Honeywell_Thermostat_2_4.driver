@@ -100,6 +100,7 @@ importCapability 'zwave/GenericZWaveThermostat'
 
 @Field static final int SHORT_WAIT_MSEC = 2000
 @Field static final int LONG_WAIT_MSEC  = 4000
+@Field static final String EVENT_GET_THERMOSTAT_MODE = 'GetThermostatMode'
 
 @Field static final double DFLT_COOL_SETPOINT  = 22.2222	// default to 72F
 @Field static final double DFLT_HEAT_SETPOINT  = 26.6667	// default to 80F
@@ -191,27 +192,42 @@ setAttributes('therm') {
 	for(attribute in attributes) {
 		switch(attribute.key) {
 		case Thermostat.hvacmode:
-			byte mode
+			// null until matched: a primitive byte starts at 0, which is MODE_OFF,
+			// so a mode this thermostat lacks (ECO) used to turn it off
+			Byte mode = null
 			if (attribute.value == Thermostat.HVACMODE_OFF) mode = MODE_OFF
 			if (attribute.value == Thermostat.HVACMODE_HEAT) mode = MODE_HEAT
 			if (attribute.value == Thermostat.HVACMODE_COOL) mode = MODE_COOL
 			if (attribute.value == Thermostat.HVACMODE_AUTO) mode = MODE_AUTO
+			if (null == mode) {
+				log.warn "Honeywell thermostat driver can't set HVAC mode {}", attribute.value
+				break
+			}
 			log.debug "Honeywell thermostat driver setAttributes set HVAC mode: {}", mode
 			Thermostat.emergencyheat Thermostat.EMERGENCYHEAT_OFF
 			ZWave.thermostat_mode.set( mode );
+			// The thermostat doesn't report a mode change it was told to make,
+			// so read the mode back
+			Scheduler.scheduleIn EVENT_GET_THERMOSTAT_MODE, SHORT_WAIT_MSEC
 			break;
 		case Thermostat.emergencyheat:
 			if( attribute.value == 'ON' ) {
-				vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+				// keep the mode saved when emergency heat went on; while it's on,
+				// therm:hvacmode reads HEAT
+				if( Thermostat.EMERGENCYHEAT_ON != Thermostat.emergencyheat.get() ) {
+					vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+				}
 				ZWave.thermostat_mode.set( MODE_AUX );
 			} else {
-				byte mode
+				// with no saved mode this falls back to OFF, as it always did
+				byte mode = MODE_OFF
 				if( vars.'hvacmode' == Thermostat.HVACMODE_OFF ) mode = MODE_OFF
 				if( vars.'hvacmode' == Thermostat.HVACMODE_HEAT) mode = MODE_HEAT
 				if( vars.'hvacmode' == Thermostat.HVACMODE_COOL) mode = MODE_COOL
 				if( vars.'hvacmode' == Thermostat.HVACMODE_AUTO) mode = MODE_AUTO
 				ZWave.thermostat_mode.set( mode )
 			}
+			Scheduler.scheduleIn EVENT_GET_THERMOSTAT_MODE, SHORT_WAIT_MSEC
 			break;
 		case Thermostat.coolsetpoint:
 			double set_point = attribute.value
@@ -464,7 +480,11 @@ onZWaveMessage.thermostat_mode.report {
             Thermostat.maxsetpoint DEF_MAX_COOL
 		}
 		
-		vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+		// an AUX report sets therm:hvacmode to HEAT below, so saving it here on a
+		// second AUX report would lose the mode to go back to
+		if ( MODE_AUX != mode ) {
+			vars.'hvacmode' = Thermostat.hvacmode.get() ?: Thermostat.HVACMODE_OFF
+		}
 		
 		if ( MODE_AUX == mode ) {
 			log.debug "Honeywell thermostat driver mapped HVAC mode (aux/emergency heat): {} to HVAC mode (heat): {}",  MODE_AUX, MODE_HEAT
@@ -622,6 +642,10 @@ onZWaveMessage.thermostat_mode.supported_report {
 	if( bm2 & 0x10 ) log.debug( 'ENERGY SAVE COOL mode supported' )
 	if( bm2 & 0x20 ) log.debug( 'AWAY mode supported' )
 	
+}
+
+onEvent(EVENT_GET_THERMOSTAT_MODE) {
+	ZWave.thermostat_mode.get()
 }
 
 onEvent(GenericZWaveThermostat.EVENT_GET_HEAT_SETPOINT) {
