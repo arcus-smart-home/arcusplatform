@@ -16,6 +16,7 @@
 package com.iris.hubcom.server.message;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
@@ -58,6 +59,12 @@ public class HubMessageHandlerLogMetricsTest {
 
    @Before
    public void setUp() {
+      hubLogger = EasyMock.createStrictMock(HubLogger.class);
+      handler = newHandler();
+      handler.setLogsEnabled(true);
+   }
+
+   private HubMessageHandler newHandler() {
       Properties kafka = new Properties();
       kafka.put("bootstrap.servers", "localhost:1");
       KafkaOpsConfig config = EasyMock.createNiceMock(KafkaOpsConfig.class);
@@ -67,10 +74,9 @@ public class HubMessageHandlerLogMetricsTest {
       ProtocolBusService protocolBus = EasyMock.createNiceMock(ProtocolBusService.class);
       DirectMessageExecutor executor = EasyMock.createNiceMock(DirectMessageExecutor.class);
       PlacePopulationCacheManager population = EasyMock.createNiceMock(PlacePopulationCacheManager.class);
-      hubLogger = EasyMock.createStrictMock(HubLogger.class);
       EasyMock.replay(config, filter, platformBus, protocolBus, executor, population);
 
-      handler = new HubMessageHandler(platformBus, protocolBus, filter, executor, hubLogger, config, population);
+      return new HubMessageHandler(platformBus, protocolBus, filter, executor, hubLogger, config, population);
    }
 
    @After
@@ -87,6 +93,31 @@ public class HubMessageHandlerLogMetricsTest {
 
       send(session(State.AUTHORIZED), log);
 
+      EasyMock.verify(hubLogger);
+   }
+
+   @Test
+   public void testLogsAreOffByDefault() throws Exception {
+      HubMessageHandler byDefault = newHandler();
+      try {
+         assertFalse(byDefault.isLogsEnabled());
+      } finally {
+         byDefault.close();
+      }
+   }
+
+   @Test
+   public void testLogIsDroppedWhenLogsAreOff() {
+      handler.setLogsEnabled(false);
+      HubMessage log = HubMessage.createLog("[{\"msg\":\"hello\"}]".getBytes(StandardCharsets.UTF_8));
+      EasyMock.replay(hubLogger);
+
+      send(session(State.AUTHORIZED, true), log);
+      send(session(State.CONNECTED, true), log);
+      // would throw if it were parsed
+      send(session(State.AUTHORIZED, true), HubMessage.createLog("not json".getBytes(StandardCharsets.UTF_8)));
+
+      // the strict mock fails on any call
       EasyMock.verify(hubLogger);
    }
 
