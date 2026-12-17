@@ -96,7 +96,7 @@ Lookup: split email into domain + prefix to compute partition key, then filter b
 | `accountId` | uuid | Secondary index |
 | `placeId` | uuid | |
 | `hubId` | varchar | Hub serial number |
-| `protocolName` | varchar | `ZIGBEE`, `ZWAVE`, `IPCD` |
+| `protocolName` | varchar | `ZIGBEE`, `ZWAVE` |
 | `protocolAddress` | varchar | |
 | `driverName` | varchar | |
 | `driverVersion` | varchar | |
@@ -243,7 +243,7 @@ Indexes: `invitation_place_idx` (place → codes), `invitation_person_idx` (invi
 | `mobiledevices` | Push notification endpoints per person | `(personId, deviceIndex)` |
 | `notificationtoken_mobiledevice` | Reverse index: token → person | `notificationToken` |
 | `preferences` | Per-person per-place UI preferences | `(personId, placeId)` |
-| `ipcd_device` | WiFi/IP device registration | `protocolAddress` |
+| `ipcd_device` | IPCD (Wi-Fi) device registration (no longer used, see [IPCD tables](#ipcd-tables-removed)) | `protocolAddress` |
 | `pairing_device` | In-progress pairing state | `(placeId, protocolAddress)` |
 | `device_driver` | Groovy driver scripts stored in DB | `(name, version)` |
 | `service` | Cluster membership, only with `cluster.service.dao=cassandra` (the default keeps it in ZooKeeper; see [platform-services.md](platform-services.md#cluster-membership)) | `(service, clusterId)` |
@@ -272,6 +272,17 @@ The `histlog_*_detailed`, `histlog_place_critical` and `histlog_alarm_detailed` 
 ## Video Keyspace (removed)
 
 The video services and their `video` keyspace have been removed. A deployment provisioned before that may still have the keyspace; nothing reads or migrates it, so it can be dropped.
+
+## IPCD Tables (removed)
+
+IPCD and ipcd-bridge have been removed. Nothing reads or writes `ipcd_device` (each IPCD device's serial number, vendor, model and place) or `legacy_ip_device` (never written). The changelogs still create both, so a new deployment has them empty. An older deployment can drop them by hand once its IPCD devices are gone; the modelmanager won't create them again, since their changesets have been applied:
+
+```sql
+DROP TABLE IF EXISTS ipcd_device;
+DROP TABLE IF EXISTS legacy_ip_device;
+```
+
+Leftover IPCD devices are `device` rows with `protocolName = 'IPCD'`, and leftover IPCD pairing devices are `pairing_device` rows whose `protocolAddress` starts with `PROT:IPCD:`. They can still be removed with `dev:Remove`, `dev:ForceRemove` or `pairdev:Remove`, which finish on the platform without a bridge.
 
 ## Key Source Files
 

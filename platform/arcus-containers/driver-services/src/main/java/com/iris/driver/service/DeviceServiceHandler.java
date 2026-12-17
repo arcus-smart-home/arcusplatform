@@ -44,7 +44,6 @@ import com.iris.core.dao.HubDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PersonPlaceAssocDAO;
 import com.iris.core.platform.AbstractPlatformService;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.device.attributes.AttributeMap;
 import com.iris.driver.platform.PlatformDriverService;
@@ -66,7 +65,6 @@ import com.iris.messages.model.Device;
 import com.iris.messages.model.Hub;
 import com.iris.messages.model.Person;
 import com.iris.messages.services.PlatformConstants;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.util.IrisUUID;
 import com.iris.protocol.mock.MockProtocol;
 
@@ -80,7 +78,6 @@ public class DeviceServiceHandler extends AbstractPlatformService {
 
     private final DeviceDAO deviceDao;
    private final HubDAO hubDao;
-   private final IpcdDeviceDao ipcdDeviceDao;
    private final PersonDAO personDao;
    private final PersonPlaceAssocDAO personPlaceAssocDao;
    private final Set<String> hubsWarnedForRemoves = ConcurrentHashMap.newKeySet();
@@ -94,7 +91,6 @@ public class DeviceServiceHandler extends AbstractPlatformService {
 	      DriverServiceConfig config,
 	      DeviceDAO deviceDao,
 	      HubDAO hubDao,
-	      IpcdDeviceDao ipcdDeviceDao,
 	      PersonDAO personDao,
 	      PersonPlaceAssocDAO personPlaceAssocDao,
 	      DeviceService service,
@@ -103,7 +99,6 @@ public class DeviceServiceHandler extends AbstractPlatformService {
 	   super(platformBus, NAME, config.getMaxThreads(), config.getThreadKeepAliveMs());
 		this.deviceDao = deviceDao;
 		this.hubDao = hubDao;
-		this.ipcdDeviceDao = ipcdDeviceDao;
 		this.personDao = personDao;
 		this.personPlaceAssocDao = personPlaceAssocDao;
 		this.service = service;
@@ -236,8 +231,8 @@ public class DeviceServiceHandler extends AbstractPlatformService {
     * Deletes the device the event names, or marks it lost. A hub may only remove its own devices,
     * whose protocol addresses carry its hub id. The place header isn't compared: a hub can only
     * reach its own devices anyway, and the place a hub's session or a service stamps can lag the
-    * device's (a hand-moved place, an IPCD device row), which would leave a device the hub has
-    * already excluded behind with no way to remove it.
+    * device's (a hand-moved place), which would leave a device the hub has already excluded behind
+    * with no way to remove it.
     */
    public void handleRemovedDeviceEvent(PlatformMessage message) {
       MessageBody request = message.getValue();
@@ -489,9 +484,6 @@ public class DeviceServiceHandler extends AbstractPlatformService {
          // only delete those that are not associated with a hub
          if(StringUtils.isBlank(d.getHubId())) {
             deleteDevice(d);
-            if(IpcdProtocol.NAMESPACE.equals(d.getProtocol())) {
-               ipcdDeviceDao.delete(d.getProtocolAddress(), placeId);
-            }
          }
       }
    }

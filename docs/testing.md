@@ -228,7 +228,7 @@ Extends `IrisMockTestCase` with:
 |-----------|-------------|
 | `GroovyDriverFactory` | Loads and compiles `.driver` files from classpath |
 | `InMemoryPlatformMessageBus` | Captures platform messages (ValueChange, GetAttributesResponse, etc.) |
-| `InMemoryProtocolMessageBus` | Captures protocol messages (Z-Wave/Zigbee/IPCD commands to device) |
+| `InMemoryProtocolMessageBus` | Captures protocol messages (Z-Wave/Zigbee commands to device) |
 | `CapturingSchedulerContext` | Captures scheduled/deferred events with delay and data |
 | `PinManagementContext` | Mock PIN validation (valid/invalid) |
 | `DeviceDAO` (mock) | Captures device state saves |
@@ -258,7 +258,6 @@ Each protocol has a test case subclass and a command builder:
 |----------|-----------|----------------|-------|
 | Z-Wave | `ZWaveDriverTestCase` | `ZWaveCommandBuilder` | Uses `ZWaveAllCommandClasses` for command lookup. Default node ID 10. |
 | Zigbee | `ZigbeeDriverTestCase` | `ZigbeeCommandBuilder` | Supports ZCL clusters by name, decimal, or hex (`onoff`, `6`, `0x0006`). Handles attribute read/report/write responses. |
-| IPCD | `IpcdDriverTestCase` | `IpcdCommandBuilder` | Simulates events (`onValueChange`), responses (`GetParameterValuesResponse`), and reports. |
 
 **ZWaveDriverTestCase** validates outbound commands by:
 - Deserializing command class and command from protocol message
@@ -270,11 +269,6 @@ Each protocol has a test case subclass and a command builder:
 - Matching cluster ID and message ID (by name or number)
 - Checking ZCL data types (8/16/32/64-bit, float, string, IEEE address)
 - Supporting `checkReadAttributes()` and `checkWriteAttribute()` for attribute-level validation
-
-**IpcdDriverTestCase** validates outbound commands by:
-- Converting `IpcdCommand` to a map
-- Matching command name (e.g., `SetParameterValues`, `GetDeviceInfo`)
-- Checking parameter values in the command's value map
 
 #### MockGroovyDriverModule
 
@@ -301,7 +295,6 @@ Groovy-based step definitions using Cucumber's `EN` mixin. Protocol-specific tes
 ```groovy
 Before("@Zigbee") { context = new ZigbeeDriverTestCase(); context.setUp() }
 Before("@ZWave")  { context = new ZWaveDriverTestCase();  context.setUp() }
-Before("@IPCD")   { context = new IpcdDriverTestCase();   context.setUp() }
 After             { context.tearDown() }
 ```
 
@@ -407,7 +400,7 @@ Feature: Descriptive feature name
 
 | Tag | Purpose |
 |-----|---------|
-| `@ZWave`, `@Zigbee`, `@IPCD` | **Required** — selects protocol test case |
+| `@ZWave`, `@Zigbee` | **Required** — selects protocol test case |
 | `@Ignore` | Skip scenario |
 | Device-specific: `@Jasco500`, `@AlertMe`, `@GreatStar`, etc. | Filter by device manufacturer/model |
 
@@ -488,39 +481,6 @@ Feature: Zigbee AlertMe Care Pendant Driver Test
       | 0xFF |    100 |
 ```
 
-#### Example: IPCD Plug Test
-
-```gherkin
-@IPCD @GreatStar
-Feature: IPCD GreatStar Indoor Plug Driver Test
-
-  Background:
-    Given the IPCD_GreatStar_Indoor_Plug_2_12.driver has been initialized
-
-  Scenario: Device Added
-    When the device is added
-    Then the driver should schedule event callGPV in 5000 milliseconds
-    Then the driver should schedule event setReport in 10000 milliseconds
-    Then the driver should send GetDeviceInfo command
-
-  Scenario Outline: Platform turns on/off switch
-    When a base:SetAttributes command with the value of swit:state <request> is placed on the platform bus
-    Then protocol message count is 1
-    Then the driver should send SetParameterValues command
-      And with parameter switch.state <command>
-
-    Examples:
-      | request | command |
-      | ON      | ON      |
-      | OFF     | OFF     |
-
-  Scenario: Handle GetParameterValuesResponse
-    When the device sends response GetParameterValuesResponse
-      And with parameter switch.state ON
-      And send to driver
-    Then the capability swit:state should be ON
-```
-
 ### Feature File Organization
 
 ```
@@ -530,10 +490,8 @@ platform/arcus-platform-drivers/driver-tests/
     │   ├── ZW_Aeon_EnergyReader.feature
     │   ├── ZW_Jasco_InWallSwitchDriver.feature
     │   └── ...
-    ├── zb/                    # Zigbee driver features
-    │   ├── ZB_AlertMe_CarePendant.feature
-    │   └── ...
-    └── ipcd/                  # IPCD driver features
+    └── zb/                    # Zigbee driver features
+        ├── ZB_AlertMe_CarePendant.feature
         └── ...
 ```
 

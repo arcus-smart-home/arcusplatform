@@ -17,7 +17,6 @@ package com.iris.platform.subsystem.pairing.state;
 
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,7 +54,6 @@ import com.iris.messages.model.subs.PairingSubsystemModel;
 import com.iris.messages.type.PairingApplication;
 import com.iris.messages.type.PairingInput;
 import com.iris.messages.type.PairingStep;
-import com.iris.platform.subsystem.pairing.BridgePairingInfo;
 import com.iris.platform.subsystem.pairing.HubPairingInfo;
 import com.iris.platform.subsystem.pairing.PairingProtocol;
 import com.iris.platform.subsystem.pairing.PairingUtils;
@@ -318,13 +316,6 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 			return name();
 		}
 		else {			
-			Optional<BridgePairingInfo> infoRef = createBridgePairingInfo(product.get(), form);
-			if(infoRef.isPresent() && !mockPairing) {
-				PairingUtils.setBridgePairingInfo(context, infoRef.get());
-			}
-			else {
-				PairingUtils.clearBridgePairingInfo(context);
-			}
 			PairingUtils.setSearchProductAddressIfNecessary(context, productAddress);
 			context.model().setPairingMode(determinePairingMode(product.orElse(null)));
 
@@ -461,45 +452,6 @@ public abstract class PairingState implements State<PairingSubsystemModel> {
 	public String onHubPairingFailed(SubsystemContext<PairingSubsystemModel> context, String error) {
 		context.logger().debug("Hub is no longer in pairing mode");
 		return name();
-	}
-
-	public String onCloudPairingSucceeded(SubsystemContext<PairingSubsystemModel> context) {
-		context.logger().debug("Cloud is no longer in pairing mode");
-		return name();
-	}
-
-	public String onCloudPairingFailed(SubsystemContext<PairingSubsystemModel> context, String errorCode, String error) {
-		context.logger().debug("Cloud is no longer in pairing mode, failed - [{}] - [{}]", errorCode, error);
-		return name();
-	}
-
-	private Optional<BridgePairingInfo> createBridgePairingInfo(ProductCatalogEntry product, Map<String, Object> form) {
-		BridgePairingInfo info = null;
-		for(Step step: product.getPair()) {
-			if(IrisCollections.isEmpty(step.getInputs())) {
-				continue;
-			}
-			
-			if(info == null) {
-				info = new BridgePairingInfo();
-				info.setMessage(step.getMessage());
-				info.setAddress(Address.fromString(step.getTarget()));
-				info.setAttributes(new HashMap<>());
-			}
-			
-			for(Input input: step.getInputs()) {
-				Object value = form.get(input.getName());
-				if(value == null || (value instanceof String && StringUtils.isEmpty((String) value))) {
-					if(Boolean.TRUE.equals(input.getRequired())) {
-						throw new PairingSubsystemCapability.RequestParamInvalidException("Missing value for: " + input.getName());
-					}
-				}
-				else {
-					info.getAttributes().put(input.getName(), String.valueOf(value));
-				}
-			}
-		}
-		return Optional.ofNullable(info);
 	}
 
 	private MessageBody factoryResetResponse(SubsystemContext<PairingSubsystemModel> context, ProductCatalogEntry product) {

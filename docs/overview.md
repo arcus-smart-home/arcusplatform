@@ -26,6 +26,7 @@ Some examples of what works:
 ### Removed
 
 * Sercomm (Iris-branded) cameras — their hub controller was never open-sourced
+* IPCD Wi-Fi devices (A.O. Smith water heaters, Genie Aladdin garage doors, EcoWater softeners, GreatStar and Swann plugs) and ipcd-bridge — leftover devices can still be removed, see [cassandra.md](cassandra.md#ipcd-tables-removed)
 * Alexa and Google Assistant voice bridges — see [voice-bridges-removed.md](voice-bridges-removed.md)
 
 ## Pre-reqs

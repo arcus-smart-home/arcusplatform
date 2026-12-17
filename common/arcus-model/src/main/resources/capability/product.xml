@@ -84,11 +84,10 @@
    	  <c:attribute name="installManualUrl" readwrite="r" type="string"
          optional="true" description="URL to manufacturer installation instructions." />   	
       <c:attribute name="pairingMode" readwrite="r" type="enum"
-         values="EXTERNAL_APP,WIFI,HUB,IPCD,OAUTH,BRIDGED_DEVICE" optional="true" description="The pairing mode for the device.  If not specified it will be defaulted to HUB.
+         values="EXTERNAL_APP,WIFI,HUB,OAUTH,BRIDGED_DEVICE" optional="true" description="The pairing mode for the device.  If not specified it will be defaulted to HUB.
 EXTERNAL_APP:  Requires a different mobile application, for example for voice assistants.
 WIFI:  Requires the mobile app and typically custom soft AP pairing logic.
 HUB:  Requires the hub to be present for pairing.
-IPCD:  Requires manual entry of information to align an IP connected device with a place, typically the serial number.
 OAUTH:  Requires interaction with a third-party for cloud to cloud integration.
 BRIDGED_DEVICE:  Requires some bridge device to be paired first where the bridge device is specified in the devRequired attribute.
 "/>

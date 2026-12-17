@@ -17,14 +17,9 @@ package com.iris.platform.subsystem.pairing;
 
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.iris.messages.service.BridgeService;
 import com.iris.model.Version;
-import com.iris.prodcat.Input;
-import com.iris.prodcat.Input.InputType;
 import com.iris.prodcat.ProductCatalogEntry;
 import com.iris.prodcat.ProductCatalogEntry.BatterySize;
 import com.iris.prodcat.ProductCatalogEntry.Cert;
@@ -37,10 +32,6 @@ public class ProductFixtures {
       return new ProductCatalogEntryBuilder();
    }
 
-   public static Map<String, String> ipcdForm() {
-      return ImmutableMap.of("IPCD:sn", "serialNumber", "IPCD:v1devicetype", "devicetype");
-   }
-   
    public static class ProductCatalogEntryBuilder {
       private ProductCatalogEntry entry = new ProductCatalogEntry();
 
@@ -77,28 +68,6 @@ public class ProductFixtures {
          return this;
       }
 
-      public ProductCatalogEntryBuilder ipcd() {
-         withProtoFamily("IPCD");
-         Input serialNumber = new Input();
-         serialNumber.setName("IPCD:sn");
-         serialNumber.setLabel("Serial Number");
-         serialNumber.setRequired(true);
-         serialNumber.setType(InputType.TEXT);
-         Input model = new Input();
-         model.setName("IPCD:v1devicetype");
-         model.setRequired(true);
-         model.setType(InputType.HIDDEN);
-         model.setValue("test");
-         Step step = new Step();
-         step.setText("Pair it");
-         step.setType(StepType.INPUT);
-         step.setInputs(ImmutableList.of(serialNumber, model));
-         step.setTarget("BRDG::IPCD");
-         step.setMessage(BridgeService.RegisterDeviceRequest.NAME);
-         withPair(ImmutableList.of(step));
-         return this;
-      }
-      
       public ProductCatalogEntryBuilder oauth() {
          withProtoFamily("Cloud-to-cloud");
          withManufacturer("Nest");

@@ -28,9 +28,6 @@ ext.libraries << [
 		zsmartsystems_zigbee: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee:1.4.16.1",
 		zsmartsystems_zigbee_ember: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee.dongle.ember:1.4.16.1",
 
-// IPCD (IP-connected devices) — closed-source jar in libs/
-		ipcd: "ipcd-lib:ipcd-lib:1.0",
-
 // Cassandra
 		cassandraDriver: dependencies.create("com.datastax.oss:java-driver-core:4.17.0") {
 			exclude group: "io.dropwizard.metrics"
