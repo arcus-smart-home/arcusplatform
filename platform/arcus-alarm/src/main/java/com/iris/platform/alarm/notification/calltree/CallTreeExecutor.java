@@ -96,7 +96,34 @@ public class CallTreeExecutor {
    }
 
    public void notifyParallel(CallTreeContext context) {
-      context.getCallTree().stream().filter(CallTreeEntry::getEnabled).forEach(entry -> notifyPerson(context, entry.getPerson()));
+      List<CallTreeEntry> entries = context.getCallTree();
+      for(int position = 0; position < entries.size(); position++) {
+         tryNotify(context, entries.get(position), position);
+      }
+   }
+
+   /**
+    * Sends the notify request for one entry of the tree if it is enabled. An entry whose request cannot be
+    * built or sent, such as one with a malformed address, is logged and skipped so the rest of the tree is
+    * still called.
+    *
+    * @return true if the entry was notified, false if it is disabled or failed
+    */
+   private boolean tryNotify(CallTreeContext context, CallTreeEntry entry, int position) {
+      try {
+         if(!Boolean.TRUE.equals(entry.getEnabled())) {
+            return false;
+         }
+         notifyPerson(context, entry.getPerson());
+         return true;
+      }
+      catch(RuntimeException e) {
+         // The exception can quote the entry, which may hold a person's details, so only its type is logged here.
+         logger.error("{}-{}: could not notify call tree entry {} ({}), moving on to the next entry",
+               context.getIncidentAddress().getRepresentation(), context.getMsgKey(), position + 1, e.getClass().getName());
+         logger.debug("Call tree entry {} for incident [{}] failed", position + 1, context.getIncidentAddress().getRepresentation(), e);
+         return false;
+      }
    }
 
    public void notifyOwner(CallTreeContext context) {
@@ -185,9 +212,7 @@ public class CallTreeExecutor {
             logger.debug("{}: sequential call tree stopping because it has been cancelled", key);
             return;
          }
-         String person = nextPerson();
-         if(person != null) {
-            notifyPerson(context, person);
+         if(notifyNext()) {
             this.nextTimeout = sequentialTimer.newTimeout(this, context.getSequentialDelaySecs(), TimeUnit.SECONDS);
          } else {
             logger.debug("{}: sequential call tree terminated with no additional people to call", key);
@@ -195,19 +220,21 @@ public class CallTreeExecutor {
          }
       }
 
-      String nextPerson() {
+      /**
+       * Notifies the next enabled entry. An entry that fails is skipped straight away, since nobody was
+       * called and there is nothing to wait for.
+       *
+       * @return true if an entry was notified, false once there is nobody left to call
+       */
+      private boolean notifyNext() {
          List<CallTreeEntry> entries = context.getCallTree();
-         if(index >= entries.size()) {
-            return null;
-         }
-         do {
-            CallTreeEntry entry = entries.get(index++);
-            if(entry.getEnabled()) {
-               return entry.getPerson();
+         while(index < entries.size()) {
+            int position = index++;
+            if(tryNotify(context, entries.get(position), position)) {
+               return true;
             }
-         } while(index < entries.size());
-
-         return null;
+         }
+         return false;
       }
 
       void cancel() {
