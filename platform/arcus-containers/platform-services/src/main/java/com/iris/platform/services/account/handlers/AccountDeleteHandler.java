@@ -45,6 +45,7 @@ import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
 import com.iris.messages.services.PlatformConstants;
 import com.iris.messages.type.EmailRecipient;
+import com.iris.platform.services.PersonGrantSweep;
 import com.iris.platform.services.PlaceDeleter;
 import com.iris.population.PlacePopulationCacheManager;
 
@@ -179,8 +180,11 @@ public class AccountDeleteHandler implements ContextualRequestMessageHandler<Acc
 		}
 
 		preferencesDao.deleteForPerson(owner.getId());
-		authGrantDao.removeGrantsForEntity(owner.getId());
 		personDao.delete(owner);
+		// after the delete, as PersonDeleter does, so the sweep also takes a grant written since the
+		// places were read.  A failed sweep doesn't fail the request: it is logged and counted, and the
+		// events still go out.
+		PersonGrantSweep.afterPersonDeleted(authGrantDao, owner.getId());
 
 		for (String thisPlace : places) {
 			MessageBody body = MessageBody.buildMessage(Capability.EVENT_DELETED, ImmutableMap.of("bootSession", true));

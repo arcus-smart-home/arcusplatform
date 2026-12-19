@@ -15,12 +15,17 @@
  */
 package com.iris.platform.services.account.handlers;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 import org.easymock.EasyMock;
 import org.junit.Test;
 
+import com.codahale.metrics.Counter;
+import com.datastax.oss.driver.api.core.DriverTimeoutException;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
@@ -33,6 +38,7 @@ import com.iris.core.dao.PlaceDAO;
 import com.iris.core.dao.PreferencesDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
+import com.iris.messages.ErrorEvent;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
@@ -44,6 +50,7 @@ import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
 import com.iris.messages.type.PlaceAccessDescriptor;
 import com.iris.messages.type.Population;
+import com.iris.metrics.IrisMetrics;
 import com.iris.platform.services.PersonDeleter;
 import com.iris.platform.services.PlaceDeleter;
 import com.iris.population.PlacePopulationCacheManager;
@@ -81,6 +88,7 @@ public class TestAccountDeleteHandler extends IrisMockTestCase {
    private Person person;
    private AccountDeleteHandler handler;
    private Place place;
+   private final List<String> ownerDeletion = new ArrayList<>();
 
 
    @Override
@@ -136,14 +144,55 @@ public class TestAccountDeleteHandler extends IrisMockTestCase {
       assertSuccessfulDelete(null);
    }
 
-   private void assertSuccessfulDelete(Boolean deleteLogin) throws Exception {
+   @Test
+   public void testOwnerGrantSweepFailureStillBootsTheirSessions() throws Exception {
+      long failuresBefore = sweepFailures();
+      expectAccountAndPlaceDeleted(true);
+      preferencesDao.deleteForPerson(account.getOwner());
+      EasyMock.expectLastCall();
+      personDao.delete(person);
+      EasyMock.expectLastCall();
+      authGrantDao.removeGrantsForEntity(account.getOwner());
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      replay();
+
+      PlatformMessage request = createDelete(true);
+      MessageBody body = handler.handleRequest(account, request);
+
+      // the owner is gone, so the request can't be tried again: it succeeds, the failure is counted, and
+      // the owner's sessions are still booted
+      assertEquals("EmptyMessage", body.getMessageType());
+      assertEquals(failuresBefore + 1, sweepFailures());
+      assertEquals(Arrays.asList(request.getPlaceId()), ownerBootedAt(drain()));
+   }
+
+   @Test
+   public void testOwnerDeleteFailureFailsTheRequest() throws Exception {
+      long failuresBefore = sweepFailures();
+      expectAccountAndPlaceDeleted(true);
+      preferencesDao.deleteForPerson(account.getOwner());
+      EasyMock.expectLastCall();
+      personDao.delete(person);
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      replay();
+
+      MessageBody body = handler.handleRequest(account, createDelete(true));
+
+      // no sweep (tearDown verifies the mocks), and no boot
+      assertTrue(body instanceof ErrorEvent);
+      assertEquals("account.delete.failed", ((ErrorEvent) body).getCode());
+      assertEquals(failuresBefore, sweepFailures());
+      assertEquals(Collections.emptyList(), ownerBootedAt(drain()));
+   }
+
+   private void expectAccountAndPlaceDeleted(boolean deleteLogin) {
       accountDao.delete(account);
       EasyMock.expectLastCall();
       EasyMock.expect(personDao.findById(account.getOwner())).andReturn(person);
       EasyMock.expect(placeDao.findById(place.getId())).andReturn(place);
       EasyMock.expect(accountDao.findById(account.getId())).andReturn(null);
       EasyMock.expect(authGrantDao.findForPlace(place.getId())).andReturn(ImmutableList.<AuthorizationGrant>of());
-      if (Boolean.TRUE.equals(deleteLogin)) {
+      if (deleteLogin) {
          EasyMock.expect(personPlaceAssocDao.listPlaceAccessForPerson(person.getId())).andReturn(ImmutableList.<PlaceAccessDescriptor>of());
       }
       apiKeyDao.deleteForPlace(place.getId());
@@ -152,14 +201,46 @@ public class TestAccountDeleteHandler extends IrisMockTestCase {
       EasyMock.expectLastCall();
       placeDao.delete(place);
       EasyMock.expectLastCall();
+   }
+
+   private List<PlatformMessage> drain() {
+      List<PlatformMessage> sent = new ArrayList<>();
+      PlatformMessage message;
+      while((message = bus.poll()) != null) {
+         sent.add(message);
+      }
+      return sent;
+   }
+
+   // the places the owner's deleted event, which closes their sessions, went to
+   private List<String> ownerBootedAt(List<PlatformMessage> sent) {
+      List<String> places = new ArrayList<>();
+      for(PlatformMessage message : sent) {
+         if(Capability.EVENT_DELETED.equals(message.getMessageType())
+               && person.getAddress().equals(message.getSource().getRepresentation())
+               && Boolean.TRUE.equals(message.getValue().getAttributes().get("bootSession"))) {
+            places.add(message.getPlaceId());
+         }
+      }
+      return places;
+   }
+
+   // 0 until the sweep's class is first loaded and registers the counter
+   private static long sweepFailures() {
+      Counter counter = IrisMetrics.registry().getCounters().get("service.platform.person.grantsweep.failed");
+      return counter == null ? 0 : counter.getCount();
+   }
+
+   private void assertSuccessfulDelete(Boolean deleteLogin) throws Exception {
+      expectAccountAndPlaceDeleted(Boolean.TRUE.equals(deleteLogin));
 
       if(Boolean.TRUE.equals(deleteLogin)) {
          preferencesDao.deleteForPerson(account.getOwner());
          EasyMock.expectLastCall();
-         authGrantDao.removeGrantsForEntity(account.getOwner());
-         EasyMock.expectLastCall();
          personDao.delete(person);
-         EasyMock.expectLastCall();
+         EasyMock.expectLastCall().andAnswer(() -> ownerDeletion.add("person deleted"));
+         authGrantDao.removeGrantsForEntity(account.getOwner());
+         EasyMock.expectLastCall().andAnswer(() -> ownerDeletion.add("grants swept"));
       } else {
          EasyMock.expect(personDao.update(person)).andReturn(person);
          EasyMock.expect(authGrantDao.findForEntity(account.getOwner())).andReturn(Collections.emptyList());
@@ -190,6 +271,10 @@ public class TestAccountDeleteHandler extends IrisMockTestCase {
       }
       assertTrue("There should be an Account Deleted event", foundAccountDeletedEvent);
       assertTrue("There should be a Place Deleted event", foundPlaceDeletedEvent);
+      if(Boolean.TRUE.equals(deleteLogin)) {
+         // the owner's grants are swept after the owner is deleted, as PersonDeleter does
+         assertEquals(Arrays.asList("person deleted", "grants swept"), ownerDeletion);
+      }
 
    }
 

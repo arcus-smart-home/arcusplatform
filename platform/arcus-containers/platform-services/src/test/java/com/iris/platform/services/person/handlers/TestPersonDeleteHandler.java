@@ -137,7 +137,10 @@ public class TestPersonDeleteHandler extends IrisMockTestCase {
    }
 
    private void setupSuccessfulDelete(Account account) {
-      EasyMock.expect(authGrantDaoMock.findForEntity(person.getId())).andReturn(Arrays.asList(grant));
+      // read again after this place's grant is removed
+      EasyMock.expect(authGrantDaoMock.findForEntity(person.getId())).andReturn(Arrays.asList(grant)).andReturn(Arrays.<AuthorizationGrant>asList());
+      authGrantDaoMock.removeGrant(person.getId(), place.getId());
+      EasyMock.expectLastCall();
       EasyMock.expect(accountDaoMock.findById(person.getAccountId())).andReturn(account);
       personDaoMock.delete(person);
       EasyMock.expectLastCall();

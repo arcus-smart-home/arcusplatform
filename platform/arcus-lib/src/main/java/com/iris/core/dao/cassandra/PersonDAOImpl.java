@@ -489,9 +489,10 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
    }
 
    /**
-    * Runs after the person is deleted, and never fails the delete: callers have already
-    * removed the person's grants, so stopping would leave a person who can log in but has
-    * no places. A passkey left behind can't log in, since login needs its person.
+    * Runs after the person is deleted, and never fails the delete: callers sweep the
+    * person's grants once it returns, so stopping would leave those grants behind for a
+    * person who no longer exists. A passkey left behind can't log in, since login needs
+    * its person.
     */
    private void deletePasskeys(UUID personId) {
       try {

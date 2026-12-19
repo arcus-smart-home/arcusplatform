@@ -19,12 +19,19 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import com.codahale.metrics.Counter;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PersonPlaceAssocDAO;
 import com.iris.messages.model.Person;
+import com.iris.metrics.IrisMetrics;
 
 public class PlatformPinManager extends AbstractPinManager {
+   private static final Logger logger = LoggerFactory.getLogger(PlatformPinManager.class);
+   private static final Counter ORPHAN_GRANTS = IrisMetrics.metrics("drivers.pin").counter("orphangrant");
+
    private final PersonDAO personDao;
    private final PersonPlaceAssocDAO personPlaceAssocDao;
 
@@ -60,6 +67,14 @@ public class PlatformPinManager extends AbstractPinManager {
       // who it is
       for(UUID personId : peopleWithAccess) {
          Person person = personDao.findById(personId);
+         if(person == null) {
+            // A grant for a person who no longer exists, left by a removal that raced with
+            // something else.  Skip it so everyone else's pin still works.  It is not deleted
+            // here: a person created moments ago may not be readable yet where this runs.
+            ORPHAN_GRANTS.inc();
+            logger.warn("place {} has an access grant for person {}, who does not exist; ignoring it for pin checks", placeId, personId);
+            continue;
+         }
          String thisPin = person.getPinAtPlace(placeId);
          if(thisPin != null && pin.endsWith(thisPin)) {
             return personId;

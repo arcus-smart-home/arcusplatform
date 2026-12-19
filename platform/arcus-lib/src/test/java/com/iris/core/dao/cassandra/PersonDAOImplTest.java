@@ -34,8 +34,8 @@ import com.iris.security.crypto.AES;
 /**
  * Every path that deletes a person (removal from their last place, DeleteLogin, closing
  * the account) goes through PersonDAO.delete, so that's where their passkeys go too.
- * Those paths remove the person's grants first, so the passkeys must never stop the
- * person from being deleted.
+ * Those paths sweep the person's grants once the delete returns, so the passkeys must
+ * never make the delete fail.
  */
 public class PersonDAOImplTest {
    private RecordingCqlSession cassandra;

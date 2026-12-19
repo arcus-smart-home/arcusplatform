@@ -15,8 +15,13 @@
  */
 package com.iris.platform.services;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Objects;
 import com.google.common.collect.ImmutableMap;
@@ -47,6 +52,7 @@ import com.iris.security.authz.AuthorizationGrant;
 
 @Singleton
 public class PersonDeleter {
+   private static final Logger logger = LoggerFactory.getLogger(PersonDeleter.class);
 
    private final AccountDAO accountDao;
    private final PersonDAO personDao;
@@ -98,17 +104,38 @@ public class PersonDeleter {
 
 
 	      List<AuthorizationGrant> grants = grantDao.findForEntity(person.getId());
-	      if(grants.stream().noneMatch((g) -> { return g.getPlaceId().equals(place.getId()); })) {
-	         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "person " + person.getId() + " not found at " + place.getId());
+	      boolean retry = grants.stream().noneMatch((g) -> { return g.getPlaceId().equals(place.getId()); });
+	      if(retry) {
+	         // An earlier removal from this place may have stopped after removing the grant.  Finish it
+	         // only if the person still holds something that removal would have cleared.
+	         if(!isUnfinishedRemoval(person, place.getId())) {
+	            throw new ErrorEventException(Errors.CODE_NOT_FOUND, "person " + person.getId() + " not found at " + place.getId());
+	         }
+	         logger.info("Person [{}] has no grant at place [{}] but an earlier removal from it did not finish; finishing it", person.getId(), place.getId());
 	      }
 
 	      preferencesDao.delete(person.getId(), place.getId());
 
-	      // check if this is the final place the person is removed from.  - 1 because grants is prior
-	      // to removal.  because hobbits can only be at one place this covers both guests and hobbits
-	      if(grants.size() - 1 == 0) {
-	         grantDao.removeGrantsForEntity(person.getId());
+	      // Remove this place's grant, then decide from the grants left now whether it was the person's
+	      // last place.  The list read above may be stale by now: deciding from it can delete a person
+	      // who was just added to another place, leaving that place a grant for someone who doesn't
+	      // exist, or keep a person whose other place was removed at the same time.
+	      grantDao.removeGrant(person.getId(), place.getId());
+	      List<AuthorizationGrant> remaining = new ArrayList<>(grantDao.findForEntity(person.getId()));
+	      remaining.removeIf((g) -> g.getPlaceId().equals(place.getId()));
+	      // On a retry, having no grants left doesn't show that this place was their last: a person can
+	      // lose their grants another way and keep their login, as an account owner who closes their
+	      // account does.  So a retry deletes only a person without a login, who is only ever at one
+	      // place.  Anyone else is left as that owner is, with their login and no places, and can delete
+	      // it themselves.
+	      if(remaining.isEmpty() && (!retry || !person.getHasLogin())) {
 	         personDao.delete(person);
+	         // After the delete, so the sweep also takes a grant written for them since the re-read, such as
+	         // one from an invitation accepted meanwhile.  It only takes grants it can read, though: one saved
+	         // after it reads is still left, since AcceptInvitation loads the person first and saves the grant
+	         // later without looking again.  Once the person is deleted a failed sweep doesn't fail the
+	         // removal: it is logged and counted, and the deleted event still goes out.
+	         PersonGrantSweep.afterPersonDeleted(grantDao, person.getId());
 	         // TODO:  ITWO-5930:  Send email that their login has been removed if person.hasLogin() == true
 	         emitDeletedEvent(person, place.getId(), place.getPopulation(), true, eventActor);
 	         if(sendNotification) {
@@ -116,15 +143,20 @@ public class PersonDeleter {
 	         }
 	         return;
 	      }else {
-	    	  //This is not the last place for this person
-	    	  grantDao.removeGrant(person.getId(), place.getId());
-	          clearPinForPlace(place.getId(), person, grants);
+	    	  //This is not the last place for this person, or it is a retry that keeps their login
 	          if(sendNotification) {
 	        	  sendNotification(person, place.getId(), place.getPopulation(), account, eventActor);
 	          }
 	          
 	          emitAuthorizationRemoved(person, place.getId(), place.getPopulation());
 	          emitDeletedEvent(person, place.getId(), place.getPopulation(), false, eventActor);
+	          // Last: for a person with a login the pin here is the only thing that lets a retry finish
+	          // this removal, so it stays until everything above has gone out.  The pin change can follow
+	          // the deleted event: this place's models drop the person on that event and then ignore the
+	          // change, and the places they keep don't depend on the order.
+	    	  List<UUID> affected = placeIds(remaining);
+	    	  affected.add(place.getId());
+	          clearPinForPlace(place.getId(), person, affected);
 	      }      
 	   }
 
@@ -168,17 +200,21 @@ public class PersonDeleter {
       }
    }
 
-   public void clearPinForPlace(UUID placeId, Person person, List<AuthorizationGrant> grants) {
+   /**
+    * Clears the person's pin at placeId, if they have one there, and tells each of placeIds the
+    * places they still have a pin at.
+    */
+   public void clearPinForPlace(UUID placeId, Person person, Collection<UUID> placeIds) {
       if(person == null) {
          return;
       }
       if(person.hasPinAtPlace(placeId)) {
          Person updatedPerson = personDao.deletePinAtPlace(person, placeId);
          MessageBody body = MessageBody.buildMessage(Capability.EVENT_VALUE_CHANGE, ImmutableMap.of(PersonCapability.ATTR_PLACESWITHPIN, updatedPerson.getPlacesWithPin()));
-         grants.forEach((g) -> {
+         placeIds.forEach((id) -> {
             PlatformMessage evt = PlatformMessage.buildBroadcast(body, Address.fromString(updatedPerson.getAddress()))
-                  .withPlaceId(g.getPlaceId())
-                  .withPopulation(populationCacheMgr.getPopulationByPlaceId(g.getPlaceId()))
+                  .withPlaceId(id)
+                  .withPopulation(populationCacheMgr.getPopulationByPlaceId(id))
                   .create();
             bus.send(evt);
          });
@@ -186,11 +222,34 @@ public class PersonDeleter {
    }
 
    public void clearPinForPlace(UUID placeId, UUID personId) {
-      clearPinForPlace(placeId, personDao.findById(personId), grantDao.findForEntity(personId));
+      clearPinForPlace(placeId, personDao.findById(personId), placeIds(grantDao.findForEntity(personId)));
    }
    
    public void clearPinForPlace(UUID placeId, Person person) {
-      clearPinForPlace(placeId, person, grantDao.findForEntity(person.getId()));
+      clearPinForPlace(placeId, person, placeIds(grantDao.findForEntity(person.getId())));
+   }
+
+   private static List<UUID> placeIds(List<AuthorizationGrant> grants) {
+      List<UUID> placeIds = new ArrayList<>(grants.size() + 1);
+      grants.forEach((g) -> placeIds.add(g.getPlaceId()));
+      return placeIds;
+   }
+
+   /**
+    * Whether a removal from this place stopped part way after taking the grant: the person still holds
+    * something that only a finished removal clears, and that says they were at this place.
+    * <ul>
+    *    <li>A pin here.  It is only set while the person has a grant here (an old single pin counts at
+    *    their current place), and the removal clears it or deletes the person.</li>
+    *    <li>For someone without a login, this place as their current place.  It is set to the place they
+    *    are added at, only people at their place can change it, and removing them from it deletes
+    *    them.</li>
+    * </ul>
+    * The person merely existing is not enough: that would let anyone at any place delete a person who
+    * has no grants.
+    */
+   private static boolean isUnfinishedRemoval(Person person, UUID placeId) {
+      return person.hasPinAtPlace(placeId) || (!person.getHasLogin() && placeId.equals(person.getCurrPlace()));
    }
 
    private void emitAuthorizationRemoved(Person person, UUID placeId, String population) {

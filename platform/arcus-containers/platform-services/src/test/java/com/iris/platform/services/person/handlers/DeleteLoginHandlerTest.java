@@ -16,6 +16,8 @@
 package com.iris.platform.services.person.handlers;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -29,7 +31,9 @@ import java.util.regex.Pattern;
 import org.easymock.EasyMock;
 import org.junit.Test;
 
+import com.codahale.metrics.Counter;
 import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.DriverTimeoutException;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchableStatement;
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
@@ -40,21 +44,29 @@ import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
 import com.datastax.oss.driver.api.core.servererrors.SyntaxError;
 import com.google.common.collect.ImmutableMap;
+import com.iris.core.dao.AuthorizationGrantDAO;
 import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PreferencesDAO;
 import com.iris.core.dao.cassandra.AuthorizationGrantDAOImpl;
+import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
+import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.model.Person;
+import com.iris.metrics.IrisMetrics;
 import com.iris.population.PlacePopulationCacheManager;
+import com.iris.security.authz.AuthorizationGrant;
 
 /**
  * A login with no places, such as an account owner who closed their account and kept their login,
  * can be deleted.  This runs the real Cassandra grant DAO, against a session that has no grants and,
  * like Cassandra, refuses an IN with no list.
+ *
+ * Once the person is deleted, a failure sweeping their grants doesn't fail the request; a failure
+ * before that does.
  */
 public class DeleteLoginHandlerTest {
    private static final Pattern EMPTY_IN = Pattern.compile("\\bIN\\b\\s*+(?![(?:])");
@@ -63,34 +75,114 @@ public class DeleteLoginHandlerTest {
 
    @Test
    public void testALoginWithNoPlacesIsDeleted() {
+      Person person = person();
+
+      PersonDAO personDao = EasyMock.createMock(PersonDAO.class);
+      personDao.delete(person);
+      EasyMock.expectLastCall().andAnswer(() -> executed.add("person deleted"));
+      // no places, so no deleted events
+      PlatformMessageBus bus = EasyMock.createMock(PlatformMessageBus.class);
+      EasyMock.replay(personDao, bus);
+
+      MessageBody response = handler(personDao, new AuthorizationGrantDAOImpl(session()), bus).handleRequest(person, deleteLogin(person));
+
+      assertEquals(PersonCapability.DeleteLoginResponse.instance(), response);
+      EasyMock.verify(personDao, bus);
+      // the sweep comes after the person is deleted, and with no grants it has nothing to delete
+      assertEquals(Arrays.asList(
+            "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant WHERE entityId = ?",
+            "person deleted",
+            "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant WHERE entityId = ?"
+      ), executed);
+   }
+
+   @Test
+   public void testASweepFailureAfterTheDeleteStillBootsTheirSessions() {
+      Person person = person();
+      UUID place = UUID.randomUUID();
+      AuthorizationGrantDAO grantDao = EasyMock.createMock(AuthorizationGrantDAO.class);
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Arrays.asList(grant(person, place)));
+      grantDao.removeGrantsForEntity(person.getId());
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      PersonDAO personDao = EasyMock.createMock(PersonDAO.class);
+      personDao.delete(person);
+      EasyMock.expectLastCall();
+      EasyMock.replay(grantDao, personDao);
+      InMemoryPlatformMessageBus bus = new InMemoryPlatformMessageBus();
+      long failuresBefore = sweepFailures();
+
+      MessageBody response = handler(personDao, grantDao, bus).handleRequest(person, deleteLogin(person));
+
+      // the person is gone, so the request can't be tried again: it succeeds, and the failure is counted
+      assertEquals(PersonCapability.DeleteLoginResponse.instance(), response);
+      EasyMock.verify(grantDao, personDao);
+      PlatformMessage deleted = bus.poll();
+      assertEquals(Capability.EVENT_DELETED, deleted.getMessageType());
+      assertEquals(place.toString(), deleted.getPlaceId());
+      assertEquals(Boolean.TRUE, deleted.getValue().getAttributes().get("bootSession"));
+      assertNull(bus.poll());
+      assertEquals(failuresBefore + 1, sweepFailures());
+   }
+
+   @Test
+   public void testAFailedDeleteStillFailsTheRequest() {
+      Person person = person();
+      AuthorizationGrantDAO grantDao = EasyMock.createMock(AuthorizationGrantDAO.class);
+      EasyMock.expect(grantDao.findForEntity(person.getId())).andReturn(Arrays.asList(grant(person, UUID.randomUUID())));
+      PersonDAO personDao = EasyMock.createMock(PersonDAO.class);
+      personDao.delete(person);
+      EasyMock.expectLastCall().andThrow(new DriverTimeoutException("Query timed out after PT2S"));
+      EasyMock.replay(grantDao, personDao);
+      InMemoryPlatformMessageBus bus = new InMemoryPlatformMessageBus();
+
+      try {
+         handler(personDao, grantDao, bus).handleRequest(person, deleteLogin(person));
+         fail("expected the delete's failure to fail the request");
+      }
+      catch(DriverTimeoutException expected) {
+         // no sweep, no events
+      }
+
+      EasyMock.verify(grantDao, personDao);
+      assertNull(bus.poll());
+   }
+
+   private static Person person() {
       Person person = new Person();
       person.setId(UUID.randomUUID());
       person.setHasLogin(true);
       person.setEmail("person@example.com");
+      return person;
+   }
 
-      PersonDAO personDao = EasyMock.createMock(PersonDAO.class);
-      personDao.delete(person);
-      EasyMock.expectLastCall();
+   private static AuthorizationGrant grant(Person person, UUID placeId) {
+      AuthorizationGrant grant = new AuthorizationGrant();
+      grant.setEntityId(person.getId());
+      grant.setPlaceId(placeId);
+      grant.setAccountId(UUID.randomUUID());
+      grant.setAccountOwner(false);
+      return grant;
+   }
+
+   private static DeleteLoginHandler handler(PersonDAO personDao, AuthorizationGrantDAO grantDao, PlatformMessageBus bus) {
       PreferencesDAO preferencesDao = EasyMock.createNiceMock(PreferencesDAO.class);
-      // no places, so no deleted events
-      PlatformMessageBus bus = EasyMock.createMock(PlatformMessageBus.class);
-      EasyMock.replay(personDao, preferencesDao, bus);
+      PlacePopulationCacheManager populationCacheMgr = EasyMock.createNiceMock(PlacePopulationCacheManager.class);
+      EasyMock.replay(preferencesDao, populationCacheMgr);
+      return new DeleteLoginHandler(personDao, grantDao, preferencesDao, bus, populationCacheMgr);
+   }
 
-      DeleteLoginHandler handler = new DeleteLoginHandler(personDao, new AuthorizationGrantDAOImpl(session()), preferencesDao, bus,
-            EasyMock.createNiceMock(PlacePopulationCacheManager.class));
-      MessageBody response = handler.handleRequest(person, PlatformMessage
+   private static PlatformMessage deleteLogin(Person person) {
+      return PlatformMessage
             .buildRequest(PersonCapability.DeleteLoginRequest.NAME, ImmutableMap.of(), Address.clientAddress("test", "test"), Address.fromString(person.getAddress()))
             .withActor(Address.fromString(person.getAddress()))
             .withCorrelationId("test")
-            .create());
+            .create();
+   }
 
-      assertEquals(PersonCapability.DeleteLoginResponse.instance(), response);
-      EasyMock.verify(personDao, bus);
-      assertEquals(Arrays.asList(
-            "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant WHERE entityId = ?",
-            "SELECT placeId, entityId, accountId, accountOwner, permissions, placeName FROM authorization_grant WHERE entityId = ?",
-            "DELETE FROM authorization_grant WHERE entityId = ?"
-      ), executed);
+   // 0 until the sweep's class is first loaded and registers the counter
+   private static long sweepFailures() {
+      Counter counter = IrisMetrics.registry().getCounters().get("service.platform.person.grantsweep.failed");
+      return counter == null ? 0 : counter.getCount();
    }
 
    /** A session with nothing in it, recording the CQL of each statement executed. */
