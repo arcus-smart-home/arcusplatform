@@ -80,11 +80,11 @@ public enum RiskyOperation {
    }
 
    public boolean matches(PlatformMessage message) {
-      return messageTypes.contains(message.getMessageType());
+      return messageTypes.contains(AuthzUtil.namedType(message.getMessageType()));
    }
 
    private static boolean setsAttribute(PlatformMessage message, String attribute) {
-      return Capability.CMD_SET_ATTRIBUTES.equals(message.getMessageType())
+      return Capability.CMD_SET_ATTRIBUTES.equals(AuthzUtil.namedType(message.getMessageType()))
             && message.getValue().getAttributes().containsKey(attribute);
    }
 

@@ -28,6 +28,7 @@ import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
 import com.iris.messages.capability.AlarmSubsystemCapability;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.HubCapability;
 import com.iris.messages.capability.PersonCapability;
 import com.iris.messages.capability.PlaceCapability;
@@ -83,6 +84,22 @@ public class PermissionsAuthorizerRiskyOperationsTest extends IrisTestCase {
    @Test
    public void testWildcardKeyIsRefusedAnEmailChange() {
       assertFalse(allowed(Capability.CMD_SET_ATTRIBUTES, ImmutableMap.of(PersonCapability.ATTR_EMAIL, "new@example.com"), Address.platformService(UUID.randomUUID(), PersonCapability.NAMESPACE)));
+   }
+
+   // not a switch: the default authorizer refuses a device firmware update like RoleAuthorizer does
+   @Test
+   public void testWildcardKeyCannotUpdateADevicesFirmware() {
+      Map<String, Object> update = DeviceOtaCapability.FirmwareUpdateRequest.builder()
+            .withUrl("https://example.com/firmware.ota")
+            .build()
+            .getAttributes();
+      Address device = Address.platformDriverAddress(UUID.randomUUID());
+      assertFalse(allowed(DeviceOtaCapability.FirmwareUpdateRequest.NAME, update, device));
+      for(String type : RoleAuthorizerScopeTest.INSTANCED_FIRMWARE_UPDATES) {
+         assertFalse(type, allowed(type, update, device));
+      }
+      // the rest of the capability is still the key's to use
+      assertTrue(allowed(DeviceOtaCapability.FirmwareUpdateCancelRequest.NAME, ImmutableMap.of(), device));
    }
 
    @Test

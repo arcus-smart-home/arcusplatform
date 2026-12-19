@@ -62,10 +62,14 @@ public class PermissionsAuthorizer implements Authorizer {
       // api-bridge runs this authorizer on its own, so API keys have to be refused here too
       if(disabledOperations.isDisabled(message)) {
          this.metrics.onUnauthorizedDisabled();
-         // the type comes from the client, so strip CR/LF to keep a request from forging log lines
-         logger.warn("authz denied reason=disabled type={} actor={}",
-               StringUtils.replaceChars(message.getMessageType(), "\r\n", "__"), message.getActor());
-         return false;
+         return deny("disabled", message);
+      }
+
+      // refused here as well as in RoleAuthorizer, since this is the authorizer a bridge gets when
+      // none is configured. Only the place monitor subsystem sends a device firmware update
+      if(AuthzUtil.isDeviceFirmwareUpdate(message.getMessageType())) {
+         this.metrics.onUnauthorizedFirmwareUpdate();
+         return deny("firmwareupdate", message);
       }
 
       // always reject the message if no place is set or it does not equal the platform
@@ -79,6 +83,13 @@ public class PermissionsAuthorizer implements Authorizer {
       boolean permitted = AuthzUtil.isPermitted(context, UUID.fromString(placeId), requiredPermissions);
       logger.debug("{} message [{}] for [{}@{}]", permitted ? "Authorized" : "Denied", message, context.getSubjectString(), placeId);
       return permitted;
+   }
+
+   private static boolean deny(String reason, PlatformMessage message) {
+      // the type comes from the client, so strip CR/LF to keep a request from forging log lines
+      logger.warn("authz denied reason={} type={} actor={}",
+            reason, StringUtils.replaceChars(message.getMessageType(), "\r\n", "__"), message.getActor());
+      return false;
    }
 
    private List<Permission> extractRequiredPermissions(PlatformMessage message) {

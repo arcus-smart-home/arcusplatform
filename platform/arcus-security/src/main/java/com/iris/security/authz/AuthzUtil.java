@@ -27,7 +27,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.iris.Utils;
+import com.iris.capability.key.NamespacedKey;
 import com.iris.messages.ErrorEvent;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.security.authz.permission.InstancePermission;
 import com.iris.security.authz.permission.PermissionCode;
 import com.iris.security.authz.permission.PermissionFactory;
@@ -41,6 +43,29 @@ public class AuthzUtil {
    private static final Logger logger = LoggerFactory.getLogger(AuthzUtil.class);
 
    private AuthzUtil() {
+   }
+
+   /**
+    * The message type without its instance: devota:FirmwareUpdate:x is devota:FirmwareUpdate. A
+    * driver handles an instanced type with the named type's handler when it has none for the
+    * instance, so a check on the exact type would let the instanced form past.
+    */
+   public static String namedType(String messageType) {
+      try {
+         NamespacedKey key = NamespacedKey.parse(messageType);
+         return key.isNamed() ? key.getNamedRepresentation() : messageType;
+      }
+      catch(IllegalArgumentException e) {
+         return messageType;
+      }
+   }
+
+   /**
+    * A device firmware update, in any form. The device installs whatever the URL in it serves, so
+    * only the place monitor subsystem, with a URL from the firmware catalog, may send one.
+    */
+   public static boolean isDeviceFirmwareUpdate(String messageType) {
+      return DeviceOtaCapability.FirmwareUpdateRequest.NAME.equals(namedType(messageType));
    }
 
    public static Set<String> getUniqueCapabilities(Collection<String> names) {

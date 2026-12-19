@@ -25,6 +25,7 @@ import com.iris.common.rule.time.TimeOfDay;
 import com.iris.common.time.DayOfWeek;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.type.TimeOfDayCommand;
+import com.iris.security.authz.AuthzUtil;
 
 public class TimeOfDayScheduledCommand extends ScheduledCommand {
    
@@ -154,6 +155,8 @@ public class TimeOfDayScheduledCommand extends ScheduledCommand {
       }
       Errors.assertRequiredParam(this.getDays(), TimeOfDayCommand.ATTR_DAYS);
       Errors.assertRequiredParam(this.getAttributes(), TimeOfDayCommand.ATTR_ATTRIBUTES);
+      // the scheduler sends the command as itself, and only the place monitor may send this
+      Errors.assertValidRequest(!AuthzUtil.isDeviceFirmwareUpdate(this.getMessageType()), "This command can't be scheduled");
    }
    
    /* (non-Javadoc)

@@ -31,6 +31,7 @@ import org.easymock.EasyMock;
 import org.junit.After;
 import org.junit.Test;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.iris.capability.definition.DefinitionRegistry;
@@ -39,6 +40,7 @@ import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
+import com.iris.messages.capability.DeviceOtaCapability;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubBackupCapability;
 import com.iris.messages.capability.HubCapability;
@@ -52,8 +54,11 @@ import com.iris.messages.event.MessageReceivedEvent;
 import com.iris.messages.event.ScheduledEvent;
 import com.iris.messages.model.serv.SchedulerModel;
 import com.iris.messages.service.SchedulerService.FireCommandRequest;
+import com.iris.messages.service.SchedulerService.ScheduleCommandsRequest;
+import com.iris.messages.service.SchedulerService.ScheduleCommandsResponse;
 import com.iris.messages.service.SchedulerService.ScheduleWeeklyCommandRequest;
 import com.iris.messages.service.SchedulerService.ScheduleWeeklyCommandResponse;
+import com.iris.messages.service.SchedulerService.UpdateWeeklyCommandRequest;
 import com.iris.platform.model.ModelEntity;
 import com.iris.platform.scheduler.SchedulerModelDao;
 import com.iris.population.PlacePopulationCacheManager;
@@ -239,5 +244,80 @@ public class PlatformSchedulerCapabilityDispatcherTest {
 
       assertTrue(SchedulerModel.getNextFireTime(dispatcher.getScheduler()).after(firstFire));
       assertTrue("the schedule should be committed", saves.get() > savedBefore);
+   }
+
+   // only the place monitor sends a device firmware update, and the device installs whatever the URL
+   // serves; a scheduled one would go out as the scheduler, so it isn't stored at all
+
+   private static final String[] FIRMWARE_UPDATES = {
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME,
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":",
+         DeviceOtaCapability.FirmwareUpdateRequest.NAME + ":x:y",
+   };
+
+   private static final Map<String, Object> FIRMWARE = ImmutableMap.of(
+         DeviceOtaCapability.FirmwareUpdateRequest.ATTR_URL, "https://example.com/firmware.ota");
+
+   private void assertNotStored(PlatformSchedulerCapabilityDispatcher dispatcher, String messageType) {
+      List<PlatformMessage> messages = sent();
+      assertTrue(messageType + " should return an error", refused(messages));
+      assertFalse(messageType + " should not be stored", messages.stream().anyMatch((message) ->
+            ScheduleWeeklyCommandResponse.NAME.equals(message.getMessageType()) || ScheduleCommandsResponse.NAME.equals(message.getMessageType())));
+      assertTrue(messageType + " should not be in the schedule", dispatcher.getScheduler().toMap().toString().indexOf("devota:") < 0);
+   }
+
+   @Test
+   public void testFirmwareUpdateIsNotStored() {
+      for(String type : FIRMWARE_UPDATES) {
+         PlatformSchedulerCapabilityDispatcher dispatcher = dispatcherFor(device);
+         handle(dispatcher, MessageBody.buildMessage(ScheduleWeeklyCommandRequest.NAME, ImmutableMap.of(
+               ScheduleWeeklyCommandRequest.ATTR_TARGET, device.getRepresentation(),
+               ScheduleWeeklyCommandRequest.ATTR_SCHEDULE, "WEEKLY",
+               ScheduleWeeklyCommandRequest.ATTR_DAYS, ImmutableSet.of("MON"),
+               ScheduleWeeklyCommandRequest.ATTR_TIME, "12:00:00",
+               ScheduleWeeklyCommandRequest.ATTR_MESSAGETYPE, type,
+               ScheduleWeeklyCommandRequest.ATTR_ATTRIBUTES, FIRMWARE
+         )));
+         assertNotStored(dispatcher, type);
+      }
+   }
+
+   @Test
+   public void testFirmwareUpdateIsNotStoredThroughScheduleCommands() {
+      for(String type : FIRMWARE_UPDATES) {
+         PlatformSchedulerCapabilityDispatcher dispatcher = dispatcherFor(device);
+         handle(dispatcher, MessageBody.buildMessage(ScheduleCommandsRequest.NAME, ImmutableMap.of(
+               ScheduleCommandsRequest.ATTR_TARGET, device.getRepresentation(),
+               ScheduleCommandsRequest.ATTR_COMMANDS, ImmutableList.of(ImmutableMap.of(
+                     "scheduleId", "WEEKLY",
+                     "days", ImmutableSet.of("MON"),
+                     "time", "12:00:00",
+                     "messageType", type,
+                     "attributes", FIRMWARE))
+         )));
+         assertNotStored(dispatcher, type);
+      }
+   }
+
+   @Test
+   public void testCommandCannotBeChangedIntoAFirmwareUpdate() {
+      for(String type : FIRMWARE_UPDATES) {
+         PlatformSchedulerCapabilityDispatcher dispatcher = dispatcherFor(device);
+         String commandId = schedule(dispatcher, device, Capability.CMD_SET_ATTRIBUTES, ImmutableMap.of("swit:state", "ON"));
+         handle(dispatcher, MessageBody.buildMessage(UpdateWeeklyCommandRequest.NAME, ImmutableMap.of(
+               UpdateWeeklyCommandRequest.ATTR_TARGET, device.getRepresentation(),
+               UpdateWeeklyCommandRequest.ATTR_SCHEDULE, "WEEKLY",
+               UpdateWeeklyCommandRequest.ATTR_COMMANDID, commandId,
+               UpdateWeeklyCommandRequest.ATTR_MESSAGETYPE, type,
+               UpdateWeeklyCommandRequest.ATTR_ATTRIBUTES, FIRMWARE
+         )));
+         assertNotStored(dispatcher, type);
+
+         // the command is left as it was
+         List<PlatformMessage> messages = fire(dispatcher, device, commandId);
+         assertTrue(reached(device, messages));
+         assertTrue(messages.stream().allMatch((message) -> !message.getMessageType().startsWith("devota:")));
+      }
    }
 }
