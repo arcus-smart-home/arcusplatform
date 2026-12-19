@@ -15,6 +15,8 @@
  */
 package com.iris.security;
 
+import java.util.Locale;
+
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -34,8 +36,8 @@ public class ParsedEmail {
       if(atIndex < 1) {
          throw new IllegalArgumentException("Invalid email address: " + email);
       }
-      parsed.domain = email.substring(atIndex + 1).toLowerCase();
-      parsed.user = email.substring(0, atIndex).toLowerCase();
+      parsed.domain = email.substring(atIndex + 1).toLowerCase(Locale.ROOT);
+      parsed.user = email.substring(0, atIndex).toLowerCase(Locale.ROOT);
 
       if (parsed.user.length() > 3) {
          parsed.user_0_3 = parsed.user.substring(0, 3);

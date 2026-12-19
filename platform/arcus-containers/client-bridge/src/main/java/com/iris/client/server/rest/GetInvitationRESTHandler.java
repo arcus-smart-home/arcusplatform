@@ -15,6 +15,8 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.Locale;
+
 import org.apache.commons.lang3.StringUtils;
 
 import com.google.common.base.Objects;
@@ -62,7 +64,7 @@ public class GetInvitationRESTHandler extends RESTHandler {
       Invitation invite = invitationDao.find(code);
 
       if(invite == null ||
-            !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail)) ||
+            !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail, Locale.ROOT)) ||
             invite.getAccepted() != null ||
             invite.getRejected() != null) {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");

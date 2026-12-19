@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -231,7 +232,7 @@ public class InvitationDAOImpl implements InvitationDAO {
                .setString(Column.stateProv.name(), invitation.getStateProv())
                .setString(Column.zipCode.name(), invitation.getZipCode())
                .setUuid(Column.inviteeId.name(), invitation.getInviteeId() == null ? null : UUID.fromString(invitation.getInviteeId()))
-               .setString(Column.inviteeEmail.name(), invitation.getInviteeEmail().toLowerCase())
+               .setString(Column.inviteeEmail.name(), invitation.getInviteeEmail().toLowerCase(Locale.ROOT))
                .setString(Column.inviteeFirstName.name(), invitation.getInviteeFirstName())
                .setString(Column.inviteeLastName.name(), invitation.getInviteeLastName())
                .setUuid(Column.invitorId.name(), UUID.fromString(invitation.getInvitorId()))
@@ -284,7 +285,7 @@ public class InvitationDAOImpl implements InvitationDAO {
 
       try(Context timer = acceptTimer.time()) {
          BoundStatement stmt = acceptExistingPerson.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code))
+            .setString(Column.code.name(), StringUtils.lowerCase(code, Locale.ROOT))
             .setInstant(Column.accepted.name(), new Date().toInstant());
          session.execute(stmt);
       }
@@ -298,7 +299,7 @@ public class InvitationDAOImpl implements InvitationDAO {
       try(Context timer = acceptWithInviteeTimer.time()) {
          BatchStatementBuilder batch = BatchStatement.builder(DefaultBatchType.LOGGED);
          BoundStatement stmt = accept.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code))
+            .setString(Column.code.name(), StringUtils.lowerCase(code, Locale.ROOT))
             .setInstant(Column.accepted.name(), new Date().toInstant())
             .setUuid(Column.inviteeId.name(), inviteeId);
          batch.addStatement(stmt);
@@ -313,7 +314,7 @@ public class InvitationDAOImpl implements InvitationDAO {
 
       try(Context timer = rejectTimer.time()) {
          BoundStatement stmt = reject.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code))
+            .setString(Column.code.name(), StringUtils.lowerCase(code, Locale.ROOT))
             .setInstant(Column.rejected.name(), new Date().toInstant())
             .setString(Column.rejectReason.name(), reason);
          session.execute(stmt);
@@ -326,7 +327,7 @@ public class InvitationDAOImpl implements InvitationDAO {
 
       try(Context timer = findTimer.time()) {
          BoundStatement stmt = select.bind()
-            .setString(Column.code.name(), StringUtils.lowerCase(code));
+            .setString(Column.code.name(), StringUtils.lowerCase(code, Locale.ROOT));
          return build(session.execute(stmt).one());
       }
    }

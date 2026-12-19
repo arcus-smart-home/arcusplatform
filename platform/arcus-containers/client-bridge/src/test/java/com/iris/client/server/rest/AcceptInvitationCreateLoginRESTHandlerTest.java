@@ -17,6 +17,7 @@ package com.iris.client.server.rest;
 
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -136,6 +137,19 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
       // the login is for the address as it was invited
       assertEquals(INVITEE_EMAIL, created.getValue().getEmail());
       assertNotNull(bus.poll());
+   }
+
+   @Test
+   public void testInvitedAddressMatchesOnATurkishLocale() throws Exception {
+      // in Turkish "I" lowercases to a dotless i
+      Locale original = Locale.getDefault();
+      Locale.setDefault(new Locale("tr", "TR"));
+      try {
+         testCreatesLoginForTheInvitedAddress();
+      }
+      finally {
+         Locale.setDefault(original);
+      }
    }
 
    @Test
