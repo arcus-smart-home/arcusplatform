@@ -58,6 +58,8 @@ The response contains the raw key — **this is the only time the full key is re
 
 Limits: maximum 10 keys per place.
 
+Once the key is stored, the account owner gets an email (`account.apikey.created`, LOW priority, so email only) naming the key's label and place and when it was created, in the place's time zone. It carries no part of the key, not even the prefix. A key keeps working after a password change or reset, so this email is how the owner finds out that someone else who got into the account created one. If the email can't be sent, the key is still created and returned, and a WARN is logged.
+
 ### List
 
 Send `apikey:ListKeys` to the place address. Returns all keys for the place with their metadata but never the full key — only a `keyPrefix` (e.g. `arcus_sk_0a1b2c3d`) for identification.
@@ -208,3 +210,4 @@ Default configuration (`api-bridge.properties`):
 - **Immediate revocation** — revoking or deleting a key disconnects all active sessions using it across all api-bridge instances (via a platform bus event from the key's place). Each session also checks its key again once it is registered, so a revocation made while it was connecting isn't missed, and a session ends when its key's `expiresAt` passes.
 - **Per-place limits** — maximum 10 keys per place to prevent abuse.
 - **Account owner only** — only the account owner can create, list, revoke, and delete API keys.
+- **Creation email** — the account owner is emailed when a key is created (see [Create](#create)). Changing or resetting the password does not revoke keys, so a key someone else created has to be revoked by hand.

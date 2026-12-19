@@ -63,8 +63,10 @@ EOF
         echo "clientPortAddress=${CLIENT_PORT_ADDRESS}" >> "${ZOOKEEPER_HOME}/conf/zoo.cfg"
     fi
 
+    # zkServer.sh's -XX:OnOutOfMemoryError='kill -9 %p' does nothing to PID 1,
+    # which ZooKeeper is (see zookeeper_start), so have the JVM exit itself.
     cat >"${ZOOKEEPER_HOME}/conf/java.env" <<EOF
-export JVMFLAGS="-Xmx64m -Xms64m"
+export JVMFLAGS="-Xmx64m -Xms64m -XX:+ExitOnOutOfMemoryError"
 EOF
 }
 
@@ -74,7 +76,12 @@ EOF
 
 zookeeper_start() {
     echo "Starting Apache Zookeeper Server..."
-    "/bin/su" -p -s /bin/bash -c "${ZOOKEEPER_HOME}/bin/zkServer.sh start-foreground" zookeeper
+    # exec all the way down (zkServer.sh execs java), so ZooKeeper is PID 1 and
+    # gets docker stop's SIGTERM. Under a script it never did, and Docker killed
+    # it after 10 seconds; su would forward the signal but kills its child 2
+    # seconds later regardless. setpriv keeps the environment, as su -p did.
+    exec setpriv --reuid=zookeeper --regid=zookeeper --init-groups \
+        "${ZOOKEEPER_HOME}/bin/zkServer.sh" start-foreground
 }
 
 ################################################################################

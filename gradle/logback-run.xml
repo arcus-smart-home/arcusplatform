@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Console logging for the run task (see gradle/application.gradle). Several
+  logback.xml files reach a service's classpath and the first one,
+  common/arcus-protoc's, logs only warnings, so run points here instead.
+  Pass -PlogbackConfig=/path/to/logback.xml to use another file.
+-->
+<configuration>
+   <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder>
+         <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+      </encoder>
+   </appender>
+
+   <logger name="io.netty" level="INFO"/>
+   <logger name="org.apache" level="WARN"/>
+   <logger name="org.apache.kafka.clients.consumer.internals.Fetcher" level="ERROR"/>
+   <logger name="kafka" level="WARN"/>
+   <logger name="com.datastax" level="WARN"/>
+   <logger name="org.I0Itec" level="WARN"/>
+   <logger name="com.ning" level="WARN"/>
+   <logger name="state.change.logger" level="WARN"/>
+
+   <root level="INFO">
+      <appender-ref ref="CONSOLE"/>
+   </root>
+</configuration>

@@ -246,7 +246,7 @@ Indexes: `invitation_place_idx` (place → codes), `invitation_person_idx` (invi
 | `ipcd_device` | WiFi/IP device registration | `protocolAddress` |
 | `pairing_device` | In-progress pairing state | `(placeId, protocolAddress)` |
 | `device_driver` | Groovy driver scripts stored in DB | `(name, version)` |
-| `service` | Cluster membership / leader election | `(service, clusterId)` |
+| `service` | Cluster membership, only with `cluster.service.dao=cassandra` (the default keeps it in ZooKeeper; see [platform-services.md](platform-services.md#cluster-membership)) | `(service, clusterId)` |
 | `notification_audit` | Notification delivery audit log | `(id, time)` |
 | `cellbackup_time` | Cellular backup usage tracking (no longer written) | `(dayhour, minute, hubId)` |
 | `resource_bundle` | Localized strings | `((bundle, locale), key)` |

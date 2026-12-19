@@ -16,30 +16,39 @@
 package com.iris.platform.services.apikey.handlers;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.shiro.authz.permission.WildcardPermission;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.iris.core.dao.AccountDAO;
 import com.iris.core.dao.ApiKeyDAO;
+import com.iris.core.notification.Notifications;
 import com.iris.core.platform.ContextualRequestMessageHandler;
 import com.iris.core.platform.PlatformMessageBus;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
+import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.errors.ErrorEventException;
 import com.iris.messages.errors.Errors;
 import com.iris.messages.service.ApiKeyService;
+import com.iris.messages.services.PlatformConstants;
 import com.iris.messages.model.Place;
 import com.iris.platform.services.AccountOwnerCheck;
 import com.iris.security.apikey.ApiKey;
@@ -48,6 +57,8 @@ import com.iris.security.authz.permission.PermissionCode;
 
 @Singleton
 public class CreateApiKeyHandler implements ContextualRequestMessageHandler<Place> {
+
+   private static final Logger logger = LoggerFactory.getLogger(CreateApiKeyHandler.class);
 
    public static final String MESSAGE_TYPE = "apikey:Create";
    public static final int MAX_KEYS_PER_PLACE = 10;
@@ -58,6 +69,9 @@ public class CreateApiKeyHandler implements ContextualRequestMessageHandler<Plac
    private static final Set<String> OPERATIONS = Stream
          .concat(Stream.of("*"), Arrays.stream(PermissionCode.values()).map(PermissionCode::name))
          .collect(Collectors.toSet());
+
+   private static final DateTimeFormatter CREATED_FORMAT = DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h:mm a z", Locale.US);
+   private static final ZoneId DEFAULT_ZONE = ZoneId.of("UTC");
 
    private final ApiKeyDAO apiKeyDao;
    private final AccountDAO accountDao;
@@ -172,6 +186,10 @@ public class CreateApiKeyHandler implements ContextualRequestMessageHandler<Plac
       // Broadcast so the history service can record who created the key
       emitApiKeyCreated(context, msg.getActor(), apiKey);
 
+      // A key keeps working after a password change or reset, so this email is how the owner finds out
+      // that someone else who got into the account made one
+      sendCreatedEmail(context, apiKey);
+
       return MessageBody.buildMessage(
             "apikey:CreateResponse",
             ImmutableMap.of(
@@ -192,6 +210,44 @@ public class CreateApiKeyHandler implements ContextualRequestMessageHandler<Plac
             .withActor(actor)
             .create();
       bus.send(event);
+   }
+
+   /**
+    * Emails the person the key belongs to; LOW priority goes by email only, like a passkey notice. The key
+    * is already stored, so a failure here is logged and the key is still returned. The email never carries
+    * any part of the raw key.
+    */
+   private void sendCreatedEmail(Place place, ApiKey apiKey) {
+      try {
+         bus.send(Notifications.builder()
+               .withPersonId(apiKey.getPersonId())
+               .withPlaceId(place.getId())
+               .withPopulation(place.getPopulation())
+               .withSource(Address.platformService(PlatformConstants.SERVICE_PLACES))
+               .withPriority(NotificationCapability.NotifyRequest.PRIORITY_LOW)
+               .withMsgKey(Notifications.ApiKeyCreated.KEY)
+               .addMsgParam(Notifications.ApiKeyCreated.PARAM_LABEL, emailLabel(apiKey.getLabel()))
+               .addMsgParam(Notifications.ApiKeyCreated.PARAM_CREATED, formatCreated(apiKey.getCreated(), place))
+               .create());
+      }
+      catch (RuntimeException e) {
+         logger.warn("Unable to send the API key created email for key [{}] at place [{}]", apiKey.getId(), place.getId(), e);
+      }
+   }
+
+   /**
+    * Whoever creates the key picks its label, and that may be someone else who got into the account, so line
+    * breaks and other control characters become one space and can't add lines to the plain-text email.
+    */
+   static String emailLabel(String label) {
+      return label.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+", " ");
+   }
+
+   /** In the place's time zone, or UTC if it has none, with the zone named. */
+   static String formatCreated(Instant created, Place place) {
+      TimeZone tz = place.getTimeZone().orNull();
+      ZoneId zone = tz != null ? tz.toZoneId() : DEFAULT_ZONE;
+      return CREATED_FORMAT.format(created.atZone(zone));
    }
 
    /** Parsed the way the authorizer parses a key's permissions. */

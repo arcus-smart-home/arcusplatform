@@ -199,7 +199,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
             hub.getId(), hub.getModel(), connType, session.getChannel().remoteAddress(), hardwareVersion, firmwareVersion, agentVersion);
 
       if (firmwareVersion == null || firmwareVersion.equalsIgnoreCase("unknown")) {
-         log.warn("Hub [{}] firmware version is unkown.");
+         log.warn("Hub [{}] firmware version is unknown", hub.getId());
          return false;
       }
 
@@ -210,12 +210,7 @@ public class HubConnectedHandler extends DirectMessageHandler {
       if (msgBody == null) {
     	  return false;
       }
-      PlatformMessage msg = PlatformMessage.buildMessage(
-         msgBody,
-         Address.platformService(PlatformConstants.SERVICE_HUB),
-         Address.fromString(hub.getAddress()))
-         .withPlaceId(hub.getPlace())
-         .create();
+      PlatformMessage msg = HubRegistrationRegistry.firmwareUpgradeRequest(msgBody, hub).create();
       sendToHub(session, msg);
    
       return true;

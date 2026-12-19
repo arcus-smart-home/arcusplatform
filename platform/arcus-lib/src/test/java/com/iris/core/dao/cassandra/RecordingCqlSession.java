@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import org.easymock.EasyMock;
 
@@ -33,13 +34,18 @@ import com.datastax.oss.driver.api.core.cql.BoundStatement;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
+import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
+import com.datastax.oss.driver.api.core.servererrors.SyntaxError;
 
 /**
  * A CqlSession for DAO tests, with no Cassandra behind it. It records the queries
- * prepared and the statements executed, with the values bound to them.
+ * prepared and the statements executed, with the values bound to them. Statements
+ * built with the query builder are recorded with their CQL and positional values.
  */
 final class RecordingCqlSession {
+   /** IN followed by neither a list nor a bind marker, which is what the driver 4 query builder renders for an empty list. */
+   private static final Pattern EMPTY_IN = Pattern.compile("\\bIN\\b\\s*+(?![(?:])");
 
    /** A prepared query and the values bound to it. */
    static final class Bound {
@@ -118,14 +124,28 @@ final class RecordingCqlSession {
       List<Bound> statements = new ArrayList<>();
       if (statement instanceof BatchStatement) {
          for (BatchableStatement<?> child : (BatchStatement) statement) {
-            statements.add(((Recorded) child).recorded());
+            statements.add(recorded(child));
          }
       }
       else {
-         statements.add(((Recorded) statement).recorded());
+         statements.add(recorded(statement));
+      }
+      for (Bound bound : statements) {
+         if (EMPTY_IN.matcher(bound.query).find()) {
+            // as Cassandra does, so a test can't pass with a statement it would refuse
+            throw new SyntaxError(null, "line 1: no viable alternative at input: " + bound.query);
+         }
       }
       executed.add(statements);
       return results.apply(statements.get(0));
+   }
+
+   private static Bound recorded(Statement<?> statement) {
+      if (statement instanceof SimpleStatement) {
+         SimpleStatement simple = (SimpleStatement) statement;
+         return new Bound(simple.getQuery(), simple.getPositionalValues());
+      }
+      return ((Recorded) statement).recorded();
    }
 
    private interface Handler {

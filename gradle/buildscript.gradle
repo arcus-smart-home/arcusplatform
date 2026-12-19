@@ -27,3 +27,11 @@ dependencies {
    // mailgun
    classpath 'com.github.mailgun:mailgun-java:1.0.0'
 }
+
+// The same check as gradle/subproject.gradle, for the build script classpath.
+configurations.all {
+   resolutionStrategy {
+      failOnDynamicVersions()
+      failOnChangingVersions()
+   }
+}

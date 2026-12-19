@@ -288,10 +288,10 @@ Configured via properties:
 
 ```properties
 hub.bridge.admin.addresses=SERV:hub:
-hub.bridge.admin.only.messages=hub:GetLogs,hub:StreamLogs,hub:SetLogLevel,hub:ResetLogLevels,hub:GetConfig,hub:SetConfig,hub4g:*,hubdebug:*,hubmetric:*
+hub.bridge.admin.only.messages=hub:GetLogs,hub:StreamLogs,hub:SetLogLevel,hub:ResetLogLevels,hub:GetConfig,hub:SetConfig,hubadv:FirmwareUpdate,hub4g:*,hubdebug:*,hubmetric:*
 ```
 
-Only service-level hub addresses can send admin-only messages (e.g., logs, configuration, debug commands, metrics) to a hub. `hub4g:*` stays on the list so a hub still running the old 4G controller can't be reached by anyone else.
+Only service-level hub addresses can send admin-only messages (e.g., logs, configuration, firmware updates, debug commands, metrics) to a hub. `hubadv:FirmwareUpdate` is on the list because the hub installs whatever its URL serves; the only sender is hub-bridge itself, when a hub connects below its target version. `hub4g:*` stays on the list so a hub still running the old 4G controller can't be reached by anyone else.
 
 ---
 

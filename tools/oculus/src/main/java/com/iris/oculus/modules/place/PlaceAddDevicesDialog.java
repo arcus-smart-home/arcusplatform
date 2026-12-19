@@ -73,7 +73,7 @@ public class PlaceAddDevicesDialog extends Dialog<Integer> implements PlaceAddDe
     */
    @Override
    protected void onHide() {
-      controller.stopAddingDevices();;
+      controller.stopSearching();
       super.onHide();
    }
 

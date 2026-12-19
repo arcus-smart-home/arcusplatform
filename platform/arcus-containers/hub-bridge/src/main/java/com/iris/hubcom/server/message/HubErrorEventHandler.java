@@ -35,6 +35,10 @@ import com.iris.population.PlacePopulationCacheManager;
  * real download/install failure never updated hub_registration's error
  * fields and a stuck upgrade looked identical to one that had simply never
  * been attempted.
+ *
+ * This sees every Error the hub sends, whatever request it answers, so the
+ * adaptor records only one answering the registry's FirmwareUpdateRequest
+ * (HubRegistrationRegistry.isFirmwareUpgradeReply).
  */
 @Singleton
 public class HubErrorEventHandler extends DirectMessageHandler {

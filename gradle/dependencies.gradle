@@ -28,9 +28,6 @@ ext.libraries << [
 		zsmartsystems_zigbee: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee:1.4.16.1",
 		zsmartsystems_zigbee_ember: "com.zsmartsystems.zigbee:com.zsmartsystems.zigbee.dongle.ember:1.4.16.1",
 
-// ZWave
-		openhab_zwave: "org.openhab.binding.zzsmartsystems_zigbeewave:org.openhab.binding.zwave:2.5.0-SNAPSHOT",
-
 // IPCD (IP-connected devices) — closed-source jar in libs/
 		ipcd: "ipcd-lib:ipcd-lib:1.0",
 
@@ -89,9 +86,9 @@ ext.libraries << [
 // JAXB Dependencies. 4.x is the Jakarta line: the API artifact is
 // jakarta.xml.bind:jakarta.xml.bind-api and the package is jakarta.xml.bind.*,
 // so the api and the runtime have to move together.
-		jaxb_xjc: "org.glassfish.jaxb:jaxb-xjc:4.0.9",
-		jaxb_impl: "org.glassfish.jaxb:jaxb-runtime:4.0.9",
-		jaxb_api: "jakarta.xml.bind:jakarta.xml.bind-api:4.0.5",
+		jaxb_xjc: "org.glassfish.jaxb:jaxb-xjc:4.0.10",
+		jaxb_impl: "org.glassfish.jaxb:jaxb-runtime:4.0.10",
+		jaxb_api: "jakarta.xml.bind:jakarta.xml.bind-api:4.0.6",
 
 // Encryption via Bouncy Castle
 		bouncycastle: "org.bouncycastle:bcprov-jdk18on:1.87",
@@ -147,7 +144,15 @@ ext.libraries << [
 		guava: "com.google.guava:guava:33.8.0-jre",
 		webauthn: "com.yubico:webauthn-server-core:2.10.1",
 		// webauthn-server-core asks for httpclient5 [5.0.0,6), which otherwise resolves to a prerelease
-		httpClient5: "org.apache.httpcomponents.client5:httpclient5:5.6.5",
+		httpClient5: "org.apache.httpcomponents.client5:httpclient5:5.6.6",
+		// webauthn-server-core also asks for cbor [4.5.1,5) and for these Jackson
+		// modules at [2.13.2.1,3). Nothing else fixes their versions, so Gradle
+		// fetches maven-metadata.xml from Maven Central to pick one, and CI fails
+		// when that answers 429. Keep the Jackson ones on jacksonCore's version.
+		upokecenterCbor: "com.upokecenter:cbor:4.5.6",
+		jacksonDataformatCbor: "com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:2.23.0",
+		jacksonDatatypeJdk8: "com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.23.0",
+		jacksonDatatypeJsr310: "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.23.0",
 		google_guava_testlib: "com.google.guava:guava-testlib:33.8.0-jre",
 		gson: "com.google.code.gson:gson:2.15.0",
 		commons_lang: "org.apache.commons:commons-lang3:3.22.0",
@@ -168,7 +173,7 @@ ext.libraries << [
 		jsr166y: "org.codehaus.jsr166-mirror:jsr166y:1.7.0",
 		jna: 'net.java.dev.jna:jna:5.19.1',
 		janino: 'org.codehaus.janino:commons-compiler:3.1.12',
-		oshi_core: 'com.github.oshi:oshi-core:7.8.1',
+		oshi_core: 'com.github.oshi:oshi-core:7.8.2',
 
 
 		//Swing
@@ -233,7 +238,7 @@ ext.libraries << [
 		pushy: dependencies.create("com.eatthepath:pushy:0.15.6") {
                         exclude group: "io.netty", module: "netty-all"
                 },
-		twilio: dependencies.create("com.twilio.sdk:twilio:13.2.1") {
+		twilio: dependencies.create("com.twilio.sdk:twilio:13.3.0") {
 			exclude group: "org.slf4j"
 		},
 
@@ -255,11 +260,11 @@ libraries.cucumber = [ libraries.cucumber_junit, libraries.cucumber_groovy, libr
 // so that Dependabot sees a concrete version: its Gradle parser takes the first
 // assignment it finds for a property, and a reference it cannot resolve makes it
 // drop the dependency altogether.
-ext.netty_version = "4.2.21.Final"
+ext.netty_version = "4.2.22.Final"
 if (project.hasProperty("netty_override_version"))
 	ext.netty_version = "${netty_override_version}"
 
-ext.tcnative_version = "2.0.86.Final"
+ext.tcnative_version = "2.0.87.Final"
 if (project.hasProperty("tcnative_override_version"))
 	ext.tcnative_version = "${tcnative_override_version}"
 

@@ -270,12 +270,13 @@ Given(~/^the driver variable (.+) is (.+)$/) { String variableName, String value
  *
  * EXAMPLE:
  *  Given the time driver variable test is 60 seconds ago
+ *  Given the millisecond driver variable test is 2 hours from now
  *  
  */
-Given(~/^the (time|millisecond) driver variable (.+) is (\d+) (\w+) (?:ago)?$/) { String type, String variableName, int delay, String units  ->
+Given(~/^the (time|millisecond) driver variable (.+) is (\d+) (\w+) ?(ago|from now)?$/) { String type, String variableName, int delay, String units, String direction  ->
 	long shift = convertToMs(delay, units)
 	long now = System.currentTimeMillis();
-	long newValue = System.currentTimeMillis()-shift
+	long newValue = "from now" == direction ? now + shift : now - shift
 	if ("time" == type){
 		context.getDeviceDriverContext().setVariable(variableName, new Date(newValue))
 	} else {
