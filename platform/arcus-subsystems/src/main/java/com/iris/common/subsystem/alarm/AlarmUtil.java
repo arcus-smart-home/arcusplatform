@@ -68,6 +68,7 @@ import com.iris.messages.model.subs.SafetySubsystemModel;
 import com.iris.messages.model.subs.SecurityAlarmModeModel;
 import com.iris.messages.model.subs.SecuritySubsystemModel;
 import com.iris.messages.model.subs.SubsystemModel;
+import com.iris.messages.service.AlarmService;
 import com.iris.messages.type.IncidentTrigger;
 
 public class AlarmUtil {
@@ -101,6 +102,21 @@ public class AlarmUtil {
          throw new ErrorEventException(AlarmErrors.NOHUB);
       }
       return mhub;
+   }
+
+   /**
+    * The method to send with a cancel. The alarm service requires KEYPAD or APP, but some cancels
+    * don't record one, such as the hub reporting no incident while the platform still has one.
+    * Those are sent as APP, which is also how the incident history labels anything that isn't
+    * KEYPAD, so the cancel isn't rejected and left in CANCELLING.
+    */
+   static String getCancelMethod(SubsystemContext<AlarmSubsystemModel> context) {
+      String method = context.getVariable(VAR_CANCELMETHOD).as(String.class);
+      if(AlarmService.CancelAlertRequest.METHOD_KEYPAD.equals(method) || AlarmService.CancelAlertRequest.METHOD_APP.equals(method)) {
+         return method;
+      }
+      context.logger().info("No valid cancel method [{}] recorded for place [{}], cancelling as [{}]", method, context.getPlaceId(), AlarmService.CancelAlertRequest.METHOD_APP);
+      return AlarmService.CancelAlertRequest.METHOD_APP;
    }
 
    public static void copyCallTree(SubsystemContext<AlarmSubsystemModel> context, CallTree callTree) {
