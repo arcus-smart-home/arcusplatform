@@ -82,11 +82,19 @@ public class DefaultSessionRegistryImpl implements SessionRegistry  {
          // is left to close on its own; count it as gone so created - destroyed stays the live count.
          logger.debug("Session [{}] replaced an existing session", ct);
          countDestroyed(previous);
+         replaced(previous, session);
       }
       else {
          logger.debug("Session registered [{}]", ct);
       }
       countCreated(session);
+   }
+
+   /**
+    * Called when {@link #putSession} replaces a session with a newer one for the same token, after
+    * the newer one is registered. Does nothing here.
+    */
+   protected void replaced(Session previous, Session current) {
    }
 
    @Override

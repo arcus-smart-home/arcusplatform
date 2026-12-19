@@ -86,8 +86,11 @@ public class HubDeleteHandler implements ContextualRequestMessageHandler<Hub> {
             .withPlaceId(placeId)
             .withPopulation(population)
             .create();
-      bus.send(deregister);      
+      // The row goes first: the agent factory resets on the deregistration, and a hub that connects
+      // again before that, still holding its account, must not find its row and be authorized for the
+      // place it was deleted from.
       hubDao.delete(hub);
+      bus.send(deregister);
 
       PlatformMessage deleted = PlatformMessage.buildBroadcast(
             MessageBody.buildMessage(Capability.EVENT_DELETED, ImmutableMap.of()),

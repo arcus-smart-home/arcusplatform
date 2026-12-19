@@ -18,15 +18,16 @@ package com.iris.core.dao.cassandra;
 import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.literal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
@@ -59,6 +60,7 @@ import com.iris.capability.key.NamespacedKey;
 import com.iris.capability.registry.CapabilityRegistry;
 import com.iris.core.dao.HubAttributesPersistenceFilter;
 import com.iris.core.dao.HubDAO;
+import com.iris.core.dao.PlatformOwnedHubAttributes;
 import com.iris.core.dao.cassandra.DeviceDAOImpl.NonEntityColumns;
 import com.iris.core.dao.metrics.DaoMetrics;
 import com.iris.device.attributes.AttributeKey;
@@ -99,6 +101,8 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private static final Timer findHubModelTimer = DaoMetrics.readTimer(HubDAO.class, "findHubModel");
    private static final Timer findHubModelForPlaceTimer = DaoMetrics.readTimer(HubDAO.class, "findHubModelForPlace");
    private static final Counter hubUpdateAttributesFailure = DaoMetrics.counter(HubDAO.class, "update.attributes.failure");
+   private static final Timer saveReportedTimer = DaoMetrics.updateTimer(HubDAO.class, "saveReported");
+   private static final Timer updateRegistrationStateTimer = DaoMetrics.updateTimer(HubDAO.class, "updateRegistrationState");
 
    private static final String TABLE = "hub";
    private static final String HUB_MAC_INDEX_TABLE = "hub_macaddr";
@@ -167,6 +171,20 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       HubEntityColumns.LAST_RESET
    };
 
+   // Only the platform sets these: the account, place and registration state, and the partition,
+   // which follows the place.
+   private static final Set<String> PLATFORM_OWNED_COLUMNS = ImmutableSet.of(
+      HubEntityColumns.ACCOUNT_ID,
+      HubEntityColumns.PLACE_ID,
+      HubEntityColumns.REGISTRATIONSTATE,
+      HubEntityColumns.PARTITION_ID
+   );
+
+   // What saveReported writes: COLUMN_ORDER less those, so a column added to COLUMN_ORDER is saved
+   // from reports too unless it is added to PLATFORM_OWNED_COLUMNS.
+   private static final String[] REPORTED_COLUMN_ORDER =
+         Arrays.stream(COLUMN_ORDER).filter((column) -> !PLATFORM_OWNED_COLUMNS.contains(column)).toArray(String[]::new);
+
    private static final String ATTRIBUTES_COLUMN = "attributes";
 
    private PreparedStatement streamByPartition;
@@ -185,6 +203,9 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    private PreparedStatement updateConnectionStateIfExists;
 
    private final PreparedStatement listPaged;
+
+   private final PreparedStatement saveReported;
+   private final PreparedStatement updateRegistrationState;
 
    private final Partitioner partitioner;
    private final CapabilityRegistry registry;
@@ -210,6 +231,25 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       insertPlaceIdx   = prepareInsertPlaceIndex();
       findIdForPlace   = prepareFindIdForPlace();
       deletePlaceIdx   = prepareDeletePlaceIndex();
+
+      // the base columns save's update writes, then the ones a hub's reports can change
+      saveReported =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumn(BaseEntityColumns.MODIFIED)
+               .addColumn(BaseEntityColumns.TAGS)
+               .addColumn(BaseEntityColumns.IMAGES)
+               .addColumns(REPORTED_COLUMN_ORDER)
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .prepare(session);
+
+      updateRegistrationState =
+            CassandraQueryBuilder
+               .update(TABLE)
+               .addColumn(BaseEntityColumns.MODIFIED)
+               .addColumn(HubEntityColumns.REGISTRATIONSTATE)
+               .addWhereColumnEquals(HubEntityColumns.ID)
+               .prepare(session);
 
       listPaged =
             CassandraQueryBuilder
@@ -330,34 +370,50 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
 
    @Override
    protected List<Object> getValues(Hub entity) {
-      List<Object> values = new LinkedList<Object>();
-      values.add(entity.getState());
-      values.add(entity.getAccount());
-      values.add(entity.getPlace());
-      values.add(entity.getCaps());
-      values.add(entity.getName());
-      values.add(entity.getVendor());
-      values.add(entity.getModel());
-      values.add(entity.getSerialNum());
-      values.add(entity.getHardwarever());
-      values.add(entity.getMac());
-      values.add(entity.getMfgInfo());
-      values.add(entity.getFirmwareGroup());
-      values.add(entity.getOsver());
-      values.add(entity.getAgentver());
-      values.add(entity.getBootloaderVer());
-      values.add(entity.getRegistrationState());
-      UUID placeId = entity.getPlace();
-      PlatformPartition partition =
-            placeId == null ?
-                  partitioner.getPartitionForHubId(entity.getId()) :
-                  partitioner.getPartitionForPlaceId(placeId);
-      values.add(partition.getId());
-      values.add(entity.getLastDeviceAddRemove());
-      values.add(entity.getLastReset());
+      List<Object> values = columnValues(entity, COLUMN_ORDER);
 
       log.trace("Hub:Values = [{}]", values );
       return values;
+   }
+
+   // the hub's values for the given columns of COLUMN_ORDER, in their order
+   private List<Object> columnValues(Hub entity, String[] columns) {
+      List<Object> values = new ArrayList<>(columns.length);
+      for(String column : columns) {
+         values.add(columnValue(entity, column));
+      }
+      return values;
+   }
+
+   private Object columnValue(Hub entity, String column) {
+      switch(column) {
+      case HubEntityColumns.STATE: return entity.getState();
+      case HubEntityColumns.ACCOUNT_ID: return entity.getAccount();
+      case HubEntityColumns.PLACE_ID: return entity.getPlace();
+      case HubEntityColumns.CAPS: return entity.getCaps();
+      case HubEntityColumns.NAME: return entity.getName();
+      case HubEntityColumns.VENDOR: return entity.getVendor();
+      case HubEntityColumns.MODEL: return entity.getModel();
+      case HubEntityColumns.SERIAL_NUM: return entity.getSerialNum();
+      case HubEntityColumns.HARDWARE_VER: return entity.getHardwarever();
+      case HubEntityColumns.MAC_ADDRESS: return entity.getMac();
+      case HubEntityColumns.MFG_INFO: return entity.getMfgInfo();
+      case HubEntityColumns.FIRMWARE_GROUP: return entity.getFirmwareGroup();
+      case HubEntityColumns.OS_VER: return entity.getOsver();
+      case HubEntityColumns.AGENT_VER: return entity.getAgentver();
+      case HubEntityColumns.BOOTLOADER_VER: return entity.getBootloaderVer();
+      case HubEntityColumns.REGISTRATIONSTATE: return entity.getRegistrationState();
+      case HubEntityColumns.PARTITION_ID:
+         UUID placeId = entity.getPlace();
+         PlatformPartition partition =
+               placeId == null ?
+                     partitioner.getPartitionForHubId(entity.getId()) :
+                     partitioner.getPartitionForPlaceId(placeId);
+         return partition.getId();
+      case HubEntityColumns.LAST_DEVICE_ADD_REMOVE: return entity.getLastDeviceAddRemove();
+      case HubEntityColumns.LAST_RESET: return entity.getLastReset();
+      default: throw new IllegalArgumentException("No value for hub column " + column);
+      }
    }
 
    @Override
@@ -552,6 +608,39 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       });
    }
 
+   /**
+    * One UPDATE of the hub table, with no read and no index statements. save's update would also
+    * write the account, place and registration state as they were read, and, finding no row when the
+    * hub had been deleted since, insert the account and place index entries again.
+    */
+   @Override
+   public void saveReported(Hub hub) {
+      Preconditions.checkNotNull(hub.getId(), "hub id cannot be null");
+      List<Object> values = new ArrayList<>(REPORTED_COLUMN_ORDER.length + 4);
+      values.add(new Date().toInstant());
+      values.add(hub.getTags());
+      values.add(hub.getImages());
+      values.addAll(columnValues(hub, REPORTED_COLUMN_ORDER));
+      values.add(hub.getId());
+      BoundStatement bs = saveReported.bind(values.toArray());
+      try(Context ctxt = saveReportedTimer.time()) {
+         session.execute(bs);
+      }
+   }
+
+   /**
+    * One UPDATE of the registration state, with no read and no index statements. Not conditional:
+    * a condition would need a Paxos round at the platform's serial consistency.
+    */
+   @Override
+   public void updateRegistrationState(String hubId, String registrationState) {
+      Preconditions.checkNotNull(hubId, "hub id cannot be null");
+      BoundStatement bs = updateRegistrationState.bind(new Date().toInstant(), registrationState, hubId);
+      try(Context ctxt = updateRegistrationStateTimer.time()) {
+         session.execute(bs);
+      }
+   }
+
    @Override
    public boolean updateConnectionState(String hubId, String state, Object lastChange, String expectedLastChange) {
       Date ts = new Date();
@@ -601,17 +690,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    }
 
    private Map<String,Object> toAttributes(Row r) {
-      Map<String, String> encoded = r.getMap(NonEntityColumns.ATTRIBUTES, String.class, String.class);
-      AttributeMap attributes = AttributeMap.newMap();
-      for(Map.Entry<String, String> entry: encoded.entrySet()) {
-         AttributeKey<?> key = key(entry.getKey());
-         if(key == null) {
-            continue;
-         }
-         Object value = deserialize(key, entry.getValue());
-         attributes.add(key.coerceToValue(value));
-      }
-      Map<String, Object> model = attributes.toMap();
+      Map<String, Object> model = decodeAttributes(r.getMap(NonEntityColumns.ATTRIBUTES, String.class, String.class), this::key);
 
       // base attributes
       String id = r.getString(HubEntityColumns.ID);
@@ -679,7 +758,29 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
       return attribute.getKey();
    }
 
-   private Object deserialize(AttributeKey<?> key, String value) {
+   /**
+    * The attributes column. The typed columns hold the attributes only the platform sets, and a value
+    * for one of them here was written by the hub (connects used to save everything it reported), so it
+    * is left out: it must not stand in for a typed column that is empty, as the account and place are
+    * for an orphaned or unregistered hub.
+    */
+   static Map<String, Object> decodeAttributes(Map<String, String> encoded, Function<String, AttributeKey<?>> keys) {
+      AttributeMap attributes = AttributeMap.newMap();
+      for(Map.Entry<String, String> entry: encoded.entrySet()) {
+         if(PlatformOwnedHubAttributes.isPlatformOwned(entry.getKey())) {
+            continue;
+         }
+         AttributeKey<?> key = keys.apply(entry.getKey());
+         if(key == null) {
+            continue;
+         }
+         Object value = deserialize(key, entry.getValue());
+         attributes.add(key.coerceToValue(value));
+      }
+      return attributes.toMap();
+   }
+
+   private static Object deserialize(AttributeKey<?> key, String value) {
       if(value == null) {
          return null;
       }

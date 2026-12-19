@@ -30,6 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.PreDestroy;
 
 import org.eclipse.jdt.annotation.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.codahale.metrics.Timer;
 import com.google.inject.Inject;
@@ -54,6 +56,10 @@ import com.iris.bootstrap.annotations.WarmUp;
  */
 @Singleton
 public class HubSessionRegistry extends DefaultSessionRegistryImpl {
+   private static final Logger logger = LoggerFactory.getLogger(HubSessionRegistry.class);
+   // WebSocket close status for a normal closure
+   static final int CLOSE_REPLACED = 1000;
+
    private final Partitioner partitioner;
    private final IntraServiceMessageBus intraServiceBus;
    private final ScheduledExecutorService executor;
@@ -98,6 +104,23 @@ public class HubSessionRegistry extends DefaultSessionRegistryImpl {
       executor.shutdownNow();
    }
 
+   /**
+    * A hub that reconnects replaces its old session here, and the old connection used to be left to
+    * close on its own. Until it did, the old session stayed authorized for its place and the hub's
+    * frames on it were forwarded, so a hub holding two connections kept one acting for the place
+    * after the other was revoked (when the hub was deleted, for example). The old session is revoked
+    * now. That doesn't touch the new session's connection state: revoke doesn't tell the session
+    * listener the hub connected, and the listener ignores the disconnect of a replaced session.
+    * Sessions without a valid certificate all share one token, so they don't close each other.
+    */
+   @Override
+   protected void replaced(Session previous, Session current) {
+      if(previous instanceof HubSession && !HubClient.UNAUTHENTICATED_HUB_ID.equals(((HubSession) previous).getHubId())) {
+         logger.debug("Closing the replaced session of hub [{}]", ((HubSession) previous).getHubId());
+         ((HubSession) previous).revoke(HubSession.RevokeCause.REPLACED, CLOSE_REPLACED);
+      }
+   }
+
    public void heartbeat() {
       try(Timer.Context timer = heartbeatTimer.time()) {
          Map<PlatformPartition, Set<String>> connectedHubs = new LinkedHashMap<>(2 * partitionsPerHeartbeat);
@@ -110,7 +133,10 @@ public class HubSessionRegistry extends DefaultSessionRegistryImpl {
          }
          for(Session session: getSessions()) {
             HubSession hs = (HubSession) session;
-            accumulate(hs.getPartition(), hs.getHubId(), connectedHubs);
+            // a revoked session can stay registered until its socket closes, but the hub isn't connected
+            if(!hs.isRevoked()) {
+               accumulate(hs.getPartition(), hs.getHubId(), connectedHubs);
+            }
          }
          flush(connectedHubs);
       }

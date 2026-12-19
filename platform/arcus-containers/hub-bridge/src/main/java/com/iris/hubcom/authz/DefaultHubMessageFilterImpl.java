@@ -16,6 +16,7 @@
 package com.iris.hubcom.authz;
 
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ import com.iris.metrics.IrisMetricSet;
 import com.iris.metrics.IrisMetrics;
 import com.iris.protocol.ProtocolMessage;
 import com.iris.security.authz.AuthzUtil;
+import com.iris.util.LogThrottle;
 
 @Singleton
 public class DefaultHubMessageFilterImpl implements HubMessageFilter {
@@ -57,6 +59,8 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    private static final Counter PLACE_MISMATCH_PLATFORM = METRICS.counter("place.mismatch.platform");
    private static final Counter PLACE_MISMATCH_PROTOCOL = METRICS.counter("place.mismatch.protocol");
    private static final Counter S2_PIN_REJECTED = METRICS.counter("s2pin.rejected");
+   private static final Counter CLOSED_SESSION_DROPPED = METRICS.counter("closed.session.dropped");
+   private static final Counter UNSOLICITED_REGISTRATION_DROPPED = METRICS.counter("unsolicited.registration.dropped");
 
    public static final String ADMIN_ADDRESS_PROP = "hub.bridge.admin.address.predicate";
    public static final String ADMIN_ONLY_MESSAGES_PROP = "hub.bridge.admin.only.message.predicate";
@@ -64,6 +68,10 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
    private final Predicate<Address> adminAddress;
    private final Predicate<String> adminOnlyMessage;
    private final PlatformBusService platformBusService;
+   // once an hour per hub: a hub claiming another hub's address is a security event, but it can send
+   // such messages at message rate on as many connections as it likes
+   private final LogThrottle sourceMismatchWarnings = new LogThrottle(1, TimeUnit.HOURS);
+   private final LogThrottle misaddressedPinWarnings = new LogThrottle(1, TimeUnit.HOURS);
 
    @Inject
    public DefaultHubMessageFilterImpl(
@@ -75,33 +83,60 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       this.platformBusService = platformBusService;
    }
 
+   /**
+    * A revoked session is closing, and a replaced one belongs to a connection the hub has given up
+    * (or is holding on to beside its new one). Neither may act for the hub any more, so nothing
+    * passes either way.
+    */
+   private static boolean isClosed(HubSession session, Object msg) {
+      if(session.isClosed()) {
+         CLOSED_SESSION_DROPPED.inc();
+         logger.debug("Dropping message for closed session [{}]: {}", session, msg);
+         return true;
+      }
+      return false;
+   }
+
    @Override
    public boolean acceptFromHub(HubSession session, PlatformMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String hubId = session.getHubId();
       Address messageAddress = msg.getSource();
 
       // the DSK must not get out onto a broadcast, however the hub addressed it
       if(HubZwaveCapability.S2PinRequiredEvent.NAME.equals(msg.getMessageType()) && !isPairingSubsystem(session, msg.getDestination())) {
          S2_PIN_REJECTED.inc();
-         logger.warn("Dropping [{}] from hub [{}] not addressed to its pairing subsystem", msg.getMessageType(), hubId);
+         misaddressedPinWarnings.warn(logger, hubId, "Dropping [{}] from hub [{}] not addressed to its pairing subsystem", msg.getMessageType(), hubId);
          return false;
       }
 
       if(!Objects.equals(hubId, messageAddress.getHubId())) {
          SOURCE_MISMATCH.inc();
-         // warn once per session so a misbehaving hub can't flood the log at message rate
-         if(session.firstSourceMismatch()) {
-            logger.warn("Dropping message because source address [{}] with hubId [{}] does not match session address [{}]; further mismatches on this session log at debug", messageAddress, messageAddress.getHubId(), session);
-         } else {
-            logger.debug("Dropping message because source address [{}] with hubId [{}] does not match session address [{}]", messageAddress, messageAddress.getHubId(), session);
+         // the hub chooses the address, and can reconnect as often as it likes
+         sourceMismatchWarnings.warn(logger, hubId, "Dropping message because source address [{}] does not match session [{}]", LogThrottle.clean(messageAddress), hubId);
+         return false;
+      }
+
+      // An answer to a registration, which HubRegisteredResponseHandler authorizes the hub on. Only
+      // an answer to one hub-bridge sent or forwarded on this session is let through; otherwise a hub
+      // could have itself authorized past HubConnectedHandler's refusals (another account or place,
+      // firmware below the minimum). The agent addresses it to the hub service, an admin address, so
+      // the check for answers to admin requests below would let it through in any state.
+      String type = msg.getMessageType();
+      if(MessageConstants.MSG_HUB_REGISTERED_RESPONSE.equals(type)) {
+         if(session.answerRegistration()) {
+            return true;
          }
+         UNSOLICITED_REGISTRATION_DROPPED.inc();
+         logger.debug("Dropping a registration answer no registration was sent for: {}", session);
          return false;
       }
 
       // TODO:  presumably we want to allow firmware related messages regardless of whether or not
       // the hub has been fully authorized to allow a firmware update to take place the moment the
       // hub comes online
-      String type = msg.getMessageType();
       if(
             session.getState() == State.AUTHORIZED ||
             MessageConstants.MSG_HUB_CONNECTED_EVENT.equals(type) ||
@@ -115,11 +150,6 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
          return true;
       }
 
-      if(session.getState() == State.PENDING_REG_ACK && MessageConstants.MSG_HUB_REGISTERED_RESPONSE.equals(msg.getMessageType())) {
-         session.setState(State.REGISTERED);
-         return true;
-      }
-
       UNAUTHORIZED_PLATFORM_DROPPED.inc();
       logger.debug("Dropping message because hub is not authorized yet: {}", session);
       session.metrics().incPlatformMsgDiscardedCounter();
@@ -128,6 +158,9 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromHub(HubSession session, ProtocolMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       if(session.getState() != State.AUTHORIZED) {
          UNAUTHORIZED_PROTOCOL_DROPPED.inc();
          return false;
@@ -140,11 +173,7 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
       Address source = msg.getSource();
       if(source == null || !Objects.equals(hubId, source.getHubId())) {
          SOURCE_MISMATCH.inc();
-         if(session.firstSourceMismatch()) {
-            logger.warn("Dropping protocol message because source address [{}] does not belong to session [{}]; further mismatches on this session log at debug", source, session);
-         } else {
-            logger.debug("Dropping protocol message because source address [{}] does not belong to session [{}]", source, session);
-         }
+         sourceMismatchWarnings.warn(logger, hubId + " protocol", "Dropping protocol message because source address [{}] does not belong to session [{}]", LogThrottle.clean(source), hubId);
          return false;
       }
       return true;
@@ -152,6 +181,9 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromPlatform(HubSession session, PlatformMessage msg) {
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String placeId = msg.getPlaceId();
       boolean admin = adminAddress.apply(msg.getSource());
 
@@ -218,6 +250,10 @@ public class DefaultHubMessageFilterImpl implements HubMessageFilter {
 
    @Override
    public boolean acceptFromProtocol(HubSession session, ProtocolMessage msg) {
+      // device commands for the place, Z-Wave user codes among them
+      if(isClosed(session, msg)) {
+         return false;
+      }
       String placeId = msg.getPlaceId();
       if(placeId != null && placeId.equals(session.getActivePlace())) {
          return true;
