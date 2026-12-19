@@ -19,6 +19,7 @@ import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.stream.Collectors;
@@ -191,6 +192,7 @@ public class ClientServerModule extends AbstractIrisModule {
    private String disabledHandlersConfig = "";
 
    private Set<String> disabledHandlers = Collections.emptySet();
+   private final Set<String> disableableHandlers = new TreeSet<>();
    private ExecutorService executor;
    
    @Inject
@@ -204,12 +206,28 @@ public class ClientServerModule extends AbstractIrisModule {
    				.build();
    }
 
+   void setDisabledHandlers(String disabledHandlersConfig) {
+      this.disabledHandlersConfig = disabledHandlersConfig;
+   }
+
    private void bindHandler(Multibinder<RequestHandler> rhBindings, Class<? extends RequestHandler> handler) {
+      disableableHandlers.add(handler.getSimpleName());
       if (disabledHandlers.contains(handler.getSimpleName())) {
          log.warn("Handler {} is disabled via configuration", handler.getSimpleName());
          return;
       }
       rhBindings.addBinding().to(handler);
+   }
+
+   /**
+    * The names in client.disabled.handlers that don't name a handler that can be
+    * disabled. A misspelled name would otherwise leave its handler on without a
+    * word, so the module refuses to start with any.
+    */
+   static Set<String> unknownDisabledHandlers(Set<String> disabled, Set<String> disableable) {
+      Set<String> unknown = new TreeSet<>(disabled);
+      unknown.removeAll(disableable);
+      return unknown;
    }
 
    @Override
@@ -311,6 +329,14 @@ public class ClientServerModule extends AbstractIrisModule {
       /* Static resource handler */
       // should be bound last because its matcher is super-greedy 
       rhBindings.addBinding().to(WebAppStaticResources.class);
+
+      Set<String> unknown = unknownDisabledHandlers(disabledHandlers, disableableHandlers);
+      if (!unknown.isEmpty()) {
+         addError(
+            "client.disabled.handlers names %s, which can't be disabled or don't exist. The handlers that can be disabled are %s",
+            unknown, disableableHandlers
+         );
+      }
    }
    
    @Provides
