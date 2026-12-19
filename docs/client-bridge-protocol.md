@@ -85,17 +85,17 @@ The server validates the cookie via `SessionAuth` during the upgrade handshake. 
 
 ### WebSocket Path
 
-The configured path is `androidbus` (set via `web.socket.path` in `client-bridge.properties`), a legacy name from the original Android app. However, the server's `WebSocketUpgradeMatcher` only checks for the `Upgrade: websocket` header — **the path is not validated**. Any path is accepted for the WebSocket upgrade, since the upgrade check runs before any other HTTP handler.
+Clients connect to `/websocket`. That is the value of `web.socket.path` in `client-bridge.properties`, but the server's `WebSocketUpgradeMatcher` only checks for the `Upgrade: websocket` header — **the path is not validated**. Any path is accepted for the WebSocket upgrade, since the upgrade check runs before any other HTTP handler.
 
-The configured path is used server-side only in the `Sec-WebSocket-Location` response header during the handshake. In practice:
+The configured path is used server-side only to build the `Sec-WebSocket-Location` response header, which Netty sends only for the obsolete draft-00 (Hixie-76) handshake. The RFC 6455 handshake that every current client uses never sends it.
 
 | Client | Path Used | Notes |
 |---|---|---|
-| Android/iOS apps | `/androidbus` | Matches the configured `web.socket.path` |
-| Oculus (desktop test tool) | `/websocket` | Uses its own hardcoded path — works because the path is not enforced |
+| Oculus (desktop test tool) | `/websocket` | Hardcoded in `NettyIrisClient2` |
+| Android and iOS apps, web clients | `/websocket` | Hardcoded in each client |
 | API bridge | `/apibus` | Separate bridge service on port 8085 |
 
-Since the path is not enforced, new clients should use `/websocket` (the path used by Oculus) rather than `/androidbus`, which is specific to the Android app.
+`web.socket.path` used to be `androidbus`, a name left over from the original Android app. No client connected to that path.
 
 ## 3. Receive `SessionCreated`
 
@@ -724,7 +724,7 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 | Property | Default | Description |
 |---|---|---|
 | `port` | `8081` | Server listen port |
-| `web.socket.path` | `androidbus` | WebSocket endpoint path |
+| `web.socket.path` | `websocket` | WebSocket path reported in the draft-00 handshake; not enforced |
 | `auth.cookie.name` | `irisAuthToken` | Session cookie name |
 | `auth.cookie.secure` | `true` | Only send cookie over HTTPS |
 | `domain.name` | _(none)_ | Cookie domain (`"none"` to disable) |
@@ -754,7 +754,7 @@ The web app at `app.example.com` makes cross-origin requests to `client.example.
 
 1. **CORS** — the client-bridge's `cors.origins` is configured to include the web app's origin, and `Access-Control-Allow-Credentials: true` is set so the browser will send cookies cross-origin.
 2. **Cookie domain scoping** — the `domain.name` property is set to a shared parent domain (e.g. `.example.com`) so the `irisAuthToken` cookie set by the client-bridge is also sent on requests to any `*.example.com` subdomain. Without this, the browser would scope the cookie to `client.example.com` only and it would not be reusable across services on sibling subdomains.
-3. **WebSocket upgrade** — browsers include cookies matching the target origin when performing the WebSocket handshake, so the `irisAuthToken` cookie flows automatically to `wss://client.example.com:8081/androidbus` as long as the domain scope covers it.
+3. **WebSocket upgrade** — browsers include cookies matching the target origin when performing the WebSocket handshake, so the `irisAuthToken` cookie flows automatically to `wss://client.example.com:8081/websocket` as long as the domain scope covers it.
 
 ### Browser Client Flow
 
