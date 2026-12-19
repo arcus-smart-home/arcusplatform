@@ -447,7 +447,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public Map<String, Object> connected(String hubId) {
       Date ts = new Date();
-      BoundStatement bs = connected.bind(HubCapability.STATE_NORMAL, JSON.toJson(HubConnectionCapability.STATE_ONLINE), JSON.toJson(ts), ts.toInstant(), hubId);
+      BoundStatement bs = connectionStateWrite(connected.bind(HubCapability.STATE_NORMAL, JSON.toJson(HubConnectionCapability.STATE_ONLINE), JSON.toJson(ts), ts.toInstant(), hubId));
       Address hubAddress = Address.hubService(hubId, HubCapability.NAMESPACE);
       try(Context ctx = connectedTimer.time()) {
          ResultSet rs = session.execute(bs);
@@ -493,7 +493,7 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public Map<String, Object> disconnected(String hubId) {
       Date ts = new Date();
-      BoundStatement bs = disconnected.bind(HubCapability.STATE_DOWN, JSON.toJson(HubConnectionCapability.STATE_OFFLINE), JSON.toJson(ts), ts.toInstant(), hubId);
+      BoundStatement bs = connectionStateWrite(disconnected.bind(HubCapability.STATE_DOWN, JSON.toJson(HubConnectionCapability.STATE_OFFLINE), JSON.toJson(ts), ts.toInstant(), hubId));
       try(Context ctx = disconnectedTimer.time()) {
          ResultSet rs = session.execute(bs);
          if( !rs.wasApplied() ) {
@@ -555,12 +555,27 @@ public class HubDAOImpl extends BaseCassandraCRUDDao<String, Hub> implements Hub
    @Override
    public boolean updateConnectionState(String hubId, String state, Object lastChange, String expectedLastChange) {
       Date ts = new Date();
-      BoundStatement bs = expectedLastChange != null
+      BoundStatement bs = connectionStateWrite(expectedLastChange != null
             ? updateConnectionState.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId, expectedLastChange)
-            : updateConnectionStateIfExists.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId);
+            : updateConnectionStateIfExists.bind(JSON.toJson(state), JSON.toJson(lastChange), ts.toInstant(), hubId));
       try(Context ctx = updateConnectionStateTimer.time()) {
          return session.execute(bs).wasApplied();
       }
+   }
+
+   /**
+    * Runs a conditional write of a hub's connection state at LOCAL_SERIAL, so the Paxos
+    * round needs a quorum of this datacenter only. At the driver's default, SERIAL, it
+    * needs one across every datacenter, and a hub that connected while another datacenter
+    * was unreachable stayed marked offline until it reconnected.
+    * <p>
+    * Only these writes are relaxed: a hub has one connection, so in practice one writer.
+    * Other conditional writes (logins, tokens, id sequences) rely on SERIAL.
+    * <p>
+    * Driver statements are immutable, so execute the statement this returns.
+    */
+   private static BoundStatement connectionStateWrite(BoundStatement statement) {
+      return statement.setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
    }
 
    @Override
