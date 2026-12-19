@@ -46,6 +46,7 @@ import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
 import com.iris.messages.service.InvitationService;
 import com.iris.messages.type.Invitation;
+import com.iris.security.authz.AuthorizationGrant;
 import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
 import com.iris.test.Modules;
@@ -99,6 +100,12 @@ public class AcceptInvitationCreateLoginRESTHandlerTest extends IrisMockTestCase
 
       EasyMock.expect(invitationDao.find(CODE)).andReturn(invite).anyTimes();
       EasyMock.expect(placeDao.findById(place.getId())).andReturn(place).anyTimes();
+
+      // the person who sent the invitation still has access to the place
+      AuthorizationGrant inviterGrant = new AuthorizationGrant();
+      inviterGrant.setEntityId(UUID.fromString(inviterId));
+      inviterGrant.setPlaceId(place.getId());
+      EasyMock.expect(grantDao.findForEntity(UUID.fromString(inviterId))).andReturn(Arrays.asList(inviterGrant)).anyTimes();
    }
 
    @Override
