@@ -15,18 +15,17 @@
  */
 package com.iris.agent.zwave.spy;
 
-import javax.servlet.http.HttpServletRequest;
-
-import com.iris.agent.http.servlet.SpyApiServlet;
+import com.iris.agent.http.HttpServerRequest;
+import com.iris.agent.http.spy.SpyApiHandler;
 import com.iris.agent.spy.SpyPlugIn;
 
 public class MsgApiSpyPlugin implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
+   public Object apply(HttpServerRequest input) {
       StringBuffer sb = new StringBuffer();
       ZWSpy.INSTANCE.getZipMessages().forEach(m -> sb.append(m).append("\n"));
-      return SpyApiServlet.pack(sb.toString());
+      return SpyApiHandler.pack(sb.toString());
    }
 
    @Override

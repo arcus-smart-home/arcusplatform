@@ -15,117 +15,102 @@
  */
 package com.iris.agent.http;
 
-import java.io.IOException;
-import java.io.Writer;
-import java.util.LinkedHashMap;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-
-import javax.servlet.Servlet;
-import javax.servlet.ServletException;
-import javax.servlet.http.HttpServlet;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
 
 import org.eclipse.jdt.annotation.Nullable;
-import org.eclipse.jetty.server.HttpConfiguration;
-import org.eclipse.jetty.server.HttpConnectionFactory;
-import org.eclipse.jetty.server.Request;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.server.handler.ContextHandlerCollection;
-import org.eclipse.jetty.server.handler.ErrorHandler;
-import org.eclipse.jetty.servlet.ServletContextHandler;
-import org.eclipse.jetty.servlet.ServletHolder;
-import org.eclipse.jetty.util.thread.ExecutorThreadPool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.common.collect.ImmutableMap;
 import com.iris.agent.hal.IrisHal;
-import com.iris.agent.http.servlet.SpyApiServlet;
-import com.iris.agent.http.servlet.SpyServlet;
+import com.iris.agent.http.spy.SpyApiHandler;
+import com.iris.agent.http.spy.SpyHandler;
 import com.iris.agent.spy.SpyService;
-import com.iris.agent.storage.StorageService;
 
+import io.netty.bootstrap.ServerBootstrap;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelOption;
+import io.netty.channel.ChannelPipeline;
+import io.netty.channel.EventLoopGroup;
+import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.socket.SocketChannel;
+import io.netty.channel.socket.nio.NioServerSocketChannel;
+import io.netty.handler.codec.DateFormatter;
+import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.FullHttpRequest;
+import io.netty.handler.codec.http.FullHttpResponse;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpServerCodec;
+import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http.QueryStringDecoder;
+import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.util.concurrent.DefaultEventExecutorGroup;
+import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.EventExecutorGroup;
+
+/**
+ * The hub's local HTTP server on port 8080: the OS version page at "/", the
+ * UPnP device description under "/upnp", and the spy pages when
+ * IRIS_HUB_SPY_ACTIVE is set. It answers GET and HEAD only.
+ */
 public final class HttpServer {
    private static final Logger log = LoggerFactory.getLogger(HttpServer.class);
-   private static @Nullable Server server;
-   private static @Nullable ContextHandlerCollection contexts;
-   private static @Nullable Map<String,Map<Integer,Connector>> connectors;
-   private static @Nullable Context mainContext;
-   private static @Nullable Connector mainConnector;
 
    public static final int PORT = 8080;
+
+   // Every request here is a small GET, so the limits are small too.
+   static final int MAX_INITIAL_LINE = 4096;
+   static final int MAX_HEADER_SIZE = 8192;
+   static final int MAX_CHUNK_SIZE = 8192;
+   static final int MAX_CONTENT = 8192;
+   // Jetty's default idle timeout, which this server used before.
+   static final int IDLE_SECONDS = 30;
+   private static final long STOP_MILLIS = 500;
+   private static final long QUIET_MILLIS = 100;
+
+   private static final Map<String, HttpHandler> exact = new ConcurrentHashMap<>();
+   private static final Map<String, HttpHandler> prefixes = new ConcurrentHashMap<>();
+
+   private static final Object LOCK = new Object();
+   private static @Nullable Channel serverChannel;
+   private static @Nullable EventLoopGroup acceptGroup;
+   private static @Nullable EventLoopGroup ioGroup;
+   private static @Nullable EventExecutorGroup handlerGroup;
 
    private HttpServer() {
    }
 
-   public static void addServlet(String path, Servlet servlet) {
-      Context ctx = getMainContext();
-      ctx.addServlet(path, servlet);
+   /** Answers requests for exactly this path. */
+   public static void register(String path, HttpHandler handler) {
+      exact.put(path, handler);
    }
 
-   public static Context registerContext(String contextPath) {
-      DefaultContext ctx = new DefaultContext(contextPath);
-      getContexts().addHandler(ctx.context);
-
-      ctx.start();
-      return ctx;
-   }
-
-   public static Connector registerConnector(int port) {
-      return registerConnector("", port);
-   }
-
-   public static Connector registerConnector(String host, int port) {
-      Map<String,Map<Integer,Connector>> conns = connectors;
-      if (conns == null) {
-         throw new RuntimeException("http server not started");
+   /**
+    * Answers requests for this path and everything under it: "/upnp" takes
+    * "/upnp" and "/upnp/...", but not "/upnpx". An exact registration wins.
+    */
+   public static void registerPrefix(String prefix, HttpHandler handler) {
+      String normalized = prefix;
+      while (normalized.length() > 1 && normalized.endsWith("/")) {
+         normalized = normalized.substring(0, normalized.length() - 1);
       }
-
-      synchronized (conns) {
-         Map<Integer,Connector> existingHost = conns.get(host);
-         Connector existingConn = (existingHost != null) ? existingHost.get(port) : null;
-         if (existingConn != null) {
-            return existingConn;
-         }
-
-         DefaultConnector conn = (host.isEmpty()) ? new DefaultConnector(getServer(),port)
-                                                  : new DefaultConnector(getServer(),host,port);
-         if (existingHost == null) {
-            existingHost = new LinkedHashMap<>();
-            conns.put(host, existingHost);
-         }
-
-         existingHost.put(port, conn);
-
-         conn.start();
-         return conn;
-      }
-   }
-
-   @Nullable
-   public static Connector getConnector(int port) {
-      return getConnector("", port);
-   }
-
-   @Nullable
-   public static Connector getConnector(String host, int port) {
-      Map<String,Map<Integer,Connector>> conns = connectors;
-      if (conns == null) {
-         throw new RuntimeException("http server not started");
-      }
-
-      synchronized (conns) {
-         Map<Integer,Connector> existingHost = conns.get(host);
-         return (existingHost != null) ? existingHost.get(port) : null;
-      }
+      prefixes.put(normalized, handler);
    }
 
    /////////////////////////////////////////////////////////////////////////////
@@ -133,272 +118,186 @@ public final class HttpServer {
    /////////////////////////////////////////////////////////////////////////////
 
    public static void start() {
-      try {
-         DefaultContext main = new DefaultContext();
-         String base = StorageService.getFile("agent:///www").getPath();
-         
-         org.eclipse.jetty.servlet.DefaultServlet defServlet = new org.eclipse.jetty.servlet.DefaultServlet();
-         main.addServlet("/", defServlet, ImmutableMap.<String,String>of(
-            "dirAllowed", "false",
-            "welcomeServlets", "true",
-            "resourceBase", base
-         ));
-
-         main.context.setWelcomeFiles(new String[] { "index.html" });
-         main.addServlet("/index.html", new DefaultServlet());
-         if (SpyService.INSTANCE.isActive()) {
-         	main.addServlet("/spy/api", new SpyApiServlet());
-         	main.addServlet("/spy", new SpyServlet());
+      synchronized (LOCK) {
+         if (serverChannel != null) {
+            return;
          }
 
-         main.context.setErrorHandler(new ErrorPage());
+         register("/", HttpServer::osVersionPage);
+         register("/index.html", HttpServer::osVersionPage);
+         if (SpyService.INSTANCE.isActive()) {
+            register("/spy", new SpyHandler());
+            register("/spy/api", new SpyApiHandler());
+         }
 
-         ContextHandlerCollection ctxs = new ContextHandlerCollection();
-         ctxs.addHandler(main.context);
+         EventLoopGroup accept = new NioEventLoopGroup(1, new DefaultThreadFactory("http-accept", true));
+         EventLoopGroup io = new NioEventLoopGroup(1, new DefaultThreadFactory("http-io", true));
+         EventExecutorGroup handlers = new DefaultEventExecutorGroup(2, new DefaultThreadFactory("http", true));
+         try {
+            ServerBootstrap bootstrap = new ServerBootstrap()
+               .group(accept, io)
+               .channel(NioServerSocketChannel.class)
+               .option(ChannelOption.SO_REUSEADDR, true)
+               .childHandler(new ChannelInitializer<SocketChannel>() {
+                  @Override
+                  protected void initChannel(SocketChannel ch) {
+                     initPipeline(ch.pipeline(), handlers);
+                  }
+               });
 
-         ThreadFactory tf = new HttpThreadFactory();
-         BlockingQueue<Runnable> queue = new SynchronousQueue<>();
-         ThreadPoolExecutor exec = new ThreadPoolExecutor(4,16,60,TimeUnit.SECONDS,queue,tf);
-
-         Server srv = new Server(new ExecutorThreadPool(exec));
-         srv.setHandler(ctxs);
-         srv.setStopAtShutdown(false);
-         srv.setStopTimeout(500);
-
-         Map<String,Map<Integer,Connector>> conns = new LinkedHashMap<>();
-         Map<Integer,Connector> dconns = new LinkedHashMap<>();
-         conns.put("", dconns);
-
-         DefaultConnector conn = new DefaultConnector(srv,PORT);
-         srv.setConnectors(new ServerConnector[] { conn.connector });
-         dconns.put(PORT, conn);
-
-         mainConnector = conn;
-         connectors = conns;
-
-         mainContext = main;
-         contexts = ctxs;
-
-         server = srv;
-         srv.start();
-      } catch (Exception ex) {
-         log.warn("failed to start http server:", ex);
+            serverChannel = bootstrap.bind(PORT).syncUninterruptibly().channel();
+            acceptGroup = accept;
+            ioGroup = io;
+            handlerGroup = handlers;
+         } catch (Exception ex) {
+            log.warn("failed to start http server:", ex);
+            stopGroups(accept, io, handlers);
+         }
       }
    }
 
    public static void shutdown() {
+      synchronized (LOCK) {
+         Channel channel = serverChannel;
+         serverChannel = null;
+         if (channel != null) {
+            channel.close().awaitUninterruptibly(STOP_MILLIS);
+         }
+
+         stopGroups(acceptGroup, ioGroup, handlerGroup);
+         acceptGroup = null;
+         ioGroup = null;
+         handlerGroup = null;
+      }
+   }
+
+   /**
+    * Stops the groups in order, each with a short quiet period. Closing a
+    * connection hands its pipeline teardown from the io loop to the handler
+    * executor and back, so an io loop that stopped at once would refuse the
+    * second hop.
+    */
+   private static void stopGroups(@Nullable EventExecutorGroup... groups) {
+      for (EventExecutorGroup group : groups) {
+         if (group != null) {
+            group.shutdownGracefully(QUIET_MILLIS, STOP_MILLIS, TimeUnit.MILLISECONDS).awaitUninterruptibly(2 * STOP_MILLIS);
+         }
+      }
+   }
+
+   /////////////////////////////////////////////////////////////////////////////
+   // Request handling
+   /////////////////////////////////////////////////////////////////////////////
+
+   /**
+    * The handler runs on its own executor (null runs it on the channel's event
+    * loop, which the tests use), so a slow handler doesn't hold up the network.
+    */
+   static void initPipeline(ChannelPipeline pipeline, @Nullable EventExecutorGroup handlers) {
+      pipeline.addLast("idle", new IdleStateHandler(0, 0, IDLE_SECONDS));
+      pipeline.addLast("idle-close", new CloseWhenIdle());
+      pipeline.addLast("codec", new HttpServerCodec(MAX_INITIAL_LINE, MAX_HEADER_SIZE, MAX_CHUNK_SIZE));
+      pipeline.addLast("aggregator", new HttpObjectAggregator(MAX_CONTENT));
+      pipeline.addLast(handlers, "handler", new RequestHandler());
+   }
+
+   static HttpServerResponse respond(HttpMethod method, String uri) {
+      if (!HttpMethod.GET.equals(method) && !HttpMethod.HEAD.equals(method)) {
+         return HttpServerResponse.error(405);
+      }
+
+      String path;
+      Map<String, List<String>> parameters;
       try {
-         Server srv = server;
-         if (srv != null) {
-            srv.stop();
-         }
-
-         server = null;
-         contexts = null;
-         mainContext = null;
-      } catch (Exception ex) {
-         log.warn("failed to stop http server:", ex);
-      }
-   }
-
-   /////////////////////////////////////////////////////////////////////////////
-   // Utility methods
-   /////////////////////////////////////////////////////////////////////////////
-
-   private static Server getServer() {
-      Server srv = server;
-      if (srv == null) {
-         throw new RuntimeException("http server not started");
+         QueryStringDecoder decoder = new QueryStringDecoder(uri);
+         path = decoder.path();
+         parameters = decoder.parameters();
+      } catch (IllegalArgumentException ex) {
+         // A malformed %-escape.
+         return HttpServerResponse.error(400);
       }
 
-      return srv;
-   }
-
-   private static ContextHandlerCollection getContexts() {
-      ContextHandlerCollection ctxs = contexts;
-      if (ctxs == null) {
-         throw new RuntimeException("http server not started");
-      }
-
-      return ctxs;
-   }
-
-   private static Context getMainContext() {
-      Context ctx = mainContext;
-      if (ctx == null) {
-         throw new RuntimeException("http server not started");
-      }
-
-      return ctx;
-   }
-
-   /////////////////////////////////////////////////////////////////////////////
-   // Externally accessible handles
-   /////////////////////////////////////////////////////////////////////////////
-
-   public interface Connector {
-      void shutdown();
-      int getLocalPort();
-   }
-
-   public interface Context {
-      void addServlet(String path, Servlet servlet);
-      void addServlet(String path, Servlet servlet, Map<String,String> initParams);
-   }
-
-   /////////////////////////////////////////////////////////////////////////////
-   // Implementation details
-   /////////////////////////////////////////////////////////////////////////////
-
-   private static final class DefaultServlet extends HttpServlet {
-      private static final long serialVersionUID = -8339237275174978543L;
-
-      @Override
-      protected void doGet(@Nullable HttpServletRequest req, @Nullable HttpServletResponse resp) throws ServletException, IOException {
-         resp.setContentType("text/html");
-         resp.setStatus(HttpServletResponse.SC_OK);
-         resp.getWriter().println(
-            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.0 Frameset//EN\">" +
-            "<html><head></head><body>" + 
-            IrisHal.getOperatingSystemVersion() + 
-            "</body></html>"
-         );
-      }
-   }
-
-   private static final class ErrorPage extends ErrorHandler {
-      @Override
-      public void handle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response) throws IOException {
-         super.handle(target, baseRequest, request, response);
-      }
-
-      @Override
-      protected void handleErrorPage(HttpServletRequest request, Writer writer, int code, String message) throws IOException {
-         switch (code) {
-         case 403: handleForbidden(request, writer, code, message); break;
-         case 404: handleNotFound(request, writer, code, message); break;
-         default:  handleDefault(request, writer, code, message); break;
-         }
-
-      }
-
-      protected void handleForbidden(HttpServletRequest request, Writer writer, int code, String message) throws IOException {
-         writer.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.0 Frameset//EN\">" +
-            "<html><head></head><body>403 - FORBIDDEN</body></html>");
-      }
-
-      protected void handleNotFound(HttpServletRequest request, Writer writer, int code, String message) throws IOException {
-         writer.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.0 Frameset//EN\">" +
-            "<html><head></head><body>404 - NOT FOUND</body></html>");
-      }
-
-      protected void handleDefault(HttpServletRequest request, Writer writer, int code, String message) throws IOException {
-         writer.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.0 Frameset//EN\">" +
-            "<html><head></head><body>" + code + "</body></html>");
-      }
-   }
-
-   private static final class DefaultContext implements Context {
-      private final ServletContextHandler context;
-
-      private DefaultContext() {
-         this.context = new ServletContextHandler(ServletContextHandler.NO_SESSIONS);
-      }
-
-      private DefaultContext(String path) {
-         this();
-         this.context.setContextPath(path);
-      }
-
-      private void start() {
-         try {
-            context.start();
-         } catch (Exception ex) {
-            throw new RuntimeException(ex);
-         }
-      }
-
-      @Override
-      public void addServlet(String path, Servlet servlet) {
-         try {
-            context.addServlet(new ServletHolder(servlet), path);
-         } catch (Exception ex) {
-            throw new RuntimeException(ex);
-         }
-      }
-
-      @Override
-      public void addServlet(String path, Servlet servlet, Map<String,String> initParams) {
-         try {
-            ServletHolder holder = new ServletHolder(servlet);
-            holder.setInitParameters(initParams);
-
-            context.addServlet(holder, path);
-         } catch (Exception ex) {
-            throw new RuntimeException(ex);
-         }
-      }
-   }
-
-   private static final class DefaultConnector implements Connector {
-      private final ServerConnector connector;
-
-      public DefaultConnector(Server server, int port) {
-         HttpConfiguration config = new HttpConfiguration();
-         config.setSendServerVersion(false);
-         config.setSendXPoweredBy(false);
-
-         HttpConnectionFactory factory = new HttpConnectionFactory(config);
-
-         this.connector = new ServerConnector(server, factory);
-         this.connector.setPort(port);
-         this.connector.setReuseAddress(true);
-      }
-
-      public DefaultConnector(Server server, String host, int port) {
-         this(server,port);
-         this.connector.setHost(host);
-      }
-
-      private void start() {
-         try {
-            connector.start();
-         } catch (Exception ex) {
-            throw new RuntimeException();
-         }
-      }
-
-      @Override
-      public int getLocalPort() {
-         return connector.getPort();
-      }
-
-      @Override
-      public void shutdown() {
-         try {
-            connector.stop();
-
-            Server srv = server;
-            if (srv != null) {
-               srv.removeConnector(connector);
+      HttpHandler handler = exact.get(path);
+      String pathInfo = null;
+      if (handler == null) {
+         String match = null;
+         for (String prefix : prefixes.keySet()) {
+            boolean under = path.equals(prefix) || path.startsWith(prefix.equals("/") ? prefix : prefix + "/");
+            if (under && (match == null || prefix.length() > match.length())) {
+               match = prefix;
             }
-         } catch (Exception ex) {
-            throw new RuntimeException();
+         }
+         if (match == null) {
+            return HttpServerResponse.notFound();
+         }
+         handler = prefixes.get(match);
+         pathInfo = path.substring(match.length());
+      }
+
+      try {
+         return handler.handle(new HttpServerRequest(method.name(), path, pathInfo, parameters));
+      } catch (Exception ex) {
+         log.warn("http handler for {} failed:", path, ex);
+         return HttpServerResponse.error(500);
+      }
+   }
+
+   private static HttpServerResponse osVersionPage(HttpServerRequest request) {
+      return HttpServerResponse.page(200, IrisHal.getOperatingSystemVersion());
+   }
+
+   private static final class RequestHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
+      @Override
+      protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
+         if (request.decoderResult().isFailure()) {
+            write(ctx, HttpVersion.HTTP_1_1, false, false, HttpServerResponse.error(400).closeConnection());
+            return;
+         }
+
+         HttpMethod method = request.method();
+         HttpServerResponse response = respond(method, request.uri());
+         write(ctx, request.protocolVersion(), HttpUtil.isKeepAlive(request), HttpMethod.HEAD.equals(method), response);
+      }
+
+      @Override
+      public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+         log.debug("http connection failed:", cause);
+         ctx.close();
+      }
+
+      private static void write(ChannelHandlerContext ctx, HttpVersion version, boolean requestKeepAlive, boolean head, HttpServerResponse response) {
+         byte[] body = response.getBody().getBytes(StandardCharsets.UTF_8);
+         FullHttpResponse out = new DefaultFullHttpResponse(
+            version,
+            HttpResponseStatus.valueOf(response.getStatus()),
+            head ? Unpooled.EMPTY_BUFFER : Unpooled.wrappedBuffer(body)
+         );
+
+         out.headers().set(HttpHeaderNames.DATE, DateFormatter.format(new Date()));
+         out.headers().set(HttpHeaderNames.CONTENT_TYPE, response.getContentType());
+         if (response.getStatus() == 405) {
+            out.headers().set(HttpHeaderNames.ALLOW, "GET, HEAD");
+         }
+         HttpUtil.setContentLength(out, body.length);
+
+         boolean keepAlive = requestKeepAlive && !response.isCloseConnection();
+         HttpUtil.setKeepAlive(out, keepAlive);
+
+         ChannelFuture future = ctx.writeAndFlush(out);
+         if (!keepAlive) {
+            future.addListener(ChannelFutureListener.CLOSE);
          }
       }
    }
 
-   private static final class HttpThreadFactory implements ThreadFactory {
-      private final AtomicLong next = new AtomicLong();
-
+   private static final class CloseWhenIdle extends ChannelDuplexHandler {
       @Override
-      public Thread newThread(@Nullable Runnable r) {
-         Thread thr = new Thread(r);
-         thr.setName("http" + next.getAndIncrement());
-         thr.setDaemon(true);
-
-         return thr;
+      public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
+         if (evt instanceof IdleStateEvent) {
+            ctx.close();
+         } else {
+            super.userEventTriggered(ctx, evt);
+         }
       }
    }
 }
-

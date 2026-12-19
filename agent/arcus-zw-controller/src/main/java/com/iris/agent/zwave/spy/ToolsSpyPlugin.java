@@ -15,8 +15,7 @@
  */
 package com.iris.agent.zwave.spy;
 
-import javax.servlet.http.HttpServletRequest;
-
+import com.iris.agent.http.HttpServerRequest;
 import com.iris.agent.http.tpl.TemplateEngine;
 import com.iris.agent.spy.SpyPlugIn;
 import com.iris.agent.spy.SpyService;
@@ -24,7 +23,7 @@ import com.iris.agent.spy.SpyService;
 public class ToolsSpyPlugin implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
+   public Object apply(HttpServerRequest input) {
       return TemplateEngine.instance().render("zip_tools", SpyService.INSTANCE.getContext());
    }
 

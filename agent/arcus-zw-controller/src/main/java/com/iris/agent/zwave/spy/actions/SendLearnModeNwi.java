@@ -15,8 +15,7 @@
  */
 package com.iris.agent.zwave.spy.actions;
 
-import javax.servlet.http.HttpServletRequest;
-
+import com.iris.agent.http.HttpServerRequest;
 import com.iris.agent.spy.SpyPlugIn;
 import com.iris.agent.zwave.ZWServices;
 import com.iris.agent.zwave.code.entity.CmdNetMgmtBasicLearnModeSet;
@@ -25,7 +24,7 @@ import com.iris.agent.zwave.spy.ZWSpy;
 public class SendLearnModeNwi implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
+   public Object apply(HttpServerRequest input) {
       ZWServices.INSTANCE.getNetwork().requestLearnModeSet(CmdNetMgmtBasicLearnModeSet.MODE_CLASSIC);
       ZWSpy.INSTANCE.toolUsed("Request controller to enter classic learn mode");
       return "";

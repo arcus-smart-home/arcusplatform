@@ -13,47 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.iris.agent.http.servlet;
+package com.iris.agent.http.spy;
 
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import javax.servlet.ServletException;
-import javax.servlet.http.HttpServlet;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
-
+import com.iris.agent.http.HttpHandler;
+import com.iris.agent.http.HttpServerRequest;
+import com.iris.agent.http.HttpServerResponse;
 import com.iris.agent.http.tpl.TemplateEngine;
 import com.iris.agent.spy.SpyPlugIn;
 import com.iris.agent.spy.SpyService;
 
-public abstract class AbstractSpyServlet extends HttpServlet {
-	private static final long serialVersionUID = 2153565738144215815L;
+/**
+ * A spy page set: "?p=name" picks a page this handler added, or else the spy
+ * plug-in with that page name; no "p" picks the default page.
+ */
+public abstract class AbstractSpyHandler implements HttpHandler {
 	private static final String DEFAULT_PAGE = "*";
-	
-	private final Map<String, Function<HttpServletRequest, Object>> pages = new HashMap<>();
-	
+
+	private final Map<String, Function<HttpServerRequest, Object>> pages = new HashMap<>();
+
 	@Override
-	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+	public HttpServerResponse handle(HttpServerRequest req) {
 		String pageName = pageName(req);
-		resp.setContentType(contentType(pageName));
-		resp.setStatus(HttpServletResponse.SC_OK);
-		resp.getWriter().println(transform(pageName, loadPage(pageName, req)));
+		return HttpServerResponse.ok(contentType(pageName), transform(pageName, loadPage(pageName, req)));
 	}
-	
-	protected void addDefaultPage(Function<HttpServletRequest, Object> pageLoader) {
+
+	protected void addDefaultPage(Function<HttpServerRequest, Object> pageLoader) {
 		pages.put(DEFAULT_PAGE, pageLoader);
 	}
-	
-	protected void addPage(String pageName, Function<HttpServletRequest, Object> pageLoader) {
+
+	protected void addPage(String pageName, Function<HttpServerRequest, Object> pageLoader) {
 		pages.put(pageName.toLowerCase(), pageLoader);
 	}
-	
+
 	protected String contentType(String pageName) {
-		return "text/html";
+		return HttpServerResponse.TEXT_HTML;
 	}
 	
 	protected String transform(String pageName, Object value) {
@@ -68,14 +66,12 @@ public abstract class AbstractSpyServlet extends HttpServlet {
 	   return TemplateEngine.instance().render(templateName, context);
 	}
 	
-	private String pageName(HttpServletRequest req) {
-		Map<String, String[]> params = req.getParameterMap();
-		return params.containsKey("p") 
-				? (params.get("p") != null ? params.get("p")[0].toLowerCase() : DEFAULT_PAGE)
-				: DEFAULT_PAGE;
+	private String pageName(HttpServerRequest req) {
+		String page = req.getParameter("p");
+		return page != null ? page.toLowerCase() : DEFAULT_PAGE;
 	}
-	
-	private Object loadPage(String pageName, HttpServletRequest req) {
+
+	private Object loadPage(String pageName, HttpServerRequest req) {
 		if (pages.containsKey(pageName)) {
 			return pages.get(pageName).apply(req);
 		}

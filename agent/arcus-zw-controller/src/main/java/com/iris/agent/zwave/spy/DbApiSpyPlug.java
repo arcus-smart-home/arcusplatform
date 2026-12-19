@@ -18,8 +18,7 @@ package com.iris.agent.zwave.spy;
 import java.util.ArrayList;
 import java.util.List;
 
-import javax.servlet.http.HttpServletRequest;
-
+import com.iris.agent.http.HttpServerRequest;
 import com.iris.agent.spy.SpyPlugIn;
 import com.iris.agent.util.ByteUtils;
 import com.iris.agent.zwave.db.KeyValuePair;
@@ -29,7 +28,7 @@ import com.iris.agent.zwave.node.ZWNode;
 public class DbApiSpyPlug implements SpyPlugIn {
 
    @Override
-   public Object apply(HttpServletRequest input) {
+   public Object apply(HttpServerRequest input) {
       List<KeyValuePair> configs = ZWDao.getConfig();
       List<ZWNode> nodes = ZWDao.getAllNodes();
       return new ZipDatabase(configs, nodes);  
