@@ -92,7 +92,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       Invitation invite = invitationDao.find(code);
 
       if(invite == null || !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail))) {
-         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
+         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation for " + inviteeEmail + " not found");
       }
 
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
