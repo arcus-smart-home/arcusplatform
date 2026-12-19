@@ -146,8 +146,15 @@ public class TestDoorsNLocksSubsystem_Authorization extends DoorsNLocksSubsystem
       assertPeople(personAddr);
       assertAuthorized(lockAddr, personAddr);
       removeModel(personAddr);
-      assertNoAuthorization(lockAddr, personAddr);
+      // kept until the lock confirms the code is gone
+      assertPending(lockAddr, personAddr);
       assertDeauthorizeSent();
+
+      MessageBody body = DoorLockCapability.PersonDeauthorizedEvent.builder()
+            .withPersonId(Addresses.getId(personAddr))
+            .build();
+      subsystem.onEvent(event(body, Address.fromString(lockAddr), null), context);
+      assertNoAuthorization(lockAddr, personAddr);
    }
 
    @Test
