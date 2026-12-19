@@ -41,7 +41,7 @@ public class NotificationBuilder {
     private EmailRecipient emailRecipient;
 
     public Notification build() {
-        return new Notification(isCustomMessage, isEmailRequest, priority, method, placeId.toString(), personId.toString(), messageKey, messageParams, customMessage, timestamp, timeToLive, emailRecipient);
+        return new Notification(isCustomMessage, isEmailRequest, priority, method, placeId == null ? null : placeId.toString(), personId.toString(), messageKey, messageParams, customMessage, timestamp, timeToLive, emailRecipient);
     }
 
     public NotificationBuilder withPersonId(UUID personId) {
@@ -87,6 +87,12 @@ public class NotificationBuilder {
 
     public NotificationBuilder withPriority(String priority) {
         this.priority = NotificationPriority.valueOf(priority.toUpperCase());
+        return this;
+    }
+
+    /** Seconds after its timestamp that the notification expires; below zero, it never does. */
+    public NotificationBuilder withTimeToLive(int timeToLive) {
+        this.timeToLive = timeToLive;
         return this;
     }
 

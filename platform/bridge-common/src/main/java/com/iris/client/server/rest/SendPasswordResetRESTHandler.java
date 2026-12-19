@@ -61,13 +61,12 @@ public class SendPasswordResetRESTHandler extends HttpResource {
       MessageBody body = clientMessage.getPayload();
 
       String email = PersonService.SendPasswordResetRequest.getEmail(body);
-      String method = PersonService.SendPasswordResetRequest.getMethod(body);
 
       Person person = personDao.findByEmail(email);
 
       if(person != null) {
          String token = personDao.generatePasswordResetToken(email);
-         notify(person, method, token);
+         notify(person, token);
       }
 
       ClientMessage response = ClientMessage.builder()
@@ -82,13 +81,13 @@ public class SendPasswordResetRESTHandler extends HttpResource {
       );
    }
 
-   private void notify(Person person, String method, String token) {
+   // By email whatever method was asked for. No phone channel has a password reset message: ivr-callback-server
+   // has no script for one, and there is no push template, so a reset sent any other way reached nobody.
+   private void notify(Person person, String token) {
       PlatformMessage msg = Notifications.builder()
             .withPersonId(person.getId())
             .withSource(Address.platformService(PlatformConstants.SERVICE_PEOPLE))
-            .withPriority(PersonService.SendPasswordResetRequest.METHOD_EMAIL.equals(method) 
-                  ? NotificationCapability.NotifyRequest.PRIORITY_LOW
-                  : NotificationCapability.NotifyRequest.PRIORITY_HIGH)
+            .withPriority(NotificationCapability.NotifyRequest.PRIORITY_LOW)
             .withMsgKey(Notifications.PasswordReset.KEY)
             .addMsgParam(Notifications.PasswordReset.PARAM_TOKEN, token)
             .create();

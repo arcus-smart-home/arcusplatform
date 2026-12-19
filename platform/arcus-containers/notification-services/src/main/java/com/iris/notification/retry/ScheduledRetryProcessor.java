@@ -21,6 +21,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.codahale.metrics.Counter;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.inject.Inject;
@@ -32,6 +35,7 @@ import com.iris.notification.NotificationService;
 import com.iris.notification.NotificationServiceConfig;
 import com.iris.notification.dispatch.DispatchTask;
 import com.iris.notification.dispatch.Dispatcher;
+import com.iris.notification.dispatch.UnconfirmedDispatchException;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
 import com.iris.platform.notification.audit.AuditEventState;
@@ -52,6 +56,7 @@ import com.iris.platform.notification.audit.NotificationAuditor;
  */
 @Singleton
 public class ScheduledRetryProcessor implements RetryProcessor {
+   private static final Logger logger = LoggerFactory.getLogger(ScheduledRetryProcessor.class);
    private static final IrisMetricSet METRICS = IrisMetrics.metrics(NotificationService.SERVICE_NAME);
    private final Counter retryCounter = METRICS.counter("retry.count");
 
@@ -79,8 +84,40 @@ public class ScheduledRetryProcessor implements RetryProcessor {
       this.scheduler = Executors.newScheduledThreadPool(config.getMaxRetryThreads(), factory);
    }
 
+    /**
+     * Dispatches the notification again after the backoff. If the attempt may have been delivered anyway
+     * ({@link UnconfirmedDispatchException}), that is checked first, after the exception's delay and on the
+     * dispatch pool rather than this scheduler's thread, and the notification is only tried again if it was
+     * not delivered. The check does not count as an attempt, so the retries stay bounded as before.
+     */
     @Override
     public void retry(Notification notification, Exception reason) {
+        if(reason instanceof UnconfirmedDispatchException) {
+           UnconfirmedDispatchException unconfirmed = (UnconfirmedDispatchException) reason;
+           scheduler.schedule(
+                 () -> executor.submit(() -> checkThenRetry(notification, unconfirmed)),
+                 unconfirmed.getCheckDelay().toMillis(), TimeUnit.MILLISECONDS);
+           return;
+        }
+        scheduleRetry(notification, reason);
+    }
+
+    private void checkThenRetry(Notification notification, UnconfirmedDispatchException unconfirmed) {
+        boolean delivered;
+        try {
+           delivered = unconfirmed.wasDelivered();
+        }
+        catch(RuntimeException e) {
+           // a check that cannot tell must not end the notification: a missed alarm call is worse than a second one
+           logger.warn("Could not check whether notification [{}] was delivered; trying it again", notification.getEventIdentifier(), e);
+           delivered = false;
+        }
+        if(!delivered) {
+           scheduleRetry(notification, unconfirmed);
+        }
+    }
+
+    private void scheduleRetry(Notification notification, Exception reason) {
         auditor.log(notification, AuditEventState.RETRY, reason);
         retryCounter.inc();
 

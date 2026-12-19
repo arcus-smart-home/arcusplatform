@@ -54,19 +54,34 @@ public class PriorityDispatchStrategy extends AbstractDispatcher {
             // ... if we fail as a result of the custom not being provisioned to accept notifications using the default method,
             // then fall back on the next available dispatch method for this priority
             instrumentFailedDispatch(notification.getMethod(), e);
+            IvrFinalFailure.record(notification, String.valueOf(e));
             fallback(notification, e);
         }
         catch (DispatchException e) {
+            if (e.isPossiblyDelivered()) {
+               // Not a failure to deliver, and the provider has already logged it at ERROR. Trying this method
+               // again could deliver it twice, so the next one, which cannot repeat it, is tried instead.
+               logger.warn("Notification [{}] may have been delivered by {}, so it is not tried that way again: {}",
+                     notification.getEventIdentifier(), notification.getMethod(), e.getMessage());
+               fallback(notification, e);
+               return;
+            }
            logger.error("Failed to dispatch notification: {}:", notification, e);
             // Technical problem delivering the notification;
             instrumentFailedDispatch(notification.getMethod(), e);
-            retryProcessor.retry(notification, e);
+            if (e.isRetryable()) {
+               retryProcessor.retry(notification, e);
+            } else {
+               // trying this method again will not help, but the next one might reach the person
+               IvrFinalFailure.record(notification, String.valueOf(e));
+               fallback(notification, e);
+            }
         }
         catch (RuntimeException e) {
             // Something unexpectedly catastrophic happened; terminal state
             instrumentFailedDispatch(notification.getMethod(), e);
             logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
-            audit.log(notification, AuditEventState.FAILED, e);
+            fail(notification, AuditEventState.FAILED, e);
         }
     }
 

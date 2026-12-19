@@ -76,6 +76,14 @@ public abstract class AbstractDispatcher {
     }
 
     /**
+     * Ends a notification that will not be tried again: audits it and, for a phone call, logs and counts it.
+     */
+    protected void fail(Notification notification, AuditEventState state, Exception reason) {
+        audit.log(notification, state, reason);
+        IvrFinalFailure.record(notification, String.valueOf(reason));
+    }
+
+    /**
      * Increments the success counter associated with this notification method. Metric is named dispatch.{method}, i.e.,
      * "notifications.dispatch.apns"
      *

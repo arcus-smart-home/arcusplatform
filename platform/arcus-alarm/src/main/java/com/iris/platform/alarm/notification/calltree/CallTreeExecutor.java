@@ -16,6 +16,9 @@
 package com.iris.platform.alarm.notification.calltree;
 
 import com.google.common.base.Preconditions;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
@@ -35,9 +38,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 @Singleton
 public class CallTreeExecutor {
@@ -96,22 +103,86 @@ public class CallTreeExecutor {
    }
 
    public void notifyParallel(CallTreeContext context) {
-      context.getCallTree().stream().filter(CallTreeEntry::getEnabled).forEach(entry -> notifyPerson(context, entry.getPerson()));
+      List<CallTreeEntry> entries = context.getCallTree();
+      for(int position = 0; position < entries.size(); position++) {
+         if(Boolean.TRUE.equals(entries.get(position).getEnabled())) {
+            int entryPosition = position;
+            ListenableFuture<Void> sent = tryNotify(context, entries.get(position), position);
+            if(sent != null) {
+               onSendFailure(sent, e -> logSendFailure(context, entryPosition, e));
+            }
+         }
+      }
    }
 
    public void notifyOwner(CallTreeContext context) {
-      notifyPerson(context, context.getCallTree().get(0).getPerson());
+      // logged rather than thrown, so the incident's other alerts are still notified
+      ListenableFuture<Void> sent = tryNotify(context, context.getCallTree().get(0), 0);
+      if(sent != null) {
+         onSendFailure(sent, e -> logSendFailure(context, 0, e));
+      }
    }
 
-   private void notifyPerson(CallTreeContext context, String address) {
-      notifyPerson(context, Address.fromString(address));
+   private ListenableFuture<Void> notifyPerson(CallTreeContext context, String address) {
+      return notifyPerson(context, Address.fromString(address));
    }
 
-   private void notifyPerson(CallTreeContext context, Address personAddress) {
+   /**
+    * Sends the notify request for one entry of the tree. An entry whose request cannot be built, such as one
+    * with a malformed address or an address without an id, is logged and skipped so the rest of the tree is
+    * still called.
+    *
+    * @return the send, which may have failed, or null if the request could not be built
+    */
+   private ListenableFuture<Void> tryNotify(CallTreeContext context, CallTreeEntry entry, int position) {
+      try {
+         return notifyPerson(context, entry.getPerson());
+      }
+      catch(RuntimeException e) {
+         // The exception can quote the entry, which may hold a person's details, so only its type is logged here.
+         logger.error("{}-{}: could not notify call tree entry {} ({}), moving on to the next entry",
+               context.getIncidentAddress().getRepresentation(), context.getMsgKey(), position + 1, e.getClass().getName());
+         logger.debug("Call tree entry {} for incident [{}] failed", position + 1, context.getIncidentAddress().getRepresentation(), e);
+         return null;
+      }
+   }
+
+   /**
+    * Runs the callback if the send failed. KafkaMessageBus reports a message it could not hand to Kafka
+    * through the future it returns, rather than by throwing, and that future is already complete when send
+    * returns, so the callback runs straight away. A future that completes later, which the bus interface
+    * allows, is handled the same way.
+    */
+   private static void onSendFailure(ListenableFuture<Void> sent, Consumer<Throwable> callback) {
+      sent.addListener(() -> {
+         try {
+            Futures.getDone(sent);
+         }
+         catch(ExecutionException e) {
+            callback.accept(e.getCause());
+         }
+         catch(CancellationException e) {
+            callback.accept(e);
+         }
+      }, MoreExecutors.directExecutor());
+   }
+
+   private static void logSendFailure(CallTreeContext context, int position, Throwable cause) {
+      // as for an entry that cannot be notified, the cause's message can quote the request, so only its type is logged
+      logger.error("{}-{}: the notification for call tree entry {} could not be sent ({}), so nobody was called",
+            context.getIncidentAddress().getRepresentation(), context.getMsgKey(), position + 1, cause == null ? null : cause.getClass().getName());
+      logger.debug("Sending the notification for call tree entry {} for incident [{}] failed", position + 1, context.getIncidentAddress().getRepresentation(), cause);
+   }
+
+   private ListenableFuture<Void> notifyPerson(CallTreeContext context, Address personAddress) {
+      // An address with no id, such as SERV:person:, parses to the all-zero id, and the notification would go to
+      // nobody while a sequential tree waited out this entry's slot.
+      Object personId = personAddress.getId();
+      Preconditions.checkArgument(personId instanceof UUID && !Address.ZERO_UUID.equals(personId), "call tree entry has no person id");
       NotificationCapability.NotifyRequest.Builder builder = NotificationCapability.NotifyRequest.builder()
             .withMsgKey(context.getMsgKey())
             .withPlaceId(context.getPlaceId().toString())
-            .withPersonId(personAddress.getId().toString())
+            .withPersonId(personId.toString())
             .withPriority(context.getPriority());
 
       if(!context.getParams().isEmpty()) {
@@ -128,7 +199,7 @@ public class CallTreeExecutor {
             .withPayload(body)
             .create();
 
-      bus.send(message);
+      return bus.send(message);
    }
 
    private class SequentialCallTaskKey {
@@ -166,6 +237,17 @@ public class CallTreeExecutor {
       }
    }
 
+   /** An entry of a sequential tree whose notification was handed to the bus, and the send. */
+   private static final class Notified {
+      final int position;
+      final ListenableFuture<Void> sent;
+
+      Notified(int position, ListenableFuture<Void> sent) {
+         this.position = position;
+         this.sent = sent;
+      }
+   }
+
    private class SequentialCallTask implements TimerTask {
 
       private final SequentialCallTaskKey key;
@@ -183,31 +265,63 @@ public class CallTreeExecutor {
       public void run(Timeout timeout) throws Exception {
          if(cancelled) {
             logger.debug("{}: sequential call tree stopping because it has been cancelled", key);
+            sequentialTasks.remove(key, this);
             return;
          }
-         String person = nextPerson();
-         if(person != null) {
-            notifyPerson(context, person);
-            this.nextTimeout = sequentialTimer.newTimeout(this, context.getSequentialDelaySecs(), TimeUnit.SECONDS);
-         } else {
-            logger.debug("{}: sequential call tree terminated with no additional people to call", key);
-            sequentialTasks.remove(key);
+         boolean scheduled = false;
+         try {
+            Notified notified = notifyNext();
+            if(notified != null) {
+               Timeout slot = sequentialTimer.newTimeout(this, context.getSequentialDelaySecs(), TimeUnit.SECONDS);
+               this.nextTimeout = slot;
+               scheduled = true;
+               // added only now, so a send that has already failed finds this entry's slot to cut short
+               onSendFailure(notified.sent, e -> sendFailed(notified.position, slot, e));
+            } else {
+               logger.debug("{}: sequential call tree terminated with no additional people to call", key);
+            }
+         }
+         finally {
+            if(!scheduled) {
+               // However the tree ended, the next alarm for this incident must be able to start it again,
+               // and a tree started since then must not be removed.
+               sequentialTasks.remove(key, this);
+            }
          }
       }
 
-      String nextPerson() {
+      /**
+       * Notifies the next enabled entry whose request can be built. An entry that fails is skipped straight
+       * away, since nobody was called and there is nothing to wait for.
+       *
+       * @return the entry notified, or null once there is nobody left to call
+       */
+      private Notified notifyNext() {
          List<CallTreeEntry> entries = context.getCallTree();
-         if(index >= entries.size()) {
-            return null;
-         }
-         do {
-            CallTreeEntry entry = entries.get(index++);
-            if(entry.getEnabled()) {
-               return entry.getPerson();
+         while(index < entries.size()) {
+            int position = index++;
+            CallTreeEntry entry = entries.get(position);
+            if(Boolean.TRUE.equals(entry.getEnabled())) {
+               ListenableFuture<Void> sent = tryNotify(context, entry, position);
+               if(sent != null) {
+                  return new Notified(position, sent);
+               }
             }
-         } while(index < entries.size());
-
+         }
          return null;
+      }
+
+      /**
+       * The notification for an entry never left this service, such as when Kafka is down, so nobody is
+       * being called. The next entry is called now rather than when this entry's slot runs out.
+       */
+      private void sendFailed(int position, Timeout slot, Throwable cause) {
+         logSendFailure(context, position, cause);
+         // false if the slot has already run out, or the tree was stopped and the slot cancelled with it
+         if(slot.cancel()) {
+            logger.debug("{}: moving on to the next entry now", key);
+            this.nextTimeout = sequentialTimer.newTimeout(this, 0, TimeUnit.MILLISECONDS);
+         }
       }
 
       void cancel() {
