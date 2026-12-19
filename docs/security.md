@@ -111,9 +111,9 @@ It doesn't look at where the destination belongs, so it isn't enough by itself: 
 
 ### Disabling Operations
 
-Instances can switch off what they don't use. Both settings are read at startup and turn nothing off by default. Each disabled entry logs a warning at startup, so confirm the lines after a change. A misspelled variable name is ignored like any unknown variable.
+Instances can switch off what they don't use. Both settings are read at startup and turn nothing off by default. Each disabled entry logs a warning at startup, so confirm the lines after a change. A misspelled variable name is ignored like any unknown variable; a misspelled handler name in `client.disabled.handlers` stops client-bridge from starting.
 
-**`client.disabled.handlers`** (env `CLIENT_DISABLED_HANDLERS`, client-bridge) removes REST handlers by class name, and the path then returns 404. A mistyped handler is ignored, so check the log.
+**`client.disabled.handlers`** (env `CLIENT_DISABLED_HANDLERS`, client-bridge) removes REST handlers by class name, and the path then returns 404. client-bridge refuses to start when a name on the list isn't a handler that can be disabled, and the error lists the names that can be. Names are case-sensitive.
 
 | To disable | Handlers |
 |---|---|
