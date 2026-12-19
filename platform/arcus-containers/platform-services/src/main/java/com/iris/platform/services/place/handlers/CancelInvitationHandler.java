@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.apache.commons.lang3.StringUtils;
+
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
@@ -75,6 +77,13 @@ public class CancelInvitationHandler implements ContextualRequestMessageHandler<
       validate(body);
 
       String code = PlaceCapability.CancelInvitationRequest.getCode(body);
+      // place:PendingInvitations gives everyone but an invitation's sender and the account owner a
+      // placeholder for the code, which the apps send back from their cancel buttons. an unknown
+      // code is otherwise taken as already cancelled, so refuse it here. the web app shows this
+      // message as it is
+      if(StringUtils.isBlank(code) || StringUtils.startsWithIgnoreCase(code.trim(), PendingInvitationsHandler.HIDDEN_CODE_PREFIX)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "Only the person who sent this invitation and the account owner can cancel it.");
+      }
       Invitation invitation = invitationDao.find(code);
       if(invitation != null) {
          if(invitation.getAccepted() != null || invitation.getRejected() != null) {
