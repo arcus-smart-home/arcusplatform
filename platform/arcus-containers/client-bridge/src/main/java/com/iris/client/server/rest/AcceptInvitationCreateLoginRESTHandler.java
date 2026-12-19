@@ -15,6 +15,7 @@
  */
 package com.iris.client.server.rest;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -95,6 +96,11 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
       }
 
+      // an invitation lets one person in, the same as person:AcceptInvitation
+      if(invite.getAccepted() != null || invite.getRejected() != null) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
+      }
+
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
 
       if(place == null) {
@@ -106,6 +112,14 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       }
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
+      // the code and invitee email are all this endpoint asks for, so the login it creates is for the
+      // address the invitation was sent to. case and surrounding spaces don't matter, nothing else:
+      // equalsIgnoreCase would also match lookalikes such as a dotless i (U+0131) for an i. logins
+      // are unique by email, so two requests racing on one code can't both create one either
+      if(!Objects.equal(invite.getInviteeEmail(), StringUtils.trimToEmpty(person.getEmail()).toLowerCase(Locale.ROOT))) {
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address invitation " + code + " was sent to");
+      }
+      person.setEmail(invite.getInviteeEmail());
       person.setHasLogin(true);
       person.setOwner(false);
       person = personDao.create(person, InvitationService.AcceptInvitationCreateLoginRequest.getPassword(payload));
