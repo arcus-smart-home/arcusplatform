@@ -224,6 +224,14 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
       }
    };
 
+   private static final List<String> SYNC_ORDER = ImmutableList.of(
+      SecurityAlarm.NAME,
+      SmokeAlarm.NAME,
+      CarbonMonoxideAlarm.NAME,
+      WaterAlarm.NAME,
+      PanicAlarm.NAME
+   );
+
    @Named("alarm.hub.offline.prealert.buffer.secs")
    @Inject(optional = true)
    private long hubOfflinePrealertBuffer = 60;
@@ -372,9 +380,9 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
          List<Map<String, Object>> events = AlarmModel.getTriggers(SecurityAlarm.NAME, context.model(), ImmutableList.<Map<String,Object>>of());
          ti.setIndex(SecurityAlarm.NAME, events.size());
          setTriggerInfo(context, ti);
-         incidentService.addAlert(context, SecurityAlarm.NAME, AlarmUtil.eventsToTriggers(events, 0));
          AlarmModel.setAlertState(SecurityAlarm.NAME, context.model(), AlarmCapability.ALERTSTATE_ALERT);
          context.model().setAlarmState(AlarmSubsystemCapability.ALARMSTATE_ALERTING);
+         addAlertOrLog(context, SecurityAlarm.NAME);
       }
    }
 
@@ -899,11 +907,15 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
    }
 
    private void syncAlerts(SubsystemContext<AlarmSubsystemModel> context, Model before) {
-      syncAlert(context, before, SecurityAlarm.NAME);
-      syncAlert(context, before, SmokeAlarm.NAME);
-      syncAlert(context, before, CarbonMonoxideAlarm.NAME);
-      syncAlert(context, before, WaterAlarm.NAME);
-      syncAlert(context, before, PanicAlarm.NAME);
+      for(String alertType: SYNC_ORDER) {
+         try {
+            syncAlert(context, before, alertType);
+         }
+         catch(Exception e) {
+            // keep going so one alarm can't stop the others from being processed
+            context.logger().error("Unable to sync alarm [{}] at place [{}]", alertType, context.getPlaceId(), e);
+         }
+      }
    }
 
    private void syncAlert(SubsystemContext<AlarmSubsystemModel> context, Model before, String alertType) {
@@ -924,11 +936,17 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
             break;
          case AlarmCapability.ALERTSTATE_ALERT:
             SubsystemUtils.clearTimeout(context, TO_PREALERTTIMER);
-            addPreAlertIfNecessary(context, alertType, true);
+            try {
+               addPreAlertIfNecessary(context, alertType, true);
+            }
+            catch(Exception e) {
+               // the incident is still created below, don't let this stop the alarm
+               context.logger().error("Unable to record the pre-alert for alarm [{}] at place [{}]", alertType, context.getPlaceId(), e);
+            }
 
             if(!AlarmCapability.ALERTSTATE_ALERT.equals(prevState)) {
                addPanicTriggerIfNecessary(context);
-               addAlert(context, alertType);
+               addAlertOrLog(context, alertType);
                handleValveShutoff(context, alertType);
                handleFanShutoff(context, alertType);
                clearActorOnSecurityOrPanic(context, alertType);
@@ -942,6 +960,19 @@ public class HubAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
             }
             addPreAlertIfNecessary(context, alertType, true);
             break;
+      }
+   }
+
+   /**
+    * Creates the incident for an alarm that has gone off. A failure is logged and not thrown, so
+    * it doesn't stop the rest of the alarm handling: valve and fan shutoff and the other alarms.
+    */
+   private void addAlertOrLog(SubsystemContext<AlarmSubsystemModel> context, String alertType) {
+      try {
+         addAlert(context, alertType);
+      }
+      catch(Exception e) {
+         context.logger().error("Unable to create the incident for alarm [{}] at place [{}], alerting without it", alertType, context.getPlaceId(), e);
       }
    }
 
