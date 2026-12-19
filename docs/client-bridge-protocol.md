@@ -698,7 +698,7 @@ In addition to the WebSocket API, the client-bridge serves HTTP REST endpoints o
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/i18n/LoadLocalizedStrings` | No | Load localized strings (fields: `locale`, `keys`). |
+| POST | `/i18n/LoadLocalizedStrings` | No | Load localized strings (optional fields: `bundleNames`, a list of bundle names, default all; `locale`, default `en-US`). Returns `localizedStrings`, a map keyed `bundleName:key`. |
 
 ### App Launch / Deep Links
 
