@@ -153,6 +153,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		syncAlerts(context);
 		AlarmSubsystemState.start(context);
 		SubsystemUtils.restoreTimeout(context, "cancel");
+		AlarmIncidentRetry.restore(context);
 		AlarmUtil.syncFanShutoff(context);
 		AlarmUtil.syncRecordingUnsupported(context);
 		SubsystemUtils.setIfNull(context.model(), AlarmSubsystemCapability.ATTR_REQUESTEDALARMPROVIDER, AlarmSubsystemCapability.REQUESTEDALARMPROVIDER_HUB);
@@ -246,21 +247,43 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		}
 		
 		String alarm = NamespacedKey.parse(event.getAttributeName()).getInstance();
+		if(AlarmIncidentRetry.isPending(context, alarm)) {
+			// the incident for this alarm was never created, so there is nothing to add these
+			// triggers to; if it has triggered again try to create it now, which sends every
+			// trigger the alarm has so far, otherwise leave it to the retry timer
+			if(AlarmIncidentRetry.hasNewTriggers(context, alarm)) {
+				AlarmIncidentRetry.retry(context, alarm, (a) -> addAlertToIncident(context, a));
+			}
+			return;
+		}
 		TriggerInfo info = getTriggerInfo(context);
 		if(info.isSignalled(alarm)) {
 			List<IncidentTrigger> triggers = AlarmUtil.eventsToTriggers(newValue, info.getIndex(alarm));
 			// empty triggers generally means that it was already handled by syncAlerts
 			if(!triggers.isEmpty()) {
-				incidentService.updateIncident(context, triggers);
-				info.setIndex(alarm, newValue.size());
-				setTriggerInfo(context, info);
+				try {
+					incidentService.updateIncident(context, triggers);
+					info.setIndex(alarm, newValue.size());
+					setTriggerInfo(context, info);
+				}
+				catch(Exception e) {
+					// the index isn't advanced, so these triggers are sent again with the next change
+					context.logger().error("Unable to add triggers for alarm [{}] to the incident at place [{}]", alarm, context.getPlaceId(), e);
+				}
 			}
 		} else if(info.isPreAlert(alarm)) {
 			List<IncidentTrigger> triggers = AlarmUtil.eventsToTriggers(newValue, info.getPreAlertIndex(alarm));
 			if(!triggers.isEmpty()) {
-				incidentService.updateIncidentHistory(context, triggers);
-				info.setPreAlertIndex(alarm, newValue.size());
-				setTriggerInfo(context, info);
+				try {
+					incidentService.updateIncidentHistory(context, triggers);
+					info.setPreAlertIndex(alarm, newValue.size());
+					setTriggerInfo(context, info);
+				}
+				catch(Exception e) {
+					// the index isn't advanced, so these triggers are written again with the next
+					// trigger during the entry delay, or when the alarm goes off
+					context.logger().error("Unable to add triggers for alarm [{}] to the history of the pre-alert incident at place [{}]", alarm, context.getPlaceId(), e);
+				}
 			}
 		}
 	}	
@@ -291,6 +314,9 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 	public void onEvent(ScheduledEvent event, SubsystemContext<AlarmSubsystemModel> context) {
 		if(SubsystemUtils.isMatchingTimeout(event, context, AlarmUtil.TO_CANCEL)) {
 			tryCancel(context);
+		}
+		if(AlarmIncidentRetry.isRetryTimeout(event, context)) {
+			AlarmIncidentRetry.retryDue(context, event, (alarm) -> addAlertToIncident(context, alarm));
 		}
 		security.onTimeout(context, event);
 		AlarmSubsystemState.timeout(context, event);
@@ -415,7 +441,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 	
 	protected void doDisarm(SubsystemContext<AlarmSubsystemModel> context, PlatformMessage message, String method) {
 		security.disarm(context, message);
-		if(!StringUtils.isEmpty(context.model().getCurrentIncident())) {
+		if(!StringUtils.isEmpty(context.model().getCurrentIncident()) || AlarmIncidentRetry.hasPending(context)) {
 			tryCancel(context, message, method);
 		}
 	}
@@ -607,8 +633,14 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			Set<String> alarms = e.getValue();
 			for(String alarm: alarms) {
 				context.logger().debug("Updating alarm [{}] to state [{}]", alarm, alertState);
-				Name nextState = updateState(context, state, alertState, alarm);
-				state = transition(context, state, nextState);
+				try {
+					Name nextState = updateState(context, state, alertState, alarm);
+					state = transition(context, state, nextState);
+				}
+				catch(Exception ex) {
+					// keep going so one alarm can't stop the others from being processed
+					context.logger().error("Unable to update alarm [{}] to state [{}] at place [{}]", alarm, alertState, context.getPlaceId(), ex);
+				}
 			}
 		}
 		
@@ -639,27 +671,41 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			Date entranceDelay = context.getVariable(SecurityAlarm.NAME + ":" + AlarmCapability.ALERTSTATE_PREALERT).as(Date.class);
 			if(entranceDelay != null) {
 				List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
-				incident = incidentService.addPreAlert(context, alert, entranceDelay, AlarmUtil.eventsToTriggers(triggers, 0));
+				try {
+					incident = incidentService.addPreAlert(context, alert, entranceDelay, AlarmUtil.eventsToTriggers(triggers, 0));
+				}
+				catch(Exception e) {
+					// keep the countdown going, the incident is created if the alarm goes off
+					context.logger().error("Unable to create the pre-alert incident for alarm [{}] at place [{}]", alert, context.getPlaceId(), e);
+				}
 				if(incident != null) {
 					context.model().setCurrentIncident(incident.getRepresentation());
 					TriggerInfo info = getTriggerInfo(context);
-					incidentService.updateIncidentHistory(context, AlarmUtil.eventsToTriggers(triggers, info.getPreAlertIndex(alert)));
-					info.setPreAlertIndex(alert, triggers.size());
+					// marked even if the history write below fails, so later triggers during the
+					// entry delay are still recorded on the incident
+					info.setPreAlertIncident(alert);
+					try {
+						incidentService.updateIncidentHistory(context, AlarmUtil.eventsToTriggers(triggers, info.getPreAlertIndex(alert)));
+						info.setPreAlertIndex(alert, triggers.size());
+					}
+					catch(Exception e) {
+						// the index isn't advanced, so these triggers are written again with the next
+						// trigger during the entry delay, or when the alarm goes off
+						context.logger().error("Unable to add the triggers for alarm [{}] to the history of incident [{}] at place [{}]", alert, incident, context.getPlaceId(), e);
+					}
 					setTriggerInfo(context, info);
 				}
 			}
 		}
 		else if(AlarmCapability.ALERTSTATE_ALERT.equals(alertState)) {
-			List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
-			incident = incidentService.addAlert(context, alert, AlarmUtil.eventsToTriggers(triggers, 0));
-			if(incident != null) {
-				context.model().setCurrentIncident(incident.getRepresentation());
+			// a failure here must not stop the alarm from alerting, the incident is retried until it exists
+			try {
+				addAlertToIncident(context, alert);
+				AlarmIncidentRetry.onSucceeded(context, alert);
 			}
-			TriggerInfo info = getTriggerInfo(context);
-			int idx = Math.max(info.getPreAlertIndex(alert), info.getIndex(alert));
-			incidentService.updateIncident(context, AlarmUtil.eventsToTriggers(triggers, idx));
-			info.setIndex(alert, triggers.size());
-			setTriggerInfo(context, info);
+			catch(Exception e) {
+				AlarmIncidentRetry.onFailed(context, alert, e);
+			}
 		}
 		
 		// update the state machine
@@ -699,6 +745,36 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		}
 	}
 
+	/**
+	 * Creates the incident for an alarm that has gone off, or adds the alarm to the current
+	 * incident, and records the alarm's triggers on it. Throws only if adding the alarm failed,
+	 * in which case it is safe to repeat: the incident service adds the alarm to the current
+	 * incident if it can read one, and otherwise writes the new incident under the ID reserved
+	 * here, so an earlier write that landed is written again rather than duplicated.
+	 */
+	private void addAlertToIncident(SubsystemContext<AlarmSubsystemModel> context, String alert) {
+		List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
+		AlarmIncidentRetry.reserveIncidentId(context);
+		Address incident = incidentService.addAlert(context, alert, AlarmUtil.eventsToTriggers(triggers, 0));
+		if(incident != null) {
+			context.model().setCurrentIncident(incident.getRepresentation());
+		}
+		// the alarm is on the incident and its triggers went to the alarm service with it, so a
+		// failure from here on must not throw: a retry would add the alarm, and send it, again
+		TriggerInfo info = getTriggerInfo(context);
+		int idx = Math.max(info.getPreAlertIndex(alert), info.getIndex(alert));
+		try {
+			incidentService.updateIncident(context, AlarmUtil.eventsToTriggers(triggers, idx));
+		}
+		catch(Exception e) {
+			context.logger().error("Unable to add the triggers for alarm [{}] to the history of incident [{}] at place [{}]", alert, incident, context.getPlaceId(), e);
+		}
+		// marks the alarm as signalled even if that failed, otherwise later triggers would never be
+		// added to the incident
+		info.setIndex(alert, triggers.size());
+		setTriggerInfo(context, info);
+	}
+
 	private Map<String, String> getAlerts(SubsystemContext<AlarmSubsystemModel> context) {
 		return context.getVariable("alerts").as(new TypeMarker<Map<String, String>>() {}, ImmutableMap.<String, String>of());
 	}
@@ -731,6 +807,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		water.cancel(context, message);
 		
 		context.model().setCurrentIncident("");
+		AlarmIncidentRetry.clear(context);
 		context.setVariable(AlarmUtil.VAR_CANCELLEDBY, message.getActor());
 		context.setVariable(AlarmUtil.VAR_CANCELMETHOD, method);
 		return tryCancel(context);
@@ -739,7 +816,7 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 	private AlarmIncidentModel tryCancel(final SubsystemContext<AlarmSubsystemModel> context) {
 		SubsystemUtils.setTimeout(35000, context, AlarmUtil.TO_CANCEL);
 		Address cancelledBy = context.getVariable(AlarmUtil.VAR_CANCELLEDBY).as(Address.class);
-		String method = context.getVariable(AlarmUtil.VAR_CANCELMETHOD).as(String.class);
+		String method = AlarmUtil.getCancelMethod(context);
 		AlarmIncidentModel incident = incidentService.cancel(context, cancelledBy, method);
 		if(incident == null || incident.isAlertStateCOMPLETE()) {
 			onCompleted(context);
@@ -752,6 +829,8 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		context.setVariable(AlarmUtil.VAR_CANCELMETHOD, null);
 		clearTriggerInfo(context);
 		SubsystemUtils.clearTimeout(context, AlarmUtil.TO_CANCEL);
+		// an alarm still waiting for its incident keeps retrying: this may be an earlier,
+		// cancelled incident completing, and cancelling clears the retry itself
 		context.model().setCurrentIncident("");
 		
 		security.onCancelled(context);
@@ -790,13 +869,33 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 		private int panic = 0;
 		private int water = 0;
 		private int securityPreAlert = 0;
+		// the pre-alert incident exists; securityPreAlert only counts the triggers written to its
+		// history, which stays 0 if writing the first ones failed. Saved and reset with the rest of
+		// this, so a new incident or a completed one starts without it
+		private boolean securityPreAlertIncident = false;
 		
 		public boolean isSignalled(String alarmType) {
 			return getIndex(alarmType) > 0;
 		}
 
 		public boolean isPreAlert(String alarmType) {
-			return getPreAlertIndex(alarmType) > 0;
+			switch(alarmType) {
+			case AlarmSubsystemCapability.ACTIVEALERTS_SECURITY:
+				// the index check covers trigger info saved before the flag existed
+				return securityPreAlertIncident || securityPreAlert > 0;
+			default:
+				return false;
+			}
+		}
+
+		public void setPreAlertIncident(String alarmType) {
+			switch(alarmType) {
+			case AlarmSubsystemCapability.ACTIVEALERTS_SECURITY:
+				securityPreAlertIncident = true;
+				break;
+			default:
+				break;
+			}
 		}
 
 		public int getPreAlertIndex(String alarmType) {

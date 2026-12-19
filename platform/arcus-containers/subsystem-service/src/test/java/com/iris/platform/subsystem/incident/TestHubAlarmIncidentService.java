@@ -33,6 +33,7 @@ import com.google.inject.Inject;
 import com.iris.common.alarm.AlertType;
 import com.iris.common.subsystem.alarm.co.CarbonMonoxideAlarm;
 import com.iris.common.subsystem.alarm.security.SecurityAlarm;
+import com.iris.common.subsystem.alarm.smoke.SmokeAlarm;
 import com.iris.common.subsystem.alarm.water.WaterAlarm;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
@@ -184,6 +185,28 @@ public class TestHubAlarmIncidentService extends AlarmIncidentServiceTestCase {
       verify();
    }
    
+   /**
+    * Once new triggers have gone to the alarm service, failing to record them in the history must
+    * not throw: the hub alarm subsystem resends triggers when this throws, which would send them
+    * again.
+    */
+   @Test
+   public void testHistoryFailureAfterAlertUpdateIsNotThrown() {
+      AlarmIncident incident = IncidentFixtures.createSmokeAlarm(incidentId, serviceLevel, true);
+      List<IncidentTrigger> triggers = ImmutableList.of(IncidentFixtures.createIncidentTrigger(AlertType.SMOKE));
+      AlarmModel.setAlertState(SmokeAlarm.NAME, context.model(), AlarmCapability.ALERTSTATE_ALERT);
+      expectGetActiveAndReturn(incident);
+      incidentHistory.onTriggersAdded(context, incident.getAddress(), triggers);
+      EasyMock.expectLastCall().andThrow(new RuntimeException("write timed out"));
+      replay();
+
+      service.updateIncident(context, triggers);
+
+      assertAddAlarm(incident, AlertType.SMOKE, ImmutableList.of(AlertType.SMOKE), triggers);
+      assertNoMessages();
+      verify();
+   }
+
    /**
     * The initial CO trigger is sent to both addAlert & updateIncident, but only relayed by addAlert
     */

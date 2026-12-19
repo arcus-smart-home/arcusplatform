@@ -92,7 +92,7 @@ public class HubAlarmIncidentService extends PlatformAlarmIncidentService {
       }
 
       issueAlertUpdatedIfNeeded(context, incident, triggers, sendNotifications);
-      historyListener.onTriggersAdded(context, incident.getAddress(), triggers);
+      addTriggersToHistory(context, incident.getAddress(), triggers);
    }
 
    @Override
