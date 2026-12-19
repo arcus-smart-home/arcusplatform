@@ -104,13 +104,13 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
 
    // the newest connection that completed its handshake, and the one messages go out on; they
    // differ only while a new connection replaces an old one
-   private AtomicReference<GatewayConnection> establishedConnection = new AtomicReference<>();
-   private AtomicReference<GatewayConnection> currentConnection = new AtomicReference<>();
+   private final AtomicReference<GatewayConnection> establishedConnection = new AtomicReference<>();
+   private final AtomicReference<GatewayConnection> currentConnection = new AtomicReference<>();
 
    @Inject
    @SuppressWarnings("null")
    public Gateway(Router router) {
-      WatchdogService.addWatchdogCheck(new ConnectionWatchdogCheck());
+      WatchdogService.addWatchdogCheck(new ConnectionWatchdogCheck(currentConnection));
 
       this.router = router;
       this.networkChecker = new GatewayNetworkChecker(establishedConnection, currentConnection);
@@ -636,8 +636,17 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       }
    }
 
-   private final class ConnectionWatchdogCheck implements WatchdogCheck {
+   /**
+    * Fails once the hub has gone UNCONN_FORCE_REBOOT_TIME without a connection
+    * that has heard from the platform within GatewayHandler.IDLE_TIMEOUT.
+    */
+   static final class ConnectionWatchdogCheck implements WatchdogCheck {
+      private final AtomicReference<GatewayConnection> currentConnection;
       long lastCheckConnectedInNs = System.nanoTime();
+
+      ConnectionWatchdogCheck(AtomicReference<GatewayConnection> currentConnection) {
+         this.currentConnection = currentConnection;
+      }
 
       @Override
       public String name() {
@@ -647,8 +656,9 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       @Override
       public boolean check(long nowInNs) throws Exception {
          GatewayConnection conn = currentConnection.get();
+         // IDLE_TIMEOUT is in nanoseconds
          boolean connected = conn != null && conn.isConnected() &&
-            conn.timeSinceLastPlatformMessage(TimeUnit.MILLISECONDS) < GatewayHandler.IDLE_TIMEOUT;
+            conn.timeSinceLastPlatformMessage(TimeUnit.NANOSECONDS) < GatewayHandler.IDLE_TIMEOUT;
          if (connected) {
             lastCheckConnectedInNs = nowInNs;
          }
