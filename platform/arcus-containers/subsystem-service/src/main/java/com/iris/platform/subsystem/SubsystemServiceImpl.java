@@ -140,7 +140,9 @@ public class SubsystemServiceImpl
       else if(event instanceof SubsystemResponseEvent) {
          executor().execute(() -> handleResponseEvent((SubsystemResponseEvent) event));
       }
-      throw new IllegalArgumentException("Only scheduled & response events may be invoked this way currently");
+      else {
+         throw new IllegalArgumentException("Only scheduled & response events may be invoked this way currently");
+      }
    }
    
    protected void handleScheduledEvent(ScheduledEvent event) {

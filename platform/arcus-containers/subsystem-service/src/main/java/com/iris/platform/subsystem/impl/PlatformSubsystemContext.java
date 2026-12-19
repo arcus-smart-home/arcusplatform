@@ -221,8 +221,11 @@ public class PlatformSubsystemContext<M extends SubsystemModel>
                .create()
                ;
 
+      // The timeout has to carry this subsystem's address, not the request's destination: the
+      // subsystem service takes the place from it and the executor looks the subsystem up by it.
+      // A destination such as a hub (SERV:<hubId>:hub) doesn't even have a place id.
       // don't use an anonymous class here to make sure we're not accidentally capturing additional state
-      correlator.track(message, timeout, unit, new CorrelatorAction(eventListener, address, action));
+      correlator.track(message, timeout, unit, new CorrelatorAction(eventListener, model.getAddress(), action));
       platformBus.send(message);
    }
 
