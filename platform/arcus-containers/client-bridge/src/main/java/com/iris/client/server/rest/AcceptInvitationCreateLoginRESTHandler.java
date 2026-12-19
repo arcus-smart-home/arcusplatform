@@ -93,12 +93,12 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       Invitation invite = invitationDao.find(code);
 
       if(invite == null || !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail))) {
-         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
+         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation not found");
       }
 
       // an invitation lets one person in, the same as person:AcceptInvitation
       if(invite.getAccepted() != null || invite.getRejected() != null) {
-         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " has already been accepted or rejected.");
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation has already been accepted or rejected.");
       }
 
       Place place = placeDao.findById(UUID.fromString(invite.getPlaceId()));
@@ -108,7 +108,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       }
 
       if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
-         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation is no longer valid, the person who sent it no longer has access to the place");
       }
 
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
@@ -117,7 +117,7 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
       // equalsIgnoreCase would also match lookalikes such as a dotless i (U+0131) for an i. logins
       // are unique by email, so two requests racing on one code can't both create one either
       if(!Objects.equal(invite.getInviteeEmail(), StringUtils.trimToEmpty(person.getEmail()).toLowerCase(Locale.ROOT))) {
-         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address invitation " + code + " was sent to");
+         throw new ErrorEventException(Errors.CODE_INVALID_PARAM, "person:email must be the email address the invitation was sent to");
       }
       person.setEmail(invite.getInviteeEmail());
       person.setHasLogin(true);
