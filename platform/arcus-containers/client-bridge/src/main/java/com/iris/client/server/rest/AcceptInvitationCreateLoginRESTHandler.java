@@ -101,6 +101,10 @@ public class AcceptInvitationCreateLoginRESTHandler extends RESTHandler {
          throw new ErrorEventException(Errors.CODE_NOT_FOUND, "place " + invite.getPlaceId() + " not found");
       }
 
+      if(!InvitationHandlerHelper.inviterHasAccessToPlace(authGrantDao, invite)) {
+         throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " is no longer valid, the person who sent it no longer has access to the place");
+      }
+
       Person person = personTransformer.transform(InvitationService.AcceptInvitationCreateLoginRequest.getPerson(payload));
       person.setHasLogin(true);
       person.setOwner(false);
