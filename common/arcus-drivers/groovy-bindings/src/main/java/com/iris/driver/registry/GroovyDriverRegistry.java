@@ -16,7 +16,6 @@
 package com.iris.driver.registry;
 
 import java.io.File;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,14 +60,12 @@ public class GroovyDriverRegistry extends FilesystemDriverRegistry {
       this.factory = factory;
 
       IrisMetricSet metrics = IrisMetrics.metrics("drivers.registry");
-      metrics.gauge("registered", (Gauge<Integer>) () -> {
-         Collection<DeviceDriver> drivers = listDrivers();
-         return drivers != null ? drivers.size() : 0;
-      });
+      // The gauges report what is loaded and must not load the drivers themselves:
+      // sampling a metric would otherwise retry a failed load on the reporter thread.
+      metrics.gauge("registered", (Gauge<Integer>) () -> loadedDriverCount());
       metrics.gauge("compiled", (Gauge<Integer>) () -> {
          if(!driverConfig.isLazyLoading()) {
-            Collection<DeviceDriver> drivers = listDrivers();
-            return drivers != null ? drivers.size() : 0;
+            return loadedDriverCount();
          }
          return compiledDriverCache.size();
       });
@@ -76,9 +73,7 @@ public class GroovyDriverRegistry extends FilesystemDriverRegistry {
          if(!driverConfig.isLazyLoading()) {
             return 0;
          }
-         Collection<DeviceDriver> drivers = listDrivers();
-         int total = drivers != null ? drivers.size() : 0;
-         return total - compiledDriverCache.size();
+         return Math.max(0, loadedDriverCount() - compiledDriverCache.size());
       });
       lazyCompileCount = metrics.counter("lazy.compiles");
    }

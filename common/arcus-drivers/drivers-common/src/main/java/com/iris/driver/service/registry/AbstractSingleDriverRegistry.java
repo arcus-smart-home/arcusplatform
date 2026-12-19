@@ -102,6 +102,15 @@ public abstract class AbstractSingleDriverRegistry extends AbstractDriverRegistr
       fireOnInvalidated();
    }
 
+   /**
+    * The number of drivers in memory right now. Unlike {@link #listDrivers()}
+    * this never loads the drivers, so it is safe to call from a metrics gauge.
+    */
+   protected int loadedDriverCount() {
+      DriverMap drivers = driverRef.get();
+      return drivers != null ? drivers.values().size() : 0;
+   }
+
    protected abstract Collection<DeviceDriver> loadDrivers();
 
    // TODO should this be removed? just use invalidate / loadDrivers?
