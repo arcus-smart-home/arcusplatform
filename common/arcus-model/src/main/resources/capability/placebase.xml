@@ -417,7 +417,7 @@
          <c:return
             name="invitations"
             type="list&lt;Invitation&gt;"
-            description="The list of all pending invitations sent for this place"
+            description="The list of all pending invitations sent for this place. The code is replaced with a placeholder unless the caller sent the invitation or owns the account."
             optional="false"/>
       </c:method>
       
@@ -429,7 +429,7 @@
             <c:parameter
                name="code"
                type="string"
-               description="The code to cancel"
+               description="The code to cancel. A blank or placeholder code is refused."
                optional="false"/>
          </c:parameters>
       </c:method>
