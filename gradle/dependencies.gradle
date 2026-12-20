@@ -144,7 +144,7 @@ ext.libraries << [
 		guava: "com.google.guava:guava:33.8.0-jre",
 		webauthn: "com.yubico:webauthn-server-core:2.10.1",
 		// webauthn-server-core asks for httpclient5 [5.0.0,6), which otherwise resolves to a prerelease
-		httpClient5: "org.apache.httpcomponents.client5:httpclient5:5.6.6",
+		httpClient5: "org.apache.httpcomponents.client5:httpclient5:5.7",
 		// webauthn-server-core also asks for cbor [4.5.1,5) and for these Jackson
 		// modules at [2.13.2.1,3). Nothing else fixes their versions, so Gradle
 		// fetches maven-metadata.xml from Maven Central to pick one, and CI fails
@@ -173,7 +173,7 @@ ext.libraries << [
 		jsr166y: "org.codehaus.jsr166-mirror:jsr166y:1.7.0",
 		jna: 'net.java.dev.jna:jna:5.19.1',
 		janino: 'org.codehaus.janino:commons-compiler:3.1.12',
-		oshi_core: 'com.github.oshi:oshi-core:7.8.2',
+		oshi_core: 'com.github.oshi:oshi-core:7.9.0',
 		jetty_servlet: 'org.eclipse.jetty:jetty-servlet:9.2.22.v20170606',
 
 
@@ -235,11 +235,11 @@ ext.libraries << [
 
 
 // Notifications
-		mailgun: "com.mailgun:mailgun-java:2.4.2",
+		mailgun: "com.mailgun:mailgun-java:2.5.0",
 		pushy: dependencies.create("com.eatthepath:pushy:0.15.6") {
                         exclude group: "io.netty", module: "netty-all"
                 },
-		twilio: dependencies.create("com.twilio.sdk:twilio:13.3.0") {
+		twilio: dependencies.create("com.twilio.sdk:twilio:13.3.1") {
 			exclude group: "org.slf4j"
 		},
 
@@ -248,7 +248,7 @@ ext.libraries << [
 		opencsv: "com.opencsv:opencsv:5.12.0",
 
 		//Joda
-		joda: "joda-time:joda-time:2.15.1"
+		joda: "joda-time:joda-time:2.15.2"
 
 ]
 
