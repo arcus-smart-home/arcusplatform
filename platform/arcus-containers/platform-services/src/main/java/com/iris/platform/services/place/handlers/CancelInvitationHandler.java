@@ -90,7 +90,7 @@ public class CancelInvitationHandler implements ContextualRequestMessageHandler<
             return PlaceCapability.CancelInvitationResponse.instance();
          }
          if(!Objects.equals(context.getId().toString(), invitation.getPlaceId())) {
-            throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation " + code + " not for place " + context.getId());
+            throw new ErrorEventException(Errors.CODE_INVALID_REQUEST, "invitation is not for this place");
          }
          invitationDao.cancel(invitation);
 
