@@ -54,6 +54,7 @@ public class PriorityDispatchStrategy extends AbstractDispatcher {
             // ... if we fail as a result of the custom not being provisioned to accept notifications using the default method,
             // then fall back on the next available dispatch method for this priority
             instrumentFailedDispatch(notification.getMethod(), e);
+            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
             fallback(notification, e);
         }
         catch (DispatchException e) {
@@ -65,6 +66,7 @@ public class PriorityDispatchStrategy extends AbstractDispatcher {
         catch (RuntimeException e) {
             // Something unexpectedly catastrophic happened; terminal state
             instrumentFailedDispatch(notification.getMethod(), e);
+            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
             logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
             audit.log(notification, AuditEventState.FAILED, e);
         }
