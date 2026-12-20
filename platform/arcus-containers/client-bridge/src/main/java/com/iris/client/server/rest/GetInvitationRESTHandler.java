@@ -67,7 +67,7 @@ public class GetInvitationRESTHandler extends RESTHandler {
             !Objects.equal(invite.getInviteeEmail(), StringUtils.lowerCase(inviteeEmail, Locale.ROOT)) ||
             invite.getAccepted() != null ||
             invite.getRejected() != null) {
-         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation " + code + " for " + inviteeEmail + " not found");
+         throw new ErrorEventException(Errors.CODE_NOT_FOUND, "invitation not found");
       }
 
       MessageBody response = InvitationService.GetInvitationResponse.builder().withInvitation(invite.toMap()).build();
