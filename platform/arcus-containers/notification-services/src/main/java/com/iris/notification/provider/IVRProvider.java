@@ -26,11 +26,13 @@ import com.iris.messages.model.BaseEntity;
 import com.iris.messages.model.Person;
 import com.iris.notification.dispatch.DispatchException;
 import com.iris.notification.dispatch.DispatchUnsupportedByUserException;
+import com.iris.notification.dispatch.IvrCallMetrics;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioSender;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.provider.NotificationProviderUtil;
+import com.twilio.exception.ApiException;
 
 @Singleton
 public class IVRProvider implements NotificationProvider {
@@ -81,6 +83,7 @@ public class IVRProvider implements NotificationProvider {
          throw duu;
       }
       catch(Exception e){
+         IvrCallMetrics.attemptFailed(notification, e.getCause() instanceof ApiException);
          throw new DispatchException(e);
       }
    }

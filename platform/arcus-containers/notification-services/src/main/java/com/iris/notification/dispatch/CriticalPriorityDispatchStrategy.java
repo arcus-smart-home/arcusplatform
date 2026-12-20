@@ -63,6 +63,7 @@ public class CriticalPriorityDispatchStrategy extends AbstractDispatcher {
 	      	   // will be tried anyway.
 	           logger.error("Failed to dispatch notification: {}:", notification, e);
 	            instrumentFailedDispatch(notification.getMethod(), e);
+	            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
 	            audit.log(notification, AuditEventState.FAILED, e);
 	        }
 	        catch (DispatchException e) {
@@ -75,6 +76,7 @@ public class CriticalPriorityDispatchStrategy extends AbstractDispatcher {
 	            logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
 	            // Something unexpectedly catastrophic happened; terminal state
 	            instrumentFailedDispatch(notification.getMethod(), e);
+	            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
 	            audit.log(notification, AuditEventState.FAILED, e);
 	        }
         }
