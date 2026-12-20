@@ -54,8 +54,16 @@ public class IVRProvider implements NotificationProvider {
    public void notifyCustomer(Notification notification) throws DispatchUnsupportedByUserException, DispatchException {
 
       // Collect recipient information
-	   Map<String, BaseEntity<?, ?>> additionaEntityParams = NotificationProviderUtil.addAdditionalParamsAndReturnRecipient(placeDao, personDao, accountDao, notification);
-       Person recipient = NotificationProviderUtil.getPersonFromParams(additionaEntityParams);
+      Person recipient;
+      try {
+         Map<String, BaseEntity<?, ?>> additionaEntityParams = NotificationProviderUtil.addAdditionalParamsAndReturnRecipient(placeDao, personDao, accountDao, notification);
+         recipient = NotificationProviderUtil.getPersonFromParams(additionaEntityParams);
+      }
+      catch (RuntimeException e) {
+         // Nothing has gone to Twilio yet, so a lookup that failed (a Cassandra timeout, say) is tried again.
+         // Left as a RuntimeException the dispatcher would treat it as final and never place the call.
+         throw new DispatchException(e);
+      }
       if (recipient == null) {
          throw new DispatchUnsupportedByUserException("No person found with id: " + notification.getPersonId());
       }
