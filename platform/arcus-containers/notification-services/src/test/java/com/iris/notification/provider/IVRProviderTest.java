@@ -15,6 +15,9 @@
  */
 package com.iris.notification.provider;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
 import java.util.UUID;
 
 import org.junit.Before;
@@ -30,12 +33,18 @@ import com.iris.core.dao.PlaceDAO;
 import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
 import com.iris.notification.dispatch.DispatchException;
+import com.iris.metrics.IrisMetrics;
+import com.iris.notification.NotificationService;
 import com.iris.notification.dispatch.DispatchUnsupportedByUserException;
+import com.iris.notification.dispatch.IvrCallMetrics;
 import com.iris.notification.message.NotificationBuilder;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioSender;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
+import com.iris.platform.notification.NotificationPriority;
+import com.twilio.exception.ApiConnectionException;
+import com.twilio.exception.ApiException;
 
 @RunWith(MockitoJUnitRunner.class)
 public class IVRProviderTest {
@@ -80,6 +89,42 @@ public class IVRProviderTest {
     public void shouldTriggerCall() throws DispatchException, DispatchUnsupportedByUserException {
        ivr.notifyCustomer(notification);
        Mockito.verify(twilioSender).sendIVR(notification, person);
+    }
+
+    @Test
+    public void shouldCountAnAlarmCallTwilioRefuses() throws Exception {
+       notification = new NotificationBuilder().withPriority(NotificationPriority.CRITICAL).build();
+       Mockito.when(personDao.findById(notification.getPersonId())).thenReturn(person);
+       Mockito.when(twilioSender.sendIVR(notification, person))
+          .thenThrow(new RuntimeException("unknown twilio exception", new ApiException("Authenticate", 20003)));
+       long errors = count(IvrCallMetrics.ERROR_COUNTER);
+       long rejected = count(IvrCallMetrics.REJECTED_COUNTER);
+       long rejectedCritical = count(IvrCallMetrics.REJECTED_CRITICAL_COUNTER);
+
+       assertThrows(DispatchException.class, () -> ivr.notifyCustomer(notification));
+
+       assertEquals(errors + 1, count(IvrCallMetrics.ERROR_COUNTER));
+       assertEquals(rejected + 1, count(IvrCallMetrics.REJECTED_COUNTER));
+       assertEquals(rejectedCritical + 1, count(IvrCallMetrics.REJECTED_CRITICAL_COUNTER));
+    }
+
+    @Test
+    public void shouldCountAFailedCallTwilioNeverAnsweredAsAnErrorOnly() throws Exception {
+       Mockito.when(twilioSender.sendIVR(notification, person))
+          .thenThrow(new RuntimeException(new ApiConnectionException("connect timed out")));
+       long errors = count(IvrCallMetrics.ERROR_COUNTER);
+       long rejected = count(IvrCallMetrics.REJECTED_COUNTER);
+       long rejectedCritical = count(IvrCallMetrics.REJECTED_CRITICAL_COUNTER);
+
+       assertThrows(DispatchException.class, () -> ivr.notifyCustomer(notification));
+
+       assertEquals(errors + 1, count(IvrCallMetrics.ERROR_COUNTER));
+       assertEquals(rejected, count(IvrCallMetrics.REJECTED_COUNTER));
+       assertEquals(rejectedCritical, count(IvrCallMetrics.REJECTED_CRITICAL_COUNTER));
+    }
+
+    private static long count(String name) {
+       return IrisMetrics.metrics(NotificationService.SERVICE_NAME).counter(name).getCount();
     }
 
 

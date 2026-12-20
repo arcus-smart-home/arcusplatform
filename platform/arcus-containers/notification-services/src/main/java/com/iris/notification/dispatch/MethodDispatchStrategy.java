@@ -50,12 +50,14 @@ public class MethodDispatchStrategy extends AbstractDispatcher {
             // Unable to dispatch notification, but should not be retried
            logger.error("Failed to dispatch notification: {}:", notification, e);
             instrumentFailedDispatch(notification.getMethod(), e);
+            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
             audit.log(notification, AuditEventState.ERROR, e);
         }
         catch (RuntimeException e) {
            logger.error("Failed unexpectedly during dispatch of notification {}:", notification, e);
             // Something unexpectedly catastrophic happened; terminal state
             instrumentFailedDispatch(notification.getMethod(), e);
+            IvrCallMetrics.finalFailure(notification, e.getClass().getSimpleName());
             audit.log(notification, AuditEventState.FAILED, e);
         }
     }
