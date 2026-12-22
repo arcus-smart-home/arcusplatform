@@ -29,12 +29,14 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Supplier;
+import com.google.common.base.Throwables;
 import com.google.gson.JsonObject;
 import com.iris.agent.config.ConfigService;
 import com.iris.agent.hal.IrisHal;
@@ -45,6 +47,7 @@ import com.iris.messages.PlatformMessage;
 import com.iris.protocol.ProtocolMessage;
 
 import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelInitializer;
@@ -327,6 +330,29 @@ public class GatewayConnection {
       });
    }
 
+   /**
+    * Creates the TLS engine for a connection to the platform at {@code host}. The trust
+    * store accepts any certificate its roots issued, so the engine also has to check that
+    * the certificate was issued for {@code host}. Netty 4.1 only checks the name when the
+    * engine asks for it, with either the OpenSSL or the JDK provider.
+    */
+   static SSLEngine newClientEngine(SslContext ctx, ByteBufAllocator alloc, String host, int port) {
+      SSLEngine engine = ctx.newEngine(alloc, host, port);
+      SSLParameters params = engine.getSSLParameters();
+      params.setEndpointIdentificationAlgorithm("HTTPS");
+      engine.setSSLParameters(params);
+      return engine;
+   }
+
+   /**
+    * The innermost cause of a failed handshake, for a one-line log message. The outer
+    * exception is often generic ("General OpenSslEngine problem"), while the cause says
+    * what was wrong, such as a certificate issued for another host.
+    */
+   static String describeHandshakeFailure(@Nullable Throwable cause) {
+      return (cause == null) ? "unknown" : Throwables.getRootCause(cause).toString();
+   }
+
    private static Observable<Bootstrap> getBootstrap(final URI connectUri, final String host, final int port, 
          final GatewayNetty.Provider nettyProvider, final @Nullable SslContext ctx,
          final GatewayPokeHandler pokeHandler, final EventLoopGroup eventLoopGroup) {
@@ -349,7 +375,7 @@ public class GatewayConnection {
 
                      ch.pipeline().addLast(pokeHandler);
                      if (ctx != null) {
-                        final SSLEngine sslEngine = ctx.newEngine(ch.alloc(), host, port);
+                        final SSLEngine sslEngine = newClientEngine(ctx, ch.alloc(), host, port);
                         final SslHandler sslHandler = new SslHandler(sslEngine);
 
                         // To protect against SSL downgrade attacks, we are going to set
@@ -402,7 +428,9 @@ public class GatewayConnection {
                               if (future != null && future.isSuccess()) {
                                  LOG.info("ssl handshake completed successfully in {} ms: protocol={}, cipher={}", TimeUnit.NANOSECONDS.toMillis(elapsed), sslHandler.engine().getSession().getProtocol(), sslHandler.engine().getSession().getCipherSuite());
                               } else {
-                                 LOG.warn("ssl handshake failed after {} ms: {}", TimeUnit.NANOSECONDS.toMillis(elapsed), (future == null) ? "unknown" : future.cause());
+                                 Throwable cause = (future == null) ? null : future.cause();
+                                 LOG.warn("ssl handshake failed after {} ms: {}", TimeUnit.NANOSECONDS.toMillis(elapsed), describeHandshakeFailure(cause));
+                                 LOG.debug("ssl handshake failure:", cause);
                                  ch.close();
                               }
                            }
