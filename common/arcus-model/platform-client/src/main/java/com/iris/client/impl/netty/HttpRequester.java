@@ -32,7 +32,6 @@ import io.netty.handler.codec.http.HttpClientCodec;
 import io.netty.handler.codec.http.HttpContentDecompressor;
 import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpObjectAggregator;
-import io.netty.handler.ssl.JdkSslClientContext;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.timeout.IdleState;
 import io.netty.handler.timeout.IdleStateEvent;
@@ -181,7 +180,7 @@ public class HttpRequester {
       if (ssl) {
          Preconditions.checkNotNull(trustManagerFactory, "Trust manager must be specified for SSL connection.");
          try {
-            sslCtx = new JdkSslClientContext(trustManagerFactory);
+            sslCtx = ClientTls.newClientContext(trustManagerFactory);
          } catch (SSLException e) {
             logger.error("SSL Error building SSL context [{}]", e.getMessage());
             throw new RuntimeException("SSL Error", e);

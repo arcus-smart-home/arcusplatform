@@ -38,7 +38,6 @@ import io.netty.handler.codec.http.websocketx.WebSocketClientHandshaker13;
 import io.netty.handler.codec.http.websocketx.WebSocketClientProtocolHandler;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketVersion;
-import io.netty.handler.ssl.JdkSslClientContext;
 import io.netty.handler.ssl.SslContext;
 
 import java.net.URI;
@@ -181,7 +180,7 @@ public class Client {
             throw new RuntimeException("Attempted SSL connection with no trust manager factory defined.");
          }
          try {
-            sslContext = new JdkSslClientContext(trustManagerFactory);
+            sslContext = ClientTls.newClientContext(trustManagerFactory);
          }
          catch (SSLException e) {
             logger.error("Error initializing ssl context", e);
