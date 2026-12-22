@@ -32,6 +32,7 @@ import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PlaceDAO;
 import com.iris.messages.model.Person;
 import com.iris.messages.model.Place;
+import com.iris.notification.dispatch.CriticalPriorityDispatchStrategy;
 import com.iris.notification.dispatch.DispatchException;
 import com.iris.metrics.IrisMetrics;
 import com.iris.notification.NotificationService;
@@ -40,9 +41,14 @@ import com.iris.notification.dispatch.IvrCallMetrics;
 import com.iris.notification.message.NotificationBuilder;
 import com.iris.notification.message.NotificationMessageRenderer;
 import com.iris.notification.provider.twilio.TwilioSender;
+import com.iris.notification.retry.RetryManager;
+import com.iris.notification.retry.RetryProcessor;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
 import com.iris.platform.notification.Notification;
+import com.iris.platform.notification.NotificationMethod;
 import com.iris.platform.notification.NotificationPriority;
+import com.iris.platform.notification.audit.AuditEventState;
+import com.iris.platform.notification.audit.NotificationAuditor;
 import com.twilio.exception.ApiConnectionException;
 import com.twilio.exception.ApiException;
 
@@ -89,6 +95,30 @@ public class IVRProviderTest {
     public void shouldTriggerCall() throws DispatchException, DispatchUnsupportedByUserException {
        ivr.notifyCustomer(notification);
        Mockito.verify(twilioSender).sendIVR(notification, person);
+    }
+
+    @Test
+    public void shouldAskForARetryWhenThePersonLookupFails() throws Exception {
+       Mockito.when(personDao.findById(notification.getPersonId())).thenThrow(new IllegalStateException("read timed out"));
+
+       assertThrows(DispatchException.class, () -> ivr.notifyCustomer(notification));
+
+       Mockito.verify(twilioSender, Mockito.never()).sendIVR(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    public void shouldRetryAnAlarmCallWhenThePersonLookupFails() throws Exception {
+       notification = new NotificationBuilder().withMethod(NotificationMethod.IVR).withPriority(NotificationPriority.CRITICAL).build();
+       Mockito.when(personDao.findById(notification.getPersonId())).thenThrow(new IllegalStateException("read timed out"));
+       NotificationAuditor audit = Mockito.mock(NotificationAuditor.class);
+       RetryProcessor retryProcessor = Mockito.mock(RetryProcessor.class);
+       NotificationProviderRegistry registry = Mockito.mock(NotificationProviderRegistry.class);
+       Mockito.when(registry.getInstanceForProvider(NotificationMethod.IVR)).thenReturn(ivr);
+
+       new CriticalPriorityDispatchStrategy(audit, retryProcessor, Mockito.mock(RetryManager.class), registry).dispatch(notification);
+
+       Mockito.verify(retryProcessor).retry(Mockito.eq(notification), Mockito.any(DispatchException.class));
+       Mockito.verify(audit, Mockito.never()).log(Mockito.any(Notification.class), Mockito.eq(AuditEventState.FAILED), Mockito.any(Exception.class));
     }
 
     @Test
