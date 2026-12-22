@@ -3,7 +3,8 @@
 # Starts ZooKeeper, Kafka and Cassandra, sets up the schema, then starts each
 # service a deployment runs, waits for its health check and checks it got a
 # cluster id. Fails if any service exits, is not healthy within the timeout,
-# or has no cluster id a minute after that.
+# has no cluster id a minute after that, or logged a failed startup step or
+# running out of memory.
 #
 # Usage: khakis/smoke-test/run.sh [--build] [--keep] [service ...]
 #
@@ -261,6 +262,19 @@ while [ -n "${pending}" ]; do
       break
    fi
    [ -n "${pending}" ] && sleep 2
+done
+
+# A service can also start, register and stay up after part of its startup
+# failed, because the lifecycle manager logs a failed @WarmUp method and
+# carries on. That is how driver-services passed while running out of memory
+# loading its drivers.
+STARTUP_ERRORS='Error invoking @WarmUp|java\.lang\.OutOfMemoryError'
+for s in ${running}; do
+   if compose logs --no-color "${s}" 2>/dev/null | grep -E "${STARTUP_ERRORS}" >/dev/null; then
+      echo "    FAIL  ${s} logged an error while starting:"
+      compose logs --no-color "${s}" 2>/dev/null | grep -E "${STARTUP_ERRORS}" | sed -n '1,3s/^/          /p' || true
+      failed="${failed} ${s}"
+   fi
 done
 
 # Every service follows ZooKeeper, Kafka or Cassandra down, so name the one
