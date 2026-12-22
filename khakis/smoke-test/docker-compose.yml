@@ -89,16 +89,15 @@ services:
       <<: *health
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9003"]
 
-  # driver-services keeps every driver loaded. Measured with 343 drivers, the
-  # load needs about 900 MB of heap to finish and leaves about 860 MB live, so
-  # it gets the 1 GB it runs with in production. At 512 MB the load ran out of
-  # memory part way; the service started anyway, without drivers, and passed or
-  # failed depending on which thread the error hit.
+  # driver-services runs as it does in production: 1 GB of heap, and each
+  # driver compiled the first time a device needs it. Loading all 343 drivers
+  # up front, the default, ran out of memory part way even at 1 GB.
   driver-services:
     <<: *service
     image: arcus/driver-services:${ARCUS_VERSION}
     environment:
       JAVA_OPTS: -Xms64m -Xmx1024m
+      DRIVER_LAZY_LOADING: "true"
     healthcheck:
       <<: *health
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
