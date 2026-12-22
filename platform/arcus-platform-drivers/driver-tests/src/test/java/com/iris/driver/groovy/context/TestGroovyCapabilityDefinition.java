@@ -18,8 +18,15 @@
  */
 package com.iris.driver.groovy.context;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.After;
 import org.junit.Before;
@@ -42,6 +49,7 @@ import com.iris.driver.groovy.ClasspathResourceConnector;
 import com.iris.driver.groovy.DriverBinding;
 import com.iris.driver.groovy.GroovyContextObject;
 import com.iris.messages.capability.DeviceCapability;
+import com.iris.messages.capability.SwitchCapability;
 import com.iris.messages.model.Device;
 import com.iris.messages.model.Fixtures;
 import com.iris.population.PlacePopulationCacheManager;
@@ -151,6 +159,44 @@ public class TestGroovyCapabilityDefinition extends IrisMockTestCase {
       assertEquals(deviceCapability().getAttributes().values(), script.invokeMethod("getAttributeProperty", new Object [] { DeviceCapability.NAME, "attributes" } ));
       assertEquals(deviceCapability().getCommands().values(), script.invokeMethod("getAttributeProperty", new Object [] { DeviceCapability.NAME, "commands" } ));
       assertEquals(deviceCapability().getEvents().values(), script.invokeMethod("getAttributeProperty", new Object [] { DeviceCapability.NAME, "events" } ));
+   }
+
+   @Test
+   public void testConstantsAndCommands() {
+      GroovyCapabilityDefinition device = new GroovyCapabilityDefinition(deviceCapability(), binding);
+      assertEquals(DeviceCapability.ATTR_NAME, device.getProperty("NAME"));
+      assertEquals(DeviceCapability.ATTR_NAME, ((GroovyAttributeDefinition) device.getProperty("name")).getName());
+      assertEquals(DeviceCapability.RemoveRequest.NAME, ((GroovyCommandDefinition) device.getProperty("Remove")).getName());
+
+      GroovyCapabilityDefinition swit = new GroovyCapabilityDefinition(registry.getCapabilityDefinitionByNamespace(SwitchCapability.NAMESPACE), binding);
+      assertEquals(SwitchCapability.STATE_ON, swit.getProperty("STATE_ON"));
+   }
+
+   @Test
+   public void testPropertiesBuiltOnceWhenFirstReadFromManyThreads() throws Exception {
+      GroovyCapabilityDefinition device = new GroovyCapabilityDefinition(deviceCapability(), binding);
+      int threads = 8;
+      ExecutorService executor = Executors.newFixedThreadPool(threads);
+      try {
+         CountDownLatch start = new CountDownLatch(1);
+         List<Future<Object>> reads = new ArrayList<>();
+         for(int i = 0; i < threads; i++) {
+            reads.add(executor.submit(() -> {
+               start.await();
+               return device.getProperty("name");
+            }));
+         }
+         start.countDown();
+         Object first = reads.get(0).get(10, TimeUnit.SECONDS);
+         assertTrue(first instanceof GroovyAttributeDefinition);
+         for(Future<Object> read: reads) {
+            assertSame(first, read.get(10, TimeUnit.SECONDS));
+         }
+         assertSame(first, device.getProperty("name"));
+      }
+      finally {
+         executor.shutdownNow();
+      }
    }
 
    @Test

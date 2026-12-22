@@ -79,6 +79,21 @@ import groovy.util.GroovyScriptEngine;
 public class GroovyDriverFactory {
    private static final Logger logger = LoggerFactory.getLogger(GroovyDriverBuilder.class);
 
+   /**
+    * A capability script's meta-class keeps no state of its own (it hands calls
+    * to the instance's binding), so every import of a capability shares one.
+    * A meta-class holds a full method index, so building one per import kept a
+    * copy for every driver that imports the capability.
+    */
+   private static final ClassValue<CapabilityScriptMetaClass> CAPABILITY_META_CLASSES = new ClassValue<CapabilityScriptMetaClass>() {
+      @Override
+      protected CapabilityScriptMetaClass computeValue(Class<?> type) {
+         CapabilityScriptMetaClass metaClass = new CapabilityScriptMetaClass(type);
+         metaClass.initialize();
+         return metaClass;
+      }
+   };
+
    private final GroovyScriptEngine engine;
    private final CapabilityRegistry registry;
    private final Set<GroovyDriverPlugin> plugins;
@@ -215,8 +230,7 @@ public class GroovyDriverFactory {
          String name = capabilityScript.getClass().getName();
          GroovyValidator.addDriverClassname(name);
 
-         capabilityScript.setMetaClass(new CapabilityScriptMetaClass(capabilityScript.getClass()));
-         capabilityScript.getMetaClass().initialize();
+         capabilityScript.setMetaClass(CAPABILITY_META_CLASSES.get(capabilityScript.getClass()));
 
          builder
             .withName(name)

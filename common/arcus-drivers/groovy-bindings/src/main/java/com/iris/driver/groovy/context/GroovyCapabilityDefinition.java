@@ -56,12 +56,33 @@ import com.iris.validators.Validator;
 public class GroovyCapabilityDefinition extends GroovyObjectSupport {
    private final EnvironmentBinding binding;
    private final CapabilityDefinition delegate;
-   private final Map<String, Object> properties;
+   // Built on first use: every driver and capability script holds one of these
+   // for each device capability (see DriverCompilationCustomizer), and reads
+   // few of them.
+   private volatile Map<String, Object> properties;
    
    public GroovyCapabilityDefinition(
       CapabilityDefinition delegate,
       EnvironmentBinding binding) {
       this.delegate = delegate;
+      this.binding = binding;
+   }
+
+   private Map<String, Object> properties() {
+      Map<String, Object> properties = this.properties;
+      if(properties == null) {
+         synchronized(this) {
+            properties = this.properties;
+            if(properties == null) {
+               properties = buildProperties();
+               this.properties = properties;
+            }
+         }
+      }
+      return properties;
+   }
+
+   private Map<String, Object> buildProperties() {
       Map<String, Object> properties = new HashMap<>();
 
       // process attributes
@@ -101,8 +122,7 @@ public class GroovyCapabilityDefinition extends GroovyObjectSupport {
          properties.put(eventDefinition.getEvent(), eventDefinition);
       }
 
-      this.properties = Collections.unmodifiableMap(properties);
-      this.binding = binding;
+      return Collections.unmodifiableMap(properties);
    }
 
    /**
@@ -198,7 +218,7 @@ public class GroovyCapabilityDefinition extends GroovyObjectSupport {
    
    @Override
    public Object getProperty(String property) {
-      Object o = properties.get(property);
+      Object o = properties().get(property);
       if(o != null) {
          return o;
       }
@@ -207,7 +227,7 @@ public class GroovyCapabilityDefinition extends GroovyObjectSupport {
 
    @Override
    public Object invokeMethod(String name, Object arguments) {
-      Object o = properties.get(name);
+      Object o = properties().get(name);
       if(o != null && o instanceof Closure<?>) {
          if(arguments instanceof Object[]) {
             return ((Closure<?>) o).call((Object[]) arguments);
