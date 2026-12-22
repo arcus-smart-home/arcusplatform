@@ -60,6 +60,8 @@ dependencies {
 
 	implementation libraries.guava
 
+	// makes the certificate for the TLS host name test
+	testImplementation libraries.bouncycastle_pki
 }
 
 task cleanGeneratedSource(type: Delete) {
