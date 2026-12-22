@@ -37,5 +37,7 @@ dependencies {
    implementation name: 'netty-transport-native-epoll-4.1.60.Final-linux-arm_32'
 
    testImplementation project(':agent:arcus-test-agent')
+   // OpenSSL for the TLS tests on x86_64; the hub ships its own build for ARM.
+   testImplementation netty_tcnative_lib
 }
 

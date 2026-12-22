@@ -29,6 +29,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.slf4j.Logger;
@@ -45,6 +46,7 @@ import com.iris.messages.PlatformMessage;
 import com.iris.protocol.ProtocolMessage;
 
 import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelInitializer;
@@ -327,6 +329,20 @@ public class GatewayConnection {
       });
    }
 
+   /**
+    * Creates the TLS engine for a connection to the platform at {@code host}. The trust
+    * store accepts any certificate its roots issued, so the engine also has to check that
+    * the certificate was issued for {@code host}. Netty 4.1 only checks the name when the
+    * engine asks for it, with either the OpenSSL or the JDK provider.
+    */
+   static SSLEngine newClientEngine(SslContext ctx, ByteBufAllocator alloc, String host, int port) {
+      SSLEngine engine = ctx.newEngine(alloc, host, port);
+      SSLParameters params = engine.getSSLParameters();
+      params.setEndpointIdentificationAlgorithm("HTTPS");
+      engine.setSSLParameters(params);
+      return engine;
+   }
+
    private static Observable<Bootstrap> getBootstrap(final URI connectUri, final String host, final int port, 
          final GatewayNetty.Provider nettyProvider, final @Nullable SslContext ctx,
          final GatewayPokeHandler pokeHandler, final EventLoopGroup eventLoopGroup) {
@@ -349,7 +365,7 @@ public class GatewayConnection {
 
                      ch.pipeline().addLast(pokeHandler);
                      if (ctx != null) {
-                        final SSLEngine sslEngine = ctx.newEngine(ch.alloc(), host, port);
+                        final SSLEngine sslEngine = newClientEngine(ctx, ch.alloc(), host, port);
                         final SslHandler sslHandler = new SslHandler(sslEngine);
 
                         // To protect against SSL downgrade attacks, we are going to set
