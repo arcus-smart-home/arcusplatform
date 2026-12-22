@@ -15,6 +15,7 @@
  */
 package com.iris.agent.gateway;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -164,22 +165,32 @@ public class GatewayHostnameCheckTest {
 
    @Test
    public void refusesACertificateIssuedForAnotherHost() throws Exception {
-      assertRefused(handshake("other.example"));
+      assertRefused("other.example", handshake("other.example"));
    }
 
    @Test
    public void refusesAnAddressTheCertificateDoesNotName() throws Exception {
-      assertRefused(handshake("127.0.0.1"));
+      assertRefused("127.0.0.1", handshake("127.0.0.1"));
    }
 
-   private static void assertRefused(@Nullable Throwable cause) {
+   @Test
+   public void describesAMissingFailure() {
+      assertEquals("unknown", GatewayConnection.describeHandshakeFailure(null));
+   }
+
+   /** Refused in TLS, and the gateway's one-line log message names the host that didn't match. */
+   private static void assertRefused(String host, @Nullable Throwable cause) {
       assertNotNull("the handshake succeeded", cause);
+      boolean tls = false;
       for (Throwable t = cause; t != null; t = t.getCause()) {
-         if (t instanceof SSLException) {
-            return;
-         }
+         tls |= t instanceof SSLException;
       }
-      throw new AssertionError("the handshake failed, but not in TLS", cause);
+      if (!tls) {
+         throw new AssertionError("the handshake failed, but not in TLS", cause);
+      }
+
+      String description = GatewayConnection.describeHandshakeFailure(cause);
+      assertTrue("the log message does not name " + host + ": " + description, description.contains(host));
    }
 
    /** The handshake's failure, or null if it succeeded. */

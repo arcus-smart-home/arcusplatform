@@ -36,6 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Supplier;
+import com.google.common.base.Throwables;
 import com.google.gson.JsonObject;
 import com.iris.agent.config.ConfigService;
 import com.iris.agent.hal.IrisHal;
@@ -343,6 +344,15 @@ public class GatewayConnection {
       return engine;
    }
 
+   /**
+    * The innermost cause of a failed handshake, for a one-line log message. The outer
+    * exception is often generic ("General OpenSslEngine problem"), while the cause says
+    * what was wrong, such as a certificate issued for another host.
+    */
+   static String describeHandshakeFailure(@Nullable Throwable cause) {
+      return (cause == null) ? "unknown" : Throwables.getRootCause(cause).toString();
+   }
+
    private static Observable<Bootstrap> getBootstrap(final URI connectUri, final String host, final int port, 
          final GatewayNetty.Provider nettyProvider, final @Nullable SslContext ctx,
          final GatewayPokeHandler pokeHandler, final EventLoopGroup eventLoopGroup) {
@@ -418,7 +428,9 @@ public class GatewayConnection {
                               if (future != null && future.isSuccess()) {
                                  LOG.info("ssl handshake completed successfully in {} ms: protocol={}, cipher={}", TimeUnit.NANOSECONDS.toMillis(elapsed), sslHandler.engine().getSession().getProtocol(), sslHandler.engine().getSession().getCipherSuite());
                               } else {
-                                 LOG.warn("ssl handshake failed after {} ms: {}", TimeUnit.NANOSECONDS.toMillis(elapsed), (future == null) ? "unknown" : future.cause());
+                                 Throwable cause = (future == null) ? null : future.cause();
+                                 LOG.warn("ssl handshake failed after {} ms: {}", TimeUnit.NANOSECONDS.toMillis(elapsed), describeHandshakeFailure(cause));
+                                 LOG.debug("ssl handshake failure:", cause);
                                  ch.close();
                               }
                            }
