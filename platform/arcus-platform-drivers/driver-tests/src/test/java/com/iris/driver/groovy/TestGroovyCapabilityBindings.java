@@ -304,6 +304,21 @@ public class TestGroovyCapabilityBindings extends GroovyDriverTestCase {
    }
 
    @Test
+   public void testImportsOfOneCapabilityShareAMetaClass() throws Exception {
+      Script first = factory.loadCapabilityScript("CapabilityObjects").script;
+      Script second = factory.loadCapabilityScript("CapabilityObjects").script;
+      assertSame(first.getClass(), second.getClass());
+      assertSame(first.getMetaClass(), second.getMetaClass());
+
+      // a call through the shared meta-class still reaches the script's own binding
+      second.invokeMethod("vendor", new Object[] { "other-vendor" });
+      Capability firstCapability = factory.createCapabilityFromBindings((CapabilityEnvironmentBinding) first.getBinding());
+      Capability secondCapability = factory.createCapabilityFromBindings((CapabilityEnvironmentBinding) second.getBinding());
+      assertEquals("test-vendor", firstCapability.getAttributes().get(DeviceCapability.KEY_VENDOR));
+      assertEquals("other-vendor", secondCapability.getAttributes().get(DeviceCapability.KEY_VENDOR));
+   }
+
+   @Test
    public void testPlatformDeviceConnectionImport() {
       CapabilityRegistry registry = ServiceLocator.getInstance(CapabilityRegistry.class);
 
