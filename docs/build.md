@@ -98,7 +98,7 @@ Everything else is set per area.
 **`agent/build.gradle`**: `agent/` subprojects
 - **Version:** from `agent/gradle.properties`
 - **Java:** `--release 11`, the JDK hubs run
-- **Netty:** every Netty module except tcnative is pinned to `netty_override_version` from `agent/gradle.properties`, so the platform Netty version that comes in through `common/` doesn't mix with it
+- **Netty:** tcnative is pinned to `tcnative_override_version` and every other Netty module to `netty_override_version`, both from `agent/gradle.properties`, so the platform Netty version that comes in through `common/` doesn't mix with it
 
 ---
 
@@ -171,7 +171,7 @@ Exact versions live in `gradle/dependencies.gradle`; a major version is given he
 | Library | Notes |
 |---------|-------|
 | Netty | Overridable via `netty_override_version` property; `agent/` sets its own in `agent/gradle.properties` |
-| tcnative | Overridable via `tcnative_override_version` property |
+| tcnative | Overridable via `tcnative_override_version` property; `agent/` sets its own in `agent/gradle.properties`, to match the ARM32 library |
 | Groovy 5 | Driver DSL runtime (`org.apache.groovy`) |
 | Guice 6 | DI framework; multibindings is part of the core jar |
 | Cassandra Driver 4.x | DataStax `java-driver-core`, with its Netty and metrics excluded |
@@ -509,7 +509,7 @@ Without `-Ppw` it uses `scp`/`ssh` with your installed key. It is meant to uploa
 | `use_jacoco` | Enable code coverage | `false` |
 | `eyeris_owasp` | Enable OWASP dependency checking | unset |
 | `netty_override_version` | Override Netty version | platform: `gradle/dependencies.gradle`; agent: set in `agent/gradle.properties` |
-| `tcnative_override_version` | Override Tomcat Native version | — |
+| `tcnative_override_version` | Override Tomcat Native version | platform: `gradle/dependencies.gradle`; agent: set in `agent/gradle.properties` |
 | `cpus`, `mem`, `instances` | Docker resource allocation | — |
 | `exposePort` | Ports to expose on Docker container | — |
 | `hub` | Hub IP for `:agent:deploy` | — |

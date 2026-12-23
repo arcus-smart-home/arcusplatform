@@ -56,15 +56,15 @@ subprojects {
          }
          // test deps now in gradle/subproject.gradle
 
-         // Force all Netty modules to the agent's override version so that
+         // Force all Netty modules to the agent's override versions so that
          // transitive deps from common/ (which use the platform Netty version)
          // don't create a mixed-version split.
          configurations.all {
             resolutionStrategy.eachDependency { details ->
                if (details.requested.group == 'io.netty' &&
-                   details.requested.name.startsWith('netty-') &&
-                   !details.requested.name.startsWith('netty-tcnative')) {
-                  details.useVersion "${netty_override_version}"
+                   details.requested.name.startsWith('netty-')) {
+                  details.useVersion details.requested.name.startsWith('netty-tcnative') ?
+                          "${tcnative_override_version}" : "${netty_override_version}"
                }
             }
          }
