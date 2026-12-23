@@ -147,11 +147,24 @@ Examples:
 
 | Permissions | Allow |
 |-------------|-------|
-| `*:*:*` | Everything the place's full-access people can do, still limited to the key's place and never account-owner-only requests. A Home Assistant bridge such as arcus-mqtt-server, which lists and controls devices, scenes, the alarm and people, needs this |
+| `*:*:*` | Everything the place's full-access people can do, still limited to the key's place and never account-owner-only requests. That includes backing up, resetting and deleting the hub and removing people, so give it to a key only when nothing narrower will do |
+| `*:r:*`, `place:x`, `scene:x`, `subalarm:x`, and `<namespace>:w:*` for each kind of device it controls (`swit:w:*`, `dim:w:*`, `therm:w:*`, `doorlock:w:*` and so on) | What a Home Assistant bridge such as arcus-mqtt-server needs: read everything at the place, list its devices, people and scenes, control those devices, fire scenes, and arm and disarm the alarm. Its README lists the few extra permissions its optional features use |
 | `place:x:*`, `base:r:*`, `dev:r:*`, `swit:r:*` | List the devices and read their names and switch state |
 | `swit:w:*` | Turn switches on and off (`base:SetAttributes` with `swit:state`) |
 | `scene:x:*` | Fire scenes (`scene:Fire`) |
 | `subalarm:x:*` | Arm and disarm the alarm (`subalarm:Arm`, `subalarm:Disarm`) |
+
+An execute permission covers every request in its namespace, not one request: `subalarm:x` is arming and disarming together, and `place:x`, which listing devices needs, allows all of these:
+
+| With `place:x` a key can | Requests |
+|--------------------------|----------|
+| List what is at the place | `place:ListDevices`, `place:GetHub`, `place:ListPersons`, `place:ListPersonsWithAccess` |
+| Read the place's history | `place:ListDashboardEntries`, `place:ListHistoryEntries` |
+| See who has been invited, without the invitation codes | `place:PendingInvitations` |
+| Cancel an invitation whose code it already knows | `place:CancelInvitation` |
+| Change the place's street address | `place:UpdateAddress` |
+
+A key can't delete the place or register a hub, which only the account owner can do, and it can't add or invite people, which need a person as the sender. Changing the place's other settings takes `place:w`.
 
 Oculus's API key dialog builds `<namespace>:r:*`, `<namespace>:w:*` and `<namespace>:x:*` from the list of capabilities and services; enter anything else, such as `*:*:*`, with **Add Custom**.
 
