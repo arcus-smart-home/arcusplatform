@@ -98,7 +98,7 @@ Everything else is set per area.
 **`agent/build.gradle`**: `agent/` subprojects
 - **Version:** from `agent/gradle.properties`
 - **Java:** `--release 11`, the JDK hubs run
-- **Netty:** every Netty module except tcnative is pinned to `netty_override_version` from `agent/gradle.properties`, so the platform Netty version that comes in through `common/` doesn't mix with it
+- **Netty:** tcnative is pinned to `tcnative_override_version` and every other Netty module to `netty_override_version`, both from `agent/gradle.properties`, so the platform Netty version that comes in through `common/` doesn't mix with it
 
 ---
 
@@ -171,7 +171,7 @@ Exact versions live in `gradle/dependencies.gradle`; a major version is given he
 | Library | Notes |
 |---------|-------|
 | Netty | Overridable via `netty_override_version` property; `agent/` sets its own in `agent/gradle.properties` |
-| tcnative | Overridable via `tcnative_override_version` property |
+| tcnative | Overridable via `tcnative_override_version` property; `agent/` sets its own in `agent/gradle.properties`, which the ARM32 library is built from |
 | Groovy 5 | Driver DSL runtime (`org.apache.groovy`) |
 | Guice 6 | DI framework; multibindings is part of the core jar |
 | Cassandra Driver 4.x | DataStax `java-driver-core`, with its Netty and metrics excluded |
@@ -364,7 +364,7 @@ The hub runs on ARM32 (ARMv7) hardware. Two Netty native libraries are cross-com
 - **epoll** — Netty transport for efficient I/O (packaged as a jar in `libs/`)
 - **tcnative** — Netty SSL via BoringSSL (packaged as a `.so` in `lib/`)
 
-Pre-built binaries are checked into the repo. To rebuild (e.g. after bumping Netty or tcnative versions):
+Pre-built binaries are checked into the repo. Rebuild them after changing `netty_override_version` or `tcnative_override_version` in `agent/gradle.properties`, and commit the result with the new version:
 
 ```bash
 ./gradlew :agent:arcus-hal:arcus-hal-hub-v2:buildNettyArm32
@@ -373,8 +373,8 @@ Pre-built binaries are checked into the repo. To rebuild (e.g. after bumping Net
 ./gradlew :agent:arcus-hal:arcus-hal-hub-v2:buildNettyArm32 -Pno_docker_cache
 ```
 
-This requires Docker with `linux/arm/v7` platform support (QEMU binfmt_misc). The task:
-1. Builds BoringSSL and the Netty JNI libraries in an ARM32 Debian container
+This requires Docker. The task:
+1. Cross-compiles tcnative at `tcnative_override_version`, the BoringSSL commit that version is released with, and the Netty JNI libraries, in a Debian container
 2. Packages the epoll `.so` into `libs/netty-transport-native-epoll-{version}-linux-arm_32.jar`
 3. Copies the tcnative `.so` to `agent/arcus-hal/hub-v2/src/dist/main/lib/`
 
@@ -509,7 +509,7 @@ Without `-Ppw` it uses `scp`/`ssh` with your installed key. It is meant to uploa
 | `use_jacoco` | Enable code coverage | `false` |
 | `eyeris_owasp` | Enable OWASP dependency checking | unset |
 | `netty_override_version` | Override Netty version | platform: `gradle/dependencies.gradle`; agent: set in `agent/gradle.properties` |
-| `tcnative_override_version` | Override Tomcat Native version | — |
+| `tcnative_override_version` | Override Tomcat Native version | platform: `gradle/dependencies.gradle`; agent: set in `agent/gradle.properties` |
 | `cpus`, `mem`, `instances` | Docker resource allocation | — |
 | `exposePort` | Ports to expose on Docker container | — |
 | `hub` | Hub IP for `:agent:deploy` | — |

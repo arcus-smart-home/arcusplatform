@@ -52,7 +52,7 @@ task('run-hub-v2', type:JavaExec) {
 
 // Cross-compile Netty ARM32 native libraries (epoll + tcnative).
 // Not part of the normal build — run explicitly when bumping Netty or tcnative versions.
-// Requires: docker with linux/arm/v7 platform support (e.g. via QEMU binfmt_misc).
+// Requires docker (or podman under that name).
 task buildNettyArm32(type: Exec) {
    group 'Build'
    description 'Cross-compile Netty ARM32 native libraries via Docker'
@@ -63,6 +63,8 @@ task buildNettyArm32(type: Exec) {
    def epollJar = file("${rootDir}/libs/netty-transport-native-epoll-${netty_override_version}-linux-arm_32.jar")
 
    inputs.file("${dockerDir}/Dockerfile.netty-arm32")
+   inputs.property('tcnativeVersion', tcnative_override_version)
+   inputs.property('nettyVersion', netty_override_version)
    outputs.file(epollJar)
    outputs.file("${libDir}/libnetty_tcnative_linux_arm_32.so")
 
@@ -73,7 +75,7 @@ task buildNettyArm32(type: Exec) {
    def dockerCacheFlag = project.hasProperty('no_docker_cache') ? '--no-cache' : ''
 
    commandLine 'bash', '-c', """
-      docker build ${dockerCacheFlag} --platform linux/arm/v7 -f ${dockerDir}/Dockerfile.netty-arm32 -t netty-arm32 ${dockerDir} && \
+      docker build ${dockerCacheFlag} --build-arg TCNATIVE_VERSION=${tcnative_override_version} --build-arg NETTY_VERSION=${netty_override_version} -f ${dockerDir}/Dockerfile.netty-arm32 -t netty-arm32 ${dockerDir} && \
       docker rm netty-out 2>/dev/null; \
       docker create --name netty-out netty-arm32 && \
       docker cp netty-out:/output/. ${outputDir} && \
