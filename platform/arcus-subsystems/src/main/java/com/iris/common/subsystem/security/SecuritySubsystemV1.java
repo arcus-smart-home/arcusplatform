@@ -112,8 +112,6 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
    private final SecurityStateMachine stateMachine = new SecurityStateMachine();
    private final CallTree callTree = new CallTree(SecuritySubsystemCapability.ATTR_CALLTREE);
    private final KeypadState keypadState = new KeypadState();
-   //TODO - we are hard coding the product ids for now to avoid the delay to retreive the blacklisted product ids from platform-services
-   private final Set<String> blacklistedProductIds = ImmutableSet.<String> of ("aeda44");
    
    
 
@@ -219,41 +217,28 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
     */
    protected void syncDevices(SubsystemContext<SecuritySubsystemModel> context) {
       Set<String> securityDevices = new HashSet<>();
-      Set<String> blacklistedDevices = new HashSet<>();
       
       Set<String> partialDevices = new HashSet<>(SecuritySubsystemUtil.getPartialDevices(context));
       Set<String> onDevices = new HashSet<>(SecuritySubsystemUtil.getOnDevices(context));
 
       Set<String> existingSecurityDevices = context.model().getSecurityDevices();
-      Set<String> existingBlacklistedDevices = context.model().getBlacklistedSecurityDevices();
 
       context.logger().debug("syncing security devices with model {}", context);
       for (Model model : context.models().getModels()){
          if (!SecuritySubsystemUtil.isSecurityDevice(model)){
             continue;
          }
-         if(SecuritySubsystemUtil.isBlacklisted(model, getBlacklistedProductIds())) {
-        	 blacklistedDevices.add(model.getAddress().getRepresentation());
-        	 if (existingBlacklistedDevices.contains(model.getAddress().getRepresentation())){
-                 // already been added to the system, don't overwrite on / partial
-                 continue;
-             }
-        	 //Remove it from onDevices and partialDevices
-        	 onDevices.remove(model.getAddress().getRepresentation());
-        	 partialDevices.remove(model.getAddress().getRepresentation());
-         }else {        	 
-        	 securityDevices.add(model.getAddress().getRepresentation());    
-        	 
-        	 if (existingSecurityDevices.contains(model.getAddress().getRepresentation())){
-                 // already been added to the system, don't overwrite on / partial
-                 continue;
-             }
-             onDevices.add(model.getAddress().getRepresentation());
-             if (!model.supports(MotionCapability.NAMESPACE)){
-                 partialDevices.add(model.getAddress().getRepresentation());
-             }            
+         securityDevices.add(model.getAddress().getRepresentation());
+
+         if (existingSecurityDevices.contains(model.getAddress().getRepresentation())){
+            // already been added to the system, don't overwrite on / partial
+            continue;
          }
-       }
+         onDevices.add(model.getAddress().getRepresentation());
+         if (!model.supports(MotionCapability.NAMESPACE)){
+            partialDevices.add(model.getAddress().getRepresentation());
+         }
+      }
       // clear out any deleted devices
       onDevices.retainAll(securityDevices);
       partialDevices.retainAll(securityDevices);
@@ -261,7 +246,8 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
       context.model().setAttribute(SecuritySubsystemUtil.DEVICES_KEY_PARTIAL, partialDevices);
       context.model().setAttribute(SecuritySubsystemUtil.DEVICES_KEY_ON, onDevices);
       context.model().setSecurityDevices(securityDevices);
-      context.model().setBlacklistedSecurityDevices(blacklistedDevices);
+      // nothing is blacklisted any more, the attribute stays in the model empty
+      context.model().setBlacklistedSecurityDevices(ImmutableSet.of());
       
       syncMotionSensors(context, onDevices, SecuritySubsystemUtil.MOTIONSENSOR_COUNT_KEY_ON);
       syncMotionSensors(context, partialDevices, SecuritySubsystemUtil.MOTIONSENSOR_COUNT_KEY_PARTIAL);
@@ -296,16 +282,10 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
       Set<String> readyDevices = new HashSet<String>();
       Set<String> triggeredDevices = new HashSet<String>();
       Set<String> offlineDevices = new HashSet<String>();
-      Set<String> blacklistedDevices = new HashSet<String>();
 
       for (Model model : context.models().getModels()){
          if (!SecuritySubsystemUtil.isSecurityDevice(model)){
             continue;
-         }
-         
-         if(SecuritySubsystemUtil.isBlacklisted(model, getBlacklistedProductIds())) {
-        	 blacklistedDevices.add(model.getAddress().getRepresentation());
-        	 continue;
          }
 
          if (SecuritySubsystemUtil.isDisconnected(model)){
@@ -328,7 +308,6 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
       context.model().setReadyDevices(readyDevices);
       context.model().setTriggeredDevices(triggeredDevices);
       context.model().setOfflineDevices(offlineDevices);
-      context.model().setBlacklistedSecurityDevices(blacklistedDevices);
    }
 
    /**
@@ -560,7 +539,7 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
    }
 
    protected boolean addSecurityDevice(String address, SubsystemContext<SecuritySubsystemModel> context) {
-      if (context.model().getSecurityDevices().contains(address) || context.model().getBlacklistedSecurityDevices().contains(address)){
+      if (context.model().getSecurityDevices().contains(address)){
          return false;
       }
 
@@ -573,7 +552,6 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
 
       boolean removed = false;
       removed |= removeAddressFromSet(address, SecuritySubsystemCapability.ATTR_SECURITYDEVICES, context.model());
-      removed |= removeAddressFromSet(address, SecuritySubsystemCapability.ATTR_BLACKLISTEDSECURITYDEVICES, context.model());
       removed |= removeAddressFromSet(address, SecuritySubsystemCapability.ATTR_TRIGGEREDDEVICES, context.model());
       removed |= removeAddressFromSet(address, SecuritySubsystemCapability.ATTR_READYDEVICES, context.model());
       removed |= removeAddressFromSet(address, SecuritySubsystemCapability.ATTR_BYPASSEDDEVICES, context.model());
@@ -645,7 +623,6 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
    
    @OnValueChanged(attributes = MotorizedDoorCapability.ATTR_DOORSTATE)
    public void onMotorizedDoorStateChange(ModelChangedEvent event, SubsystemContext<SecuritySubsystemModel> context) {
-	   //TODO - check to see if the device is on the blacklist
 	  if(context.model().getSecurityDevices().contains(event.getAddress().getRepresentation())) {
 	      String value = getSecurityDeviceModelEvent(event, MotorizedDoorCapability.NAME, context);
 	      if (value == null){
@@ -706,11 +683,6 @@ public class SecuritySubsystemV1 extends BaseSubsystem<SecuritySubsystemModel> {
 
       context.model().setTriggeredDevices(triggeredDevices);
       context.model().setReadyDevices(readyDevices);
-   }
-
-   
-   protected Set<String> getBlacklistedProductIds() {
-	   return blacklistedProductIds;
    }
    
   

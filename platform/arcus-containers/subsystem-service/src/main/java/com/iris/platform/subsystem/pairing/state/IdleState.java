@@ -37,7 +37,6 @@ public class IdleState extends PairingState {
 		context.model().setSearchIdle(false);
 		context.model().setSearchIdleTimeout(PairingUtils.DEFAULT_TIMEOUT);
 		context.model().setSearchTimeout(PairingUtils.DEFAULT_TIMEOUT);
-		PairingUtils.clearBridgePairingInfo(context);
 		PairingUtils.clearMockPairing(context);
 		PairingUtils.clearPendingPairingState(context);
 		// we don't clear the z-wave rebuild flag here because we re-enter this state from a StopPairingRequest

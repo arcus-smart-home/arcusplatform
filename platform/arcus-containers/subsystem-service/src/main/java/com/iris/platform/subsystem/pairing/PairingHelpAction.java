@@ -55,35 +55,6 @@ public enum PairingHelpAction {
 			}
 		}
 	},
-	WifiCheck("wificheck", "Ensure the device is connected to the internet per the manufacturer's instructions.") {
-		@Override
-		public Optional<PairingHelpStep> forProduct(ProductCatalogEntry entry, PairingProtocol protocol) {
-			if(protocol.isIpcd()) {
-				PairingHelpStep step = toStep();
-				if(StringUtils.isEmpty(entry.getInstructionsUrl())) {
-					step.setAction(PairingHelpStep.ACTION_LINK);
-					step.setLinkText("View Instructions");
-					step.setLinkUrl(entry.getInstructionsUrl());
-				}
-				return super.forProduct(entry, protocol);
-			}
-			else {
-				return Optional.empty();
-			}
-		}
-	},
-	FormCheck("formcheck", "Confirm the code entered is correct.", PairingHelpStep.ACTION_FORM) {
-		@Override
-		public Optional<PairingHelpStep> forProduct(ProductCatalogEntry entry, PairingProtocol protocol) {
-			// FIXME should really just be checking if there are input parameters...
-			if(protocol.isIpcd()) {
-				return super.forProduct(entry, protocol);
-			}
-			else {
-				return Optional.empty();
-			}
-		}
-	},
 	StepCheck("stepcheck", "Ensure the pairing steps were followed and the device is in pairing mode per the manufacturer's instructions.", PairingHelpStep.ACTION_PAIRING_STEPS),
 	FactoryReset("factoryreset", "Factory reset the device.", PairingHelpStep.ACTION_FACTORY_RESET) {
 		@Override

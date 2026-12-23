@@ -28,7 +28,6 @@ import com.iris.messages.capability.HubCapability;
 import com.iris.messages.service.BridgeService;
 import com.iris.messages.service.DeviceService;
 import com.iris.protocol.control.ControlProtocol;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.protocol.mock.MockProtocol;
 import com.iris.protocol.reflex.ReflexProtocol;
 import com.iris.protocol.test.StringProtocol;
@@ -49,7 +48,6 @@ public final class Protocols {
       registry = new HashMap<>();
       registry.put(StringProtocol.class, StringProtocol.INSTANCE);
       registry.put(MockProtocol.class, MockProtocol.INSTANCE);
-      registry.put(IpcdProtocol.class, IpcdProtocol.INSTANCE);
       registry.put(ZWaveProtocol.class, ZWaveExternalProtocol.INSTANCE);
       registry.put(ZigbeeProtocol.class, ZigbeeProtocol.INSTANCE);
       registry.put(ControlProtocol.class, ControlProtocol.INSTANCE);
@@ -58,6 +56,11 @@ public final class Protocols {
       named = new HashMap<>();
       namespaced = new HashMap<>();
       for (Protocol<?> protocol : registry.values()) {
+         named.put(protocol.getName(), protocol);
+         namespaced.put(protocol.getNamespace(), protocol);
+      }
+      // leftover devices and pairing devices still name these
+      for (RetiredProtocol protocol : RetiredProtocol.values()) {
          named.put(protocol.getName(), protocol);
          namespaced.put(protocol.getNamespace(), protocol);
       }

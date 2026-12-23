@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -64,16 +63,12 @@ import com.iris.client.capability.Vent;
 import com.iris.client.event.ClientFuture;
 import com.iris.client.event.Futures;
 import com.iris.client.model.DeviceModel;
-import com.iris.client.service.BridgeService;
 import com.iris.messages.MessageConstants;
-import com.iris.messages.address.Address;
 import com.iris.messages.capability.DeviceCapability;
 import com.iris.oculus.Oculus;
 import com.iris.oculus.modules.BaseController;
-import com.iris.oculus.modules.device.dialog.IpDeviceRegistrationPrompt;
 import com.iris.oculus.modules.device.dialog.MockDevicePrompt;
 import com.iris.oculus.util.Actions;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.protocol.mock.MockProtocol;
 import com.iris.protocol.zigbee.ZigbeeProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
@@ -88,7 +83,6 @@ public class DeviceController extends BaseController<DeviceModel> {
    private IrisClient client;
 
    private Action createDevice = Actions.build("Create Mock Device", this::promptForCreateMockDevice);
-   private Action registerIpDevice = Actions.build("Register IP Device", this::promptForRegisterIpDevice);
    
    @Inject
    public DeviceController(IrisClient client) {
@@ -102,13 +96,6 @@ public class DeviceController extends BaseController<DeviceModel> {
                .onSuccess((event) -> Oculus.info("Created mock device: " + event))
                .onFailure((error) -> Oculus.error("Unable to create mock device", error)));
       // If it failed, no nothing.
-   }
-
-   protected void promptForRegisterIpDevice() {
-      IpDeviceRegistrationPrompt.prompt().onSuccess(
-               (ipDevice) -> registerIpDevice(ipDevice)
-                  .onSuccess((event) -> Oculus.info("Registered ip device: " + event))
-                  .onFailure((error) -> Oculus.error("Unable to register ip device", error)));
    }
 
    @Override
@@ -169,33 +156,10 @@ public class DeviceController extends BaseController<DeviceModel> {
       return this.client.request(request);
    }
 
-   public ClientFuture<ClientEvent> registerIpDevice(IpDevice ipDevice) {
-      Map<String,String> idAttrs = new HashMap<>();
-      idAttrs.put(IpcdProtocol.ATTR_V1DEVICETYPE, ipDevice.getDeviceType());
-      idAttrs.put(IpcdProtocol.ATTR_SN, ipDevice.getSn());
-      if (ipDevice.getModelCode() != null) {
-         idAttrs.put(IpcdProtocol.ATTR_MODELCODE, ipDevice.getModelCode());
-      }
-      if (ipDevice.getSerialCode() != null) {
-         idAttrs.put(IpcdProtocol.ATTR_SERIALCODE, ipDevice.getSerialCode());
-      }
-
-      BridgeService.RegisterDeviceRequest registerDeviceReq = new BridgeService.RegisterDeviceRequest();
-      registerDeviceReq.setAttrs(idAttrs);
-      registerDeviceReq.setAddress(Address.bridgeAddress(IpcdProtocol.NAMESPACE).getRepresentation());
-      // Extra long time out since the water heater only polls every minute (give or take a few seconds).
-      registerDeviceReq.setTimeoutMs(70000);
-
-      return this.client.request(registerDeviceReq);
-   }
-
    public Action actionCreateMockDevice() {
       return createDevice;
    }
 
-   public Action actionRegisterIpDevice() {
-      return registerIpDevice;
-   }
    
    public static String getDriverInfo(DeviceModel model) {
       try {
