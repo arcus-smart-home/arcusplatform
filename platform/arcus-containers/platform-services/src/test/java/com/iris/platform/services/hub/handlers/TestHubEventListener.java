@@ -261,6 +261,107 @@ public class TestHubEventListener extends IrisMockTestCase {
    }
 
    @Test
+   public void testReportCannotChangeAccountPlaceOrRegistrationState() throws Exception {
+      UUID account = hub.getAccount();
+      UUID place = hub.getPlace();
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      // nothing is left for the attributes column, so it isn't written
+      replay();
+
+      listener.onMessage(fromHub(Capability.EVENT_REPORT, ImmutableMap.of(
+            HubCapability.ATTR_ACCOUNT, UUID.randomUUID().toString(),
+            HubCapability.ATTR_PLACE, UUID.randomUUID().toString(),
+            HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_UNREGISTERED,
+            HubAdvancedCapability.ATTR_AGENTVER, "1.0.97")));
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals(account, saved.getValue().getAccount());
+      assertEquals(place, saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_REGISTERED, saved.getValue().getRegistrationState());
+      // what the hub does own is still saved
+      assertEquals("1.0.97", saved.getValue().getAgentver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeCannotOrphanTheHub() throws Exception {
+      // nothing the hub may change is in it, so nothing is saved
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(fromHub(Capability.EVENT_VALUE_CHANGE, ImmutableMap.of(HubCapability.ATTR_REGISTRATIONSTATE, HubCapability.REGISTRATIONSTATE_ORPHANED)));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeNamingAnotherHubUpdatesOnlyThisHub() throws Exception {
+      // hub:id maps onto the row's key, so merging it moved the save to the other hub's row
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      mockHubDao.updateAttributes(hubId, ImmutableMap.of(HubZwaveCapability.ATTR_FIRMWARE, "firmwares"));
+      EasyMock.expectLastCall();
+      replay();
+
+      listener.onMessage(fromHub(Capability.EVENT_VALUE_CHANGE, ImmutableMap.of(
+            HubCapability.ATTR_ID, "VIC-9999",
+            HubAdvancedCapability.ATTR_OSVER, "2.0.1.022",
+            HubZwaveCapability.ATTR_FIRMWARE, "firmwares")));
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals("2.0.1.022", saved.getValue().getOsver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testValueChangeWithAnotherHubsBaseIdLeavesThatHubAlone() throws Exception {
+      // base:id maps onto the row's key too
+      expectGetHubByIdAndReturn(hub);
+      replay();
+
+      listener.onMessage(fromHub(Capability.EVENT_VALUE_CHANGE, ImmutableMap.of(Capability.ATTR_ID, "VIC-9999")));
+      assertNoMessages();
+
+      verify();
+   }
+
+   @Test
+   public void testReportRepeatingItsIdentityIsSaved() throws Exception {
+      // the agent's full report repeats its ID and the account and place it was registered to
+      hub.setRegistrationState(HubCapability.REGISTRATIONSTATE_REGISTERED);
+      expectGetHubByIdAndReturn(hub);
+      Capture<Hub> saved = expectSaveHub();
+      mockHubDao.updateAttributes(hubId, ImmutableMap.of(HubZwaveCapability.ATTR_FIRMWARE, "firmwares"));
+      EasyMock.expectLastCall();
+      replay();
+
+      listener.onMessage(fromHub(Capability.EVENT_REPORT, ImmutableMap.of(
+            HubCapability.ATTR_ID, hubId,
+            HubCapability.ATTR_ACCOUNT, hub.getAccount().toString(),
+            HubCapability.ATTR_PLACE, hub.getPlace().toString(),
+            HubAdvancedCapability.ATTR_AGENTVER, "1.0.97",
+            HubZwaveCapability.ATTR_FIRMWARE, "firmwares")));
+      assertEquals(hubId, saved.getValue().getId());
+      assertEquals(hub.getAccount(), saved.getValue().getAccount());
+      assertEquals(hub.getPlace(), saved.getValue().getPlace());
+      assertEquals(HubCapability.REGISTRATIONSTATE_REGISTERED, saved.getValue().getRegistrationState());
+      assertEquals("1.0.97", saved.getValue().getAgentver());
+      assertNoMessages();
+
+      verify();
+   }
+
+   private PlatformMessage fromHub(String type, Map<String, Object> attributes) {
+      return PlatformMessage.createBroadcast(MessageBody.buildMessage(type, attributes), Address.hubService(hubId, "hub"));
+   }
+
+   @Test
    public void testLateHandshakeDoesNotOverwriteOnline() throws Exception {
       // ONLINE was stored first; the earlier HANDSHAKE was processed second
       expectStoredConnectionState(HubConnectionCapability.STATE_ONLINE, 2000L);

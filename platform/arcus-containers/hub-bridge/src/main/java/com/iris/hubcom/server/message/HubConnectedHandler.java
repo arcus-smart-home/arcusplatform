@@ -31,6 +31,7 @@ import com.iris.bridge.bus.PlatformBusService;
 import com.iris.bridge.server.session.Session;
 import com.iris.capability.attribute.transform.BeanAttributesTransformer;
 import com.iris.core.dao.HubDAO;
+import com.iris.core.dao.PlatformOwnedHubAttributes;
 import com.iris.hubcom.server.session.HubSession;
 import com.iris.hubcom.server.session.HubSession.State;
 import com.iris.hubcom.server.session.HubSession.UnauthorizedReason;
@@ -261,7 +262,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
       hubDao.save(hub);
 
       if (allowUpdateAttributes) {
-         hubDao.updateAttributes(hub.getId(), evt.getAttributes());
+         // there's no row to compare what the hub claims with
+         hubDao.updateAttributes(hub.getId(), PlatformOwnedHubAttributes.strip(hub.getId(), null, evt.getAttributes()));
       }
       
 
@@ -299,7 +301,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
 
       hubDao.save(persistedHub);
       if (allowUpdateAttributes) {
-         hubDao.updateAttributes(persistedHub.getId(), evt.getAttributes());
+         // nothing the hub sends changes its row's ID, account, place or registration state
+         hubDao.updateAttributes(persistedHub.getId(), PlatformOwnedHubAttributes.strip(persistedHub.getId(), persistedHub, evt.getAttributes()));
       }
 
       // if the persisted hub doesn't have an account yet, then bail because we are waiting for
@@ -401,7 +404,8 @@ public class HubConnectedHandler extends DirectMessageHandler {
       sendToPlatform(
          PlatformMessage
             .buildBroadcast(
-               MessageBody.buildMessage(Capability.EVENT_REPORT, evt.getAttributes()),
+               // only what the hub owns: its ID, account, place and registration state come from its row
+               MessageBody.buildMessage(Capability.EVENT_REPORT, PlatformOwnedHubAttributes.strip(hub.getId(), null, evt.getAttributes())),
                hubAddress
             )
             .withPlaceId(hub.getPlace())
