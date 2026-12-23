@@ -15,6 +15,8 @@
  */
 package com.iris.agent.gateway;
 
+import java.util.concurrent.TimeUnit;
+
 import org.eclipse.jdt.annotation.Nullable;
 
 import com.iris.agent.watchdog.WatchdogPoke;
@@ -23,12 +25,31 @@ import com.iris.agent.watchdog.WatchdogService;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
+import io.netty.channel.EventLoopGroup;
+import io.netty.util.concurrent.ScheduledFuture;
 
 class GatewayPokeHandler extends ChannelDuplexHandler {
    private final WatchdogPoke watchdog;
 
    public GatewayPokeHandler() {
-      this.watchdog = WatchdogService.createWatchdogPoke("gateway event loop");
+      this(WatchdogService.createWatchdogPoke("gateway event loop"));
+   }
+
+   GatewayPokeHandler(WatchdogPoke watchdog) {
+      this.watchdog = watchdog;
+   }
+
+   /**
+    * Pokes the watchdog from the event loop itself, every {@code period}.
+    *
+    * Channel events alone are not enough: an attempt that fails before it opens a socket (the
+    * platform host does not resolve, or the primary interface has no address) creates no
+    * channel, so a hub that starts without a working network would never poke and the
+    * software watchdog would reboot it every few minutes for as long as the outage lasts.
+    * How long a hub may stay disconnected is decided by the "gateway connection" check.
+    */
+   ScheduledFuture<?> pokeFrom(EventLoopGroup eventLoopGroup, long period, TimeUnit unit) {
+      return eventLoopGroup.scheduleWithFixedDelay(watchdog::poke, 0, period, unit);
    }
 
    @Override

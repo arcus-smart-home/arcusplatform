@@ -74,6 +74,9 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
    private static final Logger log = LoggerFactory.getLogger(Gateway.class);
 
    public static final HubAddr ADDRESS = HubAddressUtils.service("gateway");
+   // well under the watchdog service's 30 second check period, so one late run does not fail a check
+   private static final long EVENT_LOOP_POKE_SECONDS = 10;
+
    public static final long UNCONN_FORCE_REBOOT_TIME = (System.getenv("IRIS_AGENT_UNCONN_REBOOT_TIME") != null)
       ? TimeUnit.NANOSECONDS.convert(Long.parseLong(System.getenv("IRIS_AGENT_UNCONN_REBOOT_TIME")), TimeUnit.MINUTES) 
       : TimeUnit.NANOSECONDS.convert(30, TimeUnit.MINUTES);
@@ -124,11 +127,9 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       this.converter.setOptionList(STACK_TRACE_OPTIONS);
       this.converter.start();
 
-      // IMPORTANT: Connection attempts are what poke the hardware watchdog while the hub is offline.
-      //            GatewayPokeHandler pokes when an attempt's channel registers and again when it
-      //            unregisters, so the longest gap without a poke is the larger of the maximum
-      //            backoff (the random part only shortens it) and the connect timeout in
-      //            GatewayConnection. Each has to stay well under the V3's 120 second watchdog.
+      // NOTE: The "gateway event loop" watchdog check is poked by a task on the event loop (see
+      //       start) and by channel events, so it does not depend on this backoff. A hub that
+      //       cannot connect is rebooted by the "gateway connection" check instead.
       this.backoff = Backoffs.exponential()
          .initial(0, TimeUnit.SECONDS)
          .delay(1, TimeUnit.SECONDS)
@@ -172,6 +173,7 @@ public class Gateway implements SnoopingPortHandler, LifeCycleListener, IrisAgen
       final GatewayNetty.SslProvider sslProvider = GatewayNetty.createSslProvider();
       final GatewayPokeHandler pokeHandler = new GatewayPokeHandler();
       this.eventLoopGroup = nettyProvider.createEventLoopGroup(); 
+      pokeHandler.pokeFrom(eventLoopGroup, EVENT_LOOP_POKE_SECONDS, TimeUnit.SECONDS);
 
       LifeCycleService.setState(LifeCycle.CONNECTING);
 
