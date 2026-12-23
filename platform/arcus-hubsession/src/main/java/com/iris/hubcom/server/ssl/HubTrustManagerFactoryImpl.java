@@ -40,10 +40,13 @@ public class HubTrustManagerFactoryImpl implements BridgeServerTrustManagerFacto
    private final static Logger logger = LoggerFactory.getLogger(HubTrustManagerFactoryImpl.class);
    private final TrustManagerFactory trustManagerFactory;
    private final HubBlacklistDAO hubBlacklistDAO;
+   private final HubAllowlist allowlist;
    private final boolean mutualAuthRequired;
 
    @Inject
-   public HubTrustManagerFactoryImpl(BridgeServerConfig serverConfig, TrustConfig trustConfig, HubBlacklistDAO hubBlacklistDAO) throws Exception {
+   public HubTrustManagerFactoryImpl(BridgeServerConfig serverConfig, TrustConfig trustConfig, HubBlacklistDAO hubBlacklistDAO, HubAllowlist allowlist) throws Exception {
+      checkAllowlistCanBeEnforced(serverConfig, trustConfig, allowlist);
+
       String fp = trustConfig.getTlsServerTruststoreFilepath();
       String ps = trustConfig.getTlsServerTruststorePassword();
       if (serverConfig.isTlsServer() && fp != null && ps != null) {
@@ -62,7 +65,32 @@ public class HubTrustManagerFactoryImpl implements BridgeServerTrustManagerFacto
       }
 
       this.hubBlacklistDAO = hubBlacklistDAO;
+      this.allowlist = allowlist;
       this.mutualAuthRequired = serverConfig.isTlsNeedClientAuth();
+   }
+
+   /**
+    * The allowlist is checked against the client certificate during the TLS handshake, so it can
+    * only be enforced when this bridge terminates TLS itself and requires a certificate. Refuses
+    * to start otherwise, rather than run with a list that is silently ignored.
+    */
+   static void checkAllowlistCanBeEnforced(BridgeServerConfig serverConfig, TrustConfig trustConfig, HubAllowlist allowlist) {
+      if (!allowlist.isEnabled()) {
+         return;
+      }
+      if (
+            !serverConfig.isTlsServer() ||
+            !serverConfig.isTlsNeedClientAuth() ||
+            serverConfig.isAllowForwardedSsl() ||
+            trustConfig.getTlsServerTruststoreFilepath() == null ||
+            trustConfig.getTlsServerTruststorePassword() == null
+      ) {
+         throw new IllegalStateException(
+               HubAllowlist.PROP_ALLOWED_HUBS + " is set, but it can only be enforced with tls.server=true, tls.need.client.auth=true, " +
+               "allow.forwardedssl=false and a truststore (tls.server.truststore.filepath and tls.server.truststore.password)"
+         );
+      }
+      logger.info("Accepting only the {} hubs in {}", allowlist.size(), HubAllowlist.PROP_ALLOWED_HUBS);
    }
 
    @Override
@@ -79,23 +107,25 @@ public class HubTrustManagerFactoryImpl implements BridgeServerTrustManagerFacto
          throw new RuntimeException("No x509 trust managers were returned by the JDK.");
       }
 
-      return new InternalTrustManagerFactory(x509, hubBlacklistDAO, mutualAuthRequired);
+      return new InternalTrustManagerFactory(x509, hubBlacklistDAO, allowlist, mutualAuthRequired);
    }
 
    private static final class InternalTrustManagerFactory extends SimpleTrustManagerFactory {
       private final X509TrustManager x509;
       private final HubBlacklistDAO hubBlacklistDAO;
+      private final HubAllowlist allowlist;
       private final boolean mutualAuthRequired;
 
-      public InternalTrustManagerFactory(X509TrustManager x509, HubBlacklistDAO hubBlacklistDAO, boolean mutualAuthRequired) {
+      public InternalTrustManagerFactory(X509TrustManager x509, HubBlacklistDAO hubBlacklistDAO, HubAllowlist allowlist, boolean mutualAuthRequired) {
          this.x509 = x509;
          this.hubBlacklistDAO = hubBlacklistDAO;
+         this.allowlist = allowlist;
          this.mutualAuthRequired = mutualAuthRequired;
       }
 
       @Override
       protected TrustManager[] engineGetTrustManagers() {
-         return new TrustManager[] { new BlackListTrustManager(x509, hubBlacklistDAO, mutualAuthRequired) };
+         return new TrustManager[] { new BlackListTrustManager(x509, hubBlacklistDAO, allowlist, mutualAuthRequired) };
       }
 
       @Override

@@ -115,6 +115,20 @@ Hub-bridge uses mutual TLS — both server and hub present certificates.
 2. Look up certificate serial number in `HubBlacklistDAO`
 3. If blacklisted → reject with `CertificateException`
 4. Delegate to JDK TrustManager for chain validation
+5. If `hub.bridge.allowed.hubs` is set, reject a hub whose ID isn't in it (see [Hub Allowlist](#hub-allowlist))
+
+### Hub Allowlist
+
+`hub.bridge.allowed.hubs` (environment variable `HUB_BRIDGE_ALLOWED_HUBS`) limits which hubs may connect, as a comma-separated list of hub IDs:
+
+```properties
+hub.bridge.allowed.hubs=ABC-1234,XYZ-0042
+```
+
+- Empty or unset, the default, every hub whose certificate the truststore accepts may connect.
+- When set, any other hub is refused during the TLS handshake, before any of its messages are read. A certificate that names no hub is refused too. Refusals are counted in `bridge.hub.ssl.cert.notallowed` and logged at warn at most once a minute, naming the hub.
+- A new hub must be added before it can be registered, and a hub left off the list can't connect at all. After 30 minutes without a connection the agent reboots the hub, so a hub missing from the list reboots every half hour until it is added.
+- The list is read at startup. hub-bridge refuses to start if an entry isn't a hub ID, or if the list can't be enforced: it needs `tls.server=true`, `tls.need.client.auth=true`, a truststore and `allow.forwardedssl=false`, the shipped settings.
 
 ### Certificate → Hub ID Mapping
 

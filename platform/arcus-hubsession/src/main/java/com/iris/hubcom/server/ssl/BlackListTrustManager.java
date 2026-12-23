@@ -17,6 +17,8 @@ package com.iris.hubcom.server.ssl;
 
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.net.ssl.X509TrustManager;
 
@@ -25,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import com.codahale.metrics.Counter;
 import com.iris.core.dao.HubBlacklistDAO;
+import com.iris.hubcom.server.session.HubClientFactory;
 import com.iris.metrics.IrisMetricSet;
 import com.iris.metrics.IrisMetrics;
 
@@ -37,13 +40,22 @@ public class BlackListTrustManager implements X509TrustManager {
    private static final Counter CERT_REJECTED = METRICS.counter("cert.rejected");
    // counted only when the missing cert causes a rejection, i.e. mutual auth is required
    private static final Counter CERT_MISSING = METRICS.counter("cert.missing");
+   // a hub with a genuine certificate that isn't in hub.bridge.allowed.hubs
+   private static final Counter CERT_NOT_ALLOWED = METRICS.counter("cert.notallowed");
+
+   // a hub that isn't allowed reconnects over and over, so warn about one at most this often
+   private static final long NOT_ALLOWED_WARN_INTERVAL_MS = TimeUnit.MINUTES.toMillis(1);
+
    private final boolean mutualAuthRequired;
    private final X509TrustManager jdkTrustManager;
    private final HubBlacklistDAO hubBlacklistDAO;
-   
-   BlackListTrustManager(X509TrustManager jdkTrustManager, HubBlacklistDAO hubBlacklistDAO, boolean mutualAuthRequired) {
+   private final HubAllowlist allowlist;
+   private final AtomicLong nextNotAllowedWarning = new AtomicLong();
+
+   BlackListTrustManager(X509TrustManager jdkTrustManager, HubBlacklistDAO hubBlacklistDAO, HubAllowlist allowlist, boolean mutualAuthRequired) {
       this.jdkTrustManager = jdkTrustManager;
       this.hubBlacklistDAO = hubBlacklistDAO;
+      this.allowlist = allowlist;
       this.mutualAuthRequired = mutualAuthRequired;
    }
 
@@ -74,6 +86,27 @@ public class BlackListTrustManager implements X509TrustManager {
             logger.error("Client certificate rejected [{}]", chain[0].getSubjectDN());
          }
          throw ex;
+      }
+
+      // checked after the truststore, so only a hub with a genuine certificate gets this far
+      if (allowlist.isEnabled()) {
+         String hubId = HubClientFactory.hubIdFor(chain[0].getSubjectX500Principal().getName());
+         if (!allowlist.isAllowed(hubId)) {
+            CERT_NOT_ALLOWED.inc();
+            warnNotAllowed(hubId, chain[0]);
+            throw new CertificateException("Hub is not allowed to connect to this platform");
+         }
+      }
+   }
+
+   private void warnNotAllowed(String hubId, X509Certificate cert) {
+      long now = System.currentTimeMillis();
+      long next = nextNotAllowedWarning.get();
+      if (now >= next && nextNotAllowedWarning.compareAndSet(next, now + NOT_ALLOWED_WARN_INTERVAL_MS)) {
+         logger.warn("Refusing hub [{}] (certificate [{}]): it isn't in {}; refusals in the next minute log at debug", hubId, cert.getSubjectX500Principal().getName(), HubAllowlist.PROP_ALLOWED_HUBS);
+      }
+      else {
+         logger.debug("Refusing hub [{}] (certificate [{}]): it isn't in {}", hubId, cert.getSubjectX500Principal().getName(), HubAllowlist.PROP_ALLOWED_HUBS);
       }
    }
 
