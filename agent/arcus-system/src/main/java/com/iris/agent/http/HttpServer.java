@@ -35,7 +35,6 @@ import javax.servlet.http.HttpServletResponse;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
-import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.ContextHandlerCollection;
@@ -267,11 +266,6 @@ public final class HttpServer {
    }
 
    private static final class ErrorPage extends ErrorHandler {
-      @Override
-      public void handle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response) throws IOException {
-         super.handle(target, baseRequest, request, response);
-      }
-
       @Override
       protected void handleErrorPage(HttpServletRequest request, Writer writer, int code, String message) throws IOException {
          switch (code) {
