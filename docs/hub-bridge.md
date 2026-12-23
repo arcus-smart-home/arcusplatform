@@ -271,6 +271,8 @@ The `authorized()` method on `DirectMessageHandler`:
 | `LOG` | Route to hub logger with place ID |
 | `METRICS` | Tagged → Kafka metrics topic; Aggregated → HdrHistogram collection |
 
+Aggregated metrics are kept in one histogram per name for all hubs, so only the names in `IrisHubMetrics.HUB_METRIC_*_NAMES` are taken, each under its own reporting period. Any other name is counted in `bridge.hub.message.unknown.metric.dropped` and logged at most once a minute. The agent registers its aggregated metrics under the name constants in the same class, and a new one has to be added to the list for its period too.
+
 ### Direct Message Handlers
 
 Some messages are handled directly in the hub-bridge rather than forwarded to the bus:
