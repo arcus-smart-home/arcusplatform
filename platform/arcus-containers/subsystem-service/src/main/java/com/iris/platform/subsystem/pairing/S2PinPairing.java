@@ -187,11 +187,11 @@ public final class S2PinPairing {
 
       clear(context);
       String result = read(() -> S2PinFinishedEvent.getResult(body));
-      if(S2PinFinishedEvent.RESULT_GRANTED.equals(result)) {
-         return;
+      if(!S2PinFinishedEvent.RESULT_GRANTED.equals(result)) {
+         // A cancel that came from here has already cleared the request, so this one came from the hub
+         failed(context, S2PinFinishedEvent.RESULT_TIMEOUT.equals(result) ? CODE_TIMEOUT : CODE_FAILED);
       }
-      // A cancel that came from here has already cleared the request, so this one came from the hub
-      failed(context, S2PinFinishedEvent.RESULT_TIMEOUT.equals(result) ? CODE_TIMEOUT : CODE_FAILED);
+      ended(context);
    }
 
    //////////
@@ -253,6 +253,7 @@ public final class S2PinPairing {
                // ignored, so whichever of the two ends the request reports the failure.
                if(clearIfCurrent(context, pending)) {
                   failed(context, CODE_FAILED);
+                  ended(context);
                }
                context.sendResponse(request, response.getValue());
             }
@@ -265,6 +266,7 @@ public final class S2PinPairing {
          public void onError(SubsystemContext<PairingSubsystemModel> context, Throwable cause) {
             if(clearIfCurrent(context, pending)) {
                failed(context, CODE_FAILED);
+               ended(context);
             }
             context.sendResponse(request, Errors.fromException(cause));
          }
@@ -285,6 +287,7 @@ public final class S2PinPairing {
       S2PinRequest pending = getOpenRequest(context, read(() -> CancelS2PinRequest.getRequestId(body)));
       clear(context);
       sendCancel(context, pending);
+      ended(context);
       return CancelS2PinResponse.instance();
    }
 
@@ -302,6 +305,7 @@ public final class S2PinPairing {
          clear(context);
          sendCancel(context, pending);
          failed(context, CODE_FAILED);
+         ended(context);
          return;
       }
       SubsystemUtils.restoreTimeout(context, VAR_TIMEOUT);
@@ -321,6 +325,7 @@ public final class S2PinPairing {
          sendCancel(context, pending);
          failed(context, CODE_TIMEOUT);
       }
+      ended(context);
    }
 
    /**
@@ -440,6 +445,14 @@ public final class S2PinPairing {
             .withRequestId(requestId)
             .withNode(node)
             .build();
+   }
+
+   /**
+    * The search may have been held open only for this wait, and the hub may have left pairing mode
+    * during it. Not called when pairing ends, which ends the wait too.
+    */
+   private static void ended(SubsystemContext<PairingSubsystemModel> context) {
+      PairingStateMachine.get(context).onS2PinEnded();
    }
 
    private static void failed(SubsystemContext<PairingSubsystemModel> context, String code) {
