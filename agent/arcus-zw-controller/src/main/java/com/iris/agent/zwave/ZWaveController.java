@@ -135,6 +135,16 @@ public class ZWaveController implements PortHandler, LifeCycleListener, SceneHan
    }
    
    /**
+    * Constructs a controller on the given network and port, for tests: it has
+    * no router, and doesn't bootstrap the radio or listen for events.
+    */
+   ZWaveController(ZWNetwork zwNetwork, Port port) {
+      this.router = null;
+      this.zwNetwork = zwNetwork;
+      this.port = port;
+   }
+   
+   /**
     * Starts the controller. Called after construction.
     * It hooks up the Z/IP controller to the agent router
     * and the agent life cycle service.
@@ -180,6 +190,10 @@ public class ZWaveController implements PortHandler, LifeCycleListener, SceneHan
       else if (event.getType() == ZWEvent.ZWEventType.GONE_ONLINE) {
          int nodeId = ((ZWNodeGoneOnlineEvent)event).getNodeId();
          ZWNode node = zwNetwork.getNode(nodeId);
+         // Removed since it was heard from
+         if (node == null) {
+            return;
+         }
          
          ProtocolMessage msg = ProtocolMessage.builder()
          .withPayload(ControlProtocol.INSTANCE, DeviceOnlineEvent.create())
@@ -194,6 +208,10 @@ public class ZWaveController implements PortHandler, LifeCycleListener, SceneHan
       else if (event.getType() == ZWEvent.ZWEventType.GONE_OFFLINE) {
          int nodeId = ((ZWNodeGoneOfflineEvent)event).getNodeId();
          ZWNode node = zwNetwork.getNode(nodeId);
+         // Removed while the offline check was running
+         if (node == null) {
+            return;
+         }
              
          ProtocolMessage msg = ProtocolMessage.builder()
          .withPayload(ControlProtocol.INSTANCE, DeviceOfflineEvent.create(node.getLastCall()))
