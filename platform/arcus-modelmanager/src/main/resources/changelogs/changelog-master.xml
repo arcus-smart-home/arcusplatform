@@ -18,4 +18,5 @@
   <cl:import file="changelog-api-keys.xml"/>
   <cl:import file="changelog-passkeys.xml"/>
   <cl:import file="changelog-scene-filter.xml"/>
+  <cl:import file="changelog-notification-audit-ttl.xml"/>
 </cl:changelog>

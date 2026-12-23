@@ -51,6 +51,7 @@ public class CassandraAuditor implements NotificationAuditor {
 
     private final CqlSession session;
     private final PreparedStatement upsert;
+    private final int ttlSeconds;
 
     private final Timer auditDbTimer = METRICS.timer("audit.db.latency");
 
@@ -72,8 +73,9 @@ public class CassandraAuditor implements NotificationAuditor {
     }
 
     @Inject
-    public CassandraAuditor(CqlSession session) {
+    public CassandraAuditor(CqlSession session, NotificationAuditConfig config) {
         this.session = session;
+        this.ttlSeconds = config.getTtlSeconds();
         upsert = prepareUpsert();
     }
 
@@ -82,7 +84,8 @@ public class CassandraAuditor implements NotificationAuditor {
         StringBuilder statement = new StringBuilder();
         statement.append("UPDATE ");
         statement.append(NOTIFICATION_AUDIT_TABLE);
-        statement.append(" SET ");
+        // nothing reads the audit back, and an entry can quote a message's parameters, so it expires
+        statement.append(" USING TTL ? SET ");
         statement.append(COL_EVENT_LOG);
         statement.append("[?] = ? WHERE ");
         statement.append(COL_ID);
@@ -96,13 +99,13 @@ public class CassandraAuditor implements NotificationAuditor {
     @Override
     public void log(Notification notification, AuditEventState state) {
         incrementMetricForAuditEventState(state, notification.getMethod());
-        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toJsonString());
+        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toAuditJsonString());
     }
 
     @Override
     public void log(Notification notification, AuditEventState state, String message) {
         incrementMetricForAuditEventState(state, notification.getMethod());
-        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toJsonString() + "::" + message);
+        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toAuditJsonString() + "::" + message);
     }
 
     public void log(String id, Instant rxTimestamp, AuditEventState state,String message) {
@@ -112,7 +115,7 @@ public class CassandraAuditor implements NotificationAuditor {
     @Override
     public void log(Notification notification, AuditEventState state, Exception exception) {
         incrementMetricForAuditEventState(state, notification.getMethod());
-        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toJsonString() + "::" + exception.toString());
+        upsert(notification.getEventIdentifier(), notification.getRxTimestamp(), state.toString() + "::" + notification.toAuditJsonString() + "::" + exception.toString());
     }
 
     private void incrementMetricForAuditEventState(AuditEventState state, NotificationMethod method) {
@@ -122,6 +125,7 @@ public class CassandraAuditor implements NotificationAuditor {
 
     private void upsert (String id, Instant rxTimestamp, String eventLog) {
         BoundStatement statement = upsert.bind(
+                ttlSeconds,                // How long the entry is kept
                 Instant.now(),		         // Time the event is written to the log
                 eventLog,						// Composite event log message (state, notification, error message, etc.)
                 id,                       // Notification id that event belongs to (i.e., person:<uuid>, place:<uuid>)

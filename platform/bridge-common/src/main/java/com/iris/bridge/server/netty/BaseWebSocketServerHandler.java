@@ -36,6 +36,7 @@ import com.iris.bridge.server.http.HttpException;
 import com.iris.bridge.server.http.HttpSender;
 import com.iris.bridge.server.http.RequestAuthorizer;
 import com.iris.bridge.server.http.RequestHandler;
+import com.iris.bridge.server.http.RequestLog;
 import com.iris.bridge.server.http.RequestMatcher;
 import com.iris.bridge.server.http.Responder;
 import com.iris.bridge.server.http.impl.RequestHandlerImpl;
@@ -300,10 +301,10 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
 
    protected void handleHttpRequest(ChannelHandlerContext ctx, FullHttpRequest req) {
       try {
-         logger.info("[{} {}]", req.getMethod(), req.getUri());
+         logger.info("[{} {}]", req.getMethod(), RequestLog.uri(req.uri()));
 
          if (!req.getDecoderResult().isSuccess()) {
-            logger.warn("[{} {}] 400 - Bad Request", req.getMethod(), req.getUri());
+            logger.warn("[{} {}] 400 - Bad Request", req.getMethod(), RequestLog.uri(req.uri()));
             metrics.incBadHttpRequestCounter();
             metrics.incErrorHttpRequestCounter();
             httpSender.sendError(ctx, HttpSender.STATUS_BAD_REQUEST, req);
@@ -322,7 +323,7 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
             }
          }
 
-         logger.debug("[{} {}] 404 - Not Found", req.getMethod(), req.getUri());
+         logger.debug("[{} {}] 404 - Not Found", req.getMethod(), RequestLog.uri(req.uri()));
          metrics.incNotFoundHttpRequestCounter();
          metrics.incErrorHttpRequestCounter();
          httpSender.sendError(ctx, HttpSender.STATUS_NOT_FOUND, req);
@@ -343,16 +344,16 @@ public class BaseWebSocketServerHandler extends SimpleChannelInboundHandler<Obje
                metrics.incBadHttpRequestCounter();
             }
             if (ex.getStatusCode() >= 500) {
-               logger.warn("[{} {}] {}", req.getMethod(), req.getUri(), ex.getStatusCode(), ex);
+               logger.warn("[{} {}] {}", req.getMethod(), RequestLog.uri(req.uri()), ex.getStatusCode(), ex);
             } else {
-               logger.debug("[{} {}] {}", req.getMethod(), req.getUri(), ex.getStatusCode());
+               logger.debug("[{} {}] {}", req.getMethod(), RequestLog.uri(req.uri()), ex.getStatusCode());
             }
             metrics.incErrorHttpRequestCounter();
             httpSender.sendError(ctx, ex.getStatusCode(), req);
          }
       }
       catch(Exception e) {
-         logger.warn("[{} {}] 500 - Unexpected error", req.getMethod(), req.getUri(), e);
+         logger.warn("[{} {}] 500 - Unexpected error", req.getMethod(), RequestLog.uri(req.uri()), e);
          httpSender.sendError(ctx, HttpSender.STATUS_SERVER_ERROR, req);
       }
    }
