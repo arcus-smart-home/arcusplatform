@@ -33,9 +33,30 @@ public class TestAES {
     @Test
     public void testAesCbcUpgrade() {
         String ctext = aes.encryptUnsafe("foo", "foo1");
-        String decoded = aes.decrypt("foo", ctext);
+        AES withFallback = new AES("ylntN5dSPuTQoWga7TArBdlMhEibX+bG4h6sit2Jfq4=", "8e2DM7K/G2I=", true);
+        String decoded = withFallback.decrypt("foo", ctext);
 
         Assert.assertEquals(decoded, "foo1");
+    }
+
+    @Test
+    public void testAesCbcIsRefusedUnlessTurnedOn() {
+        String ctext = aes.encryptUnsafe("foo", "foo1");
+        try {
+            aes.decrypt("foo", ctext);
+            Assert.fail("a value in the old format was decrypted");
+        }
+        catch (RuntimeException expected) {
+        }
+        // the migration reads the old format whatever the setting says
+        Assert.assertEquals("foo1", aes.decryptForMigration("foo", ctext));
+    }
+
+    @Test
+    public void testAesGcmNeedsNoFallback() {
+        Assert.assertEquals("foo1", aes.decrypt("foo", aes.encrypt("foo", "foo1")));
+        Assert.assertNull(aes.decrypt("foo", null));
+        Assert.assertNull(aes.decrypt("foo", ""));
     }
 
     @Rule

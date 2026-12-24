@@ -84,7 +84,7 @@ public class MigrateCryptoLibrary implements ExecutionCommand {
             newPins = new HashMap<>(pinPerPlace);
             logger.debug("Re-encrypting pins answers for [{}]...", id);
             newPins.replaceAll((k, v) -> {
-               return aes.encrypt(id.toString(), aes.decrypt(id.toString(), v)); // re-encrypt
+               return aes.encrypt(id.toString(), aes.decryptForMigration(id.toString(), v)); // re-encrypt
             });
          }
          BoundStatement bs = update.bind(newQuestions, newPins, id);
