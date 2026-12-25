@@ -57,7 +57,6 @@ class Tables {
 		public final static String PIN = PersonDAOImpl.PersonEntityColumns.PIN;
 		public final static String PIN2 = PersonDAOImpl.PersonEntityColumns.PIN2;
 		public final static String PRIVACY_POLICY_AGREED = PersonDAOImpl.PersonEntityColumns.PRIVACY_POLICY_AGREED;
-		public final static String SECURITY_ANSWERS = PersonDAOImpl.PersonEntityColumns.SECURITY_ANSWERS;
 		public final static String TERMS_AGREED = PersonDAOImpl.PersonEntityColumns.TERMS_AGREED;
 		public final static String MOBILE_DEVICE_SEQUENCE = "mobileDeviceSequence";
 		public final static String HANDOFF_TOKEN = "handoffToken";

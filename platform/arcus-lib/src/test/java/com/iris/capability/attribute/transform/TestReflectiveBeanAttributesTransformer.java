@@ -126,7 +126,9 @@ public class TestReflectiveBeanAttributesTransformer extends IrisTestCase {
       person.setSecurityAnswers(securityAnswers);
 
       Map<String,Object> attributes = personTransformer.transform(person);
-      assertEquals(securityAnswers.size(), attributes.get(PersonCapability.ATTR_SECURITYANSWERCOUNT));
+      // the count no longer follows the answers: it always reports the step as done
+      assertEquals(3, attributes.get(PersonCapability.ATTR_SECURITYANSWERCOUNT));
+      assertEquals(3, personTransformer.transform(createPerson()).get(PersonCapability.ATTR_SECURITYANSWERCOUNT));
    }
    
    private Person createPerson() {

@@ -289,12 +289,13 @@ public class Person extends BaseEntity<UUID, Person> {
       this.hasLogin = hasLogin;
    }
    
+   /**
+    * Security questions are no longer kept, so there are never any answers. Apps written
+    * before that send a person back to the security question step for as long as this is 0,
+    * so it reports the step as done.
+    */
    public int getSecurityAnswerCount() {
-   	if(this.securityAnswers != null) {
-   		return this.securityAnswers.size();
-   	}else{
-   		return 0;
-   	}
+      return 3;
    }
    
    public String getEmailVerificationToken() {
