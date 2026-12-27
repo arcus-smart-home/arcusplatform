@@ -115,7 +115,7 @@ ext.libraries << [
 		jacksonAnnotations: "com.fasterxml.jackson.core:jackson-annotations:2.23",
 		// JMH benchmark support, not on any runtime classpath.
 		jacksonAfterburner: "com.fasterxml.jackson.module:jackson-module-afterburner:2.23.1",
-		msgpackJackson: "org.msgpack:jackson-dataformat-msgpack:0.9.12",
+		msgpackJackson: "org.msgpack:jackson-dataformat-msgpack:0.9.15",
 
 // kafka dependencies
 		kafka: "org.apache.kafka:kafka-clients:4.4.0",
@@ -194,7 +194,7 @@ ext.libraries << [
 
 // Groovy (4.x moved from org.codehaus.groovy to org.apache.groovy;
 // groovy-all is now a BOM, so depend on the core jar directly)
-		groovy: "org.apache.groovy:groovy:5.1.4",
+		groovy: "org.apache.groovy:groovy:5.1.5",
 
 // Cucumber
 		cucumber_junit: "io.cucumber:cucumber-junit:6.10.4",
