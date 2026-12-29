@@ -25,6 +25,7 @@ permissions:
 jobs:
   Test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       matrix:
         java-version: ['11', '21']
@@ -90,6 +91,7 @@ jobs:
   # change modelmanager can't apply, a start script or image that is broken.
   Boot-Smoke-Test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     name: Boot smoke test
     steps:
       - uses: actions/checkout@v7
@@ -130,6 +132,7 @@ jobs:
 
   Check-Driver-Changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     name: Check for driver file changes
     outputs:
       drivers-changed: ${{ steps.check.outputs.drivers-changed }}
@@ -151,6 +154,7 @@ jobs:
 
   Driver-Cucumber-Tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     name: Driver Cucumber Tests
     needs: Check-Driver-Changes
     if: needs.Check-Driver-Changes.outputs.drivers-changed == 'true'
@@ -182,6 +186,7 @@ jobs:
 
   Driver-SetAttributes-Smoke-Test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     name: Driver SetAttributes Smoke Test
     needs: Check-Driver-Changes
     if: needs.Check-Driver-Changes.outputs.drivers-changed == 'true'
