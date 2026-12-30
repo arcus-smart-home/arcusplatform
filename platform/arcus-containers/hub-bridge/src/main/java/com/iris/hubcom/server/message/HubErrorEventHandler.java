@@ -43,18 +43,15 @@ import com.iris.population.PlacePopulationCacheManager;
 @Singleton
 public class HubErrorEventHandler extends DirectMessageHandler {
    private final HubRegistrationMessageHandlerAdaptor hubRegistrationMsgAdaptor;
-   private final HubFirmwareUpgradeRetry firmwareUpgradeRetry;
 
    @Inject
    public HubErrorEventHandler(
       HubRegistrationMessageHandlerAdaptor hubRegistrationMsgAdaptor,
-      HubFirmwareUpgradeRetry firmwareUpgradeRetry,
          PlatformBusService platformBus,
          PlacePopulationCacheManager populationCacheMgr
    ) {
       super(platformBus, populationCacheMgr);
       this.hubRegistrationMsgAdaptor = hubRegistrationMsgAdaptor;
-      this.firmwareUpgradeRetry = firmwareUpgradeRetry;
    }
 
    @Override
@@ -64,9 +61,6 @@ public class HubErrorEventHandler extends DirectMessageHandler {
 
    @Override
    protected void doHandle(Session session, PlatformMessage msg) {
-      HubSession hubSession = (HubSession) session;
-      if (hubRegistrationMsgAdaptor.handleErrorEvent(hubSession.getHubId(), msg)) {
-         firmwareUpgradeRetry.schedule(hubSession);
-      }
+      hubRegistrationMsgAdaptor.handleErrorEvent(((HubSession) session).getHubId(), msg);
    }
 }

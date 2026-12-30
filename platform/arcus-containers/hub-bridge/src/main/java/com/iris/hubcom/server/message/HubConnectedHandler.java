@@ -79,6 +79,10 @@ public class HubConnectedHandler extends DirectMessageHandler {
    @Named("hub.allow.update.attributes")
    private boolean allowUpdateAttributes = true;
 
+   // null only where a test builds the handler without one
+   @Inject
+   HubFirmwareUpgradeRetry firmwareUpgradeRetry;
+
    @Inject
    public HubConnectedHandler(
          PlatformBusService bus,
@@ -250,9 +254,11 @@ public class HubConnectedHandler extends DirectMessageHandler {
       }
       PlatformMessage msg = HubRegistrationRegistry.firmwareUpgradeRequest(msgBody, hub).create();
       sendToHub(session, msg);
-      // the hub tries the download once; if it reports a failure while it stays connected,
-      // HubFirmwareUpgradeRetry runs this to check again and re-send the request
-      ((HubSession) session).setFirmwareUpgradeRetry(() -> upgradeIfNeeded(session, hub, request));
+      // the hub tries the download once and, not being authorized yet, can't report a failure, so
+      // if it is still on this session after the delay this check runs again and re-sends the request
+      if (firmwareUpgradeRetry != null) {
+         firmwareUpgradeRetry.schedule((HubSession) session, () -> upgradeIfNeeded(session, hub, request));
+      }
    
       return true;
    }

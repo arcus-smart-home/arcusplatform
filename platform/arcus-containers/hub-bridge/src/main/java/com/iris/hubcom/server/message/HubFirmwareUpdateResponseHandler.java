@@ -33,18 +33,15 @@ import com.iris.population.PlacePopulationCacheManager;
 public class HubFirmwareUpdateResponseHandler extends DirectMessageHandler {
    private static final Logger logger = LoggerFactory.getLogger(HubFirmwareUpdateResponseHandler.class);   
    private final HubRegistrationMessageHandlerAdaptor hubRegistrationMsgAdaptor;
-   private final HubFirmwareUpgradeRetry firmwareUpgradeRetry;
    
    @Inject
    public HubFirmwareUpdateResponseHandler(
       HubRegistrationMessageHandlerAdaptor hubRegistrationMsgAdaptor,
-      HubFirmwareUpgradeRetry firmwareUpgradeRetry,
          PlatformBusService platformBus,
          PlacePopulationCacheManager populationCacheMgr
    ) {
       super(platformBus, populationCacheMgr);
 	   this.hubRegistrationMsgAdaptor = hubRegistrationMsgAdaptor;
-      this.firmwareUpgradeRetry = firmwareUpgradeRetry;
    }
       
 
@@ -55,10 +52,7 @@ public class HubFirmwareUpdateResponseHandler extends DirectMessageHandler {
 	
    @Override
    protected void doHandle(Session session, PlatformMessage msg) {
-      HubSession hubSession = (HubSession) session;
-      if (hubRegistrationMsgAdaptor.handleFirmwareUpdateResponse(hubSession.getHubId(), msg)) {
-         firmwareUpgradeRetry.schedule(hubSession);
-      }
+      hubRegistrationMsgAdaptor.handleFirmwareUpdateResponse(((HubSession)session).getHubId(), msg);		
    }
 
 }

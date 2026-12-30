@@ -52,10 +52,8 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.HubAdvancedCapability;
 import com.iris.messages.capability.HubCapability;
-import com.iris.messages.errors.Errors;
 import com.iris.messages.model.Hub;
 import com.iris.messages.services.PlatformConstants;
-import com.iris.platform.hub.registration.HubRegistrationMessageHandlerAdaptor;
 import com.iris.platform.hub.registration.HubRegistrationRegistry;
 import com.iris.platform.partition.Partitioner;
 import com.iris.population.HubPopulationResolver;
@@ -66,20 +64,20 @@ import io.netty.channel.Channel;
 public class HubFirmwareUpgradeRetryTest {
    private static final String HUB_ID = "ABC-1234";
    private static final Address HUB = Address.hubService(HUB_ID, "hub");
-   private static final long DELAY_SECS = 600;
+   private static final long DELAY_SECS = 900;
 
    private final AtomicInteger retried = new AtomicInteger();
    private final Capture<Runnable> scheduled = EasyMock.newCapture();
 
    @Test
-   public void aFailedUpgradeIsOfferedAgainAfterTheDelay() {
+   public void aHubStillConnectedAfterTheDelayIsOfferedTheUpgradeAgain() {
       ScheduledExecutorService executor = executorExpectingOneTask();
-      HubSession session = session(true, true, retried::incrementAndGet);
+      HubSession session = session(true, true);
       session.finishFirmwareUpgradeRetry();
       expectLastCall();
       replay(session);
 
-      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session));
+      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session, retried::incrementAndGet));
       assertEquals("nothing is sent before the delay", 0, retried.get());
 
       scheduled.getValue().run();
@@ -96,11 +94,10 @@ public class HubFirmwareUpgradeRetryTest {
       HubSession session = createNiceMock(HubSession.class);
       expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
       expect(session.getChannel()).andReturn(channel).anyTimes();
-      expect(session.getFirmwareUpgradeRetry()).andReturn(retried::incrementAndGet).anyTimes();
       expect(session.startFirmwareUpgradeRetry()).andReturn(true);
       replay(channel, session);
 
-      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session));
+      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session, retried::incrementAndGet));
       scheduled.getValue().run();
       assertEquals(0, retried.get());
    }
@@ -108,40 +105,41 @@ public class HubFirmwareUpgradeRetryTest {
    @Test
    public void onlyOneRetryWaitsAtATime() {
       ScheduledExecutorService executor = executorExpectingNothing();
-      HubSession session = session(true, false, retried::incrementAndGet);
+      HubSession session = session(true, false);
       replay(session);
 
-      assertFalse(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session));
+      assertFalse(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session, retried::incrementAndGet));
       verify(executor);
    }
 
    @Test
-   public void aSessionThatWasNeverSentAnUpgradeIsNotRetried() {
+   public void aHubThatHasAlreadyGoneIsNotScheduled() {
       ScheduledExecutorService executor = executorExpectingNothing();
-      HubSession session = session(true, true, null);
+      HubSession session = session(false, true);
       replay(session);
 
-      assertFalse(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session));
+      assertFalse(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session, retried::incrementAndGet));
       verify(executor);
    }
 
    @Test
    public void aDelayOfZeroTurnsRetriesOff() {
       ScheduledExecutorService executor = executorExpectingNothing();
-      HubSession session = session(true, true, retried::incrementAndGet);
+      HubSession session = session(true, true);
       replay(session);
 
-      assertFalse(new HubFirmwareUpgradeRetry(executor, 0).schedule(session));
+      assertFalse(new HubFirmwareUpgradeRetry(executor, 0).schedule(session, retried::incrementAndGet));
       verify(executor);
    }
 
    @Test
    public void aRetryThatThrowsDoesNotEscape() {
       ScheduledExecutorService executor = executorExpectingOneTask();
-      HubSession session = session(true, true, () -> { throw new IllegalStateException("cassandra is down"); });
+      HubSession session = session(true, true);
       replay(session);
 
-      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session));
+      assertTrue(new HubFirmwareUpgradeRetry(executor, DELAY_SECS).schedule(session,
+            () -> { throw new IllegalStateException("cassandra is down"); }));
       scheduled.getValue().run();
    }
 
@@ -150,70 +148,97 @@ public class HubFirmwareUpgradeRetryTest {
    public void guiceBuildsItWithTheDefaultDelay() {
       HubFirmwareUpgradeRetry retry = Guice.createInjector().getInstance(HubFirmwareUpgradeRetry.class);
       try {
-         HubSession session = session(true, false, retried::incrementAndGet);
+         HubSession session = session(true, false);
          replay(session);
-         assertFalse(retry.schedule(session));
+         assertFalse(retry.schedule(session, retried::incrementAndGet));
       }
       finally {
          retry.stop();
       }
    }
 
-   // only the hub failing the registry's own upgrade request is retried, not every error a hub sends
+   // every upgrade request the connect handler sends schedules the same check again, so a hub that
+   // stays connected without upgrading keeps being offered it
    @Test
-   public void theErrorHandlerRetriesOnlyAFailedRegistryUpgrade() {
-      PlatformMessage error = PlatformMessage.buildMessage(Errors.fromCode("download.failed", "connection reset"),
-            HUB, Address.platformService(PlatformConstants.SERVICE_HUB)).create();
+   public void theConnectHandlerSchedulesARetryThatSendsANewUpgradeRequest() {
+      HubRegistrationRegistry registry = createMock(HubRegistrationRegistry.class);
+      registry.online(HUB_ID);
+      expectLastCall().times(2);
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(upgrade()).times(2);
 
-      for (boolean failedUpgrade : new boolean[] { true, false }) {
-         HubRegistrationMessageHandlerAdaptor adaptor = createMock(HubRegistrationMessageHandlerAdaptor.class);
-         expect(adaptor.handleErrorEvent(HUB_ID, error)).andReturn(failedUpgrade);
-         HubFirmwareUpgradeRetry retry = createMock(HubFirmwareUpgradeRetry.class);
-         HubSession session = createNiceMock(HubSession.class);
-         expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
-         if (failedUpgrade) {
-            expect(retry.schedule(session)).andReturn(true);
-         }
-         replay(adaptor, retry, session);
+      HubSession session = connectedSession();
+      Capture<byte[]> sent = EasyMock.newCapture(CaptureType.ALL);
+      session.sendMessage(capture(sent));
+      expectLastCall().times(2);
 
-         new HubErrorEventHandler(adaptor, retry, createNiceMock(PlatformBusService.class),
-               createNiceMock(PlacePopulationCacheManager.class)).handle(session, error);
-         verify(adaptor, retry);
-      }
+      HubFirmwareUpgradeRetry retry = createMock(HubFirmwareUpgradeRetry.class);
+      Capture<Runnable> retries = EasyMock.newCapture(CaptureType.ALL);
+      expect(retry.schedule(eq(session), capture(retries))).andReturn(true).times(2);
+      replay(registry, session, retry);
+
+      connect(registry, retry, session);
+      assertEquals(1, sent.getValues().size());
+      assertEquals(1, retries.getValues().size());
+
+      // the delay passes with the hub still on this session
+      retries.getValues().get(0).run();
+
+      verify(registry, session, retry);
+      assertEquals(2, sent.getValues().size());
+      HubMessage frame = JSON.createDeserializer(HubMessage.class).deserialize(sent.getValues().get(1));
+      PlatformMessage request = JSON.createDeserializer(PlatformMessage.class).deserialize(frame.getPayload());
+      assertEquals(HubAdvancedCapability.FirmwareUpdateRequest.NAME, request.getMessageType());
    }
 
-   // what the connect handler leaves on the session checks the firmware again and sends a new request
-   @SuppressWarnings("unchecked")
+   // firmware.xml can change between the request and the retry
    @Test
-   public void theConnectHandlersRetrySendsANewUpgradeRequest() {
-      MessageBody upgrade = HubAdvancedCapability.FirmwareUpdateRequest.builder()
+   public void aRetryThatFindsNoUpgradeNeededSendsNothingAndStops() {
+      HubRegistrationRegistry registry = createNiceMock(HubRegistrationRegistry.class);
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(upgrade());
+      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(null);
+
+      HubSession session = connectedSession();
+      session.sendMessage(anyObject(byte[].class));
+      expectLastCall().once();
+
+      HubFirmwareUpgradeRetry retry = createMock(HubFirmwareUpgradeRetry.class);
+      Capture<Runnable> retries = EasyMock.newCapture(CaptureType.ALL);
+      expect(retry.schedule(eq(session), capture(retries))).andReturn(true).once();
+      replay(registry, session, retry);
+
+      connect(registry, retry, session);
+      retries.getValues().get(0).run();
+
+      verify(session, retry);
+   }
+
+   private static MessageBody upgrade() {
+      return HubAdvancedCapability.FirmwareUpdateRequest.builder()
             .withUrl("https://example.com/hubOS.bin")
             .withPriority(HubAdvancedCapability.FirmwareUpdateRequest.PRIORITY_URGENT)
             .withType(HubAdvancedCapability.FirmwareUpdateRequest.TYPE_FIRMWARE)
             .build();
+   }
 
-      HubRegistrationRegistry registry = createMock(HubRegistrationRegistry.class);
-      registry.online(HUB_ID);
-      expectLastCall().times(2);
-      expect(registry.upgradeIfNeeded(anyObject(Hub.class), eq("3.2.0.010"), eq("general"))).andReturn(upgrade).times(2);
-
-      HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
-      expect(populations.getPopulationNameForHub(anyObject(Hub.class))).andReturn("general").anyTimes();
-
+   // not replayed, so a test can add what it expects to be sent
+   private static HubSession connectedSession() {
       Channel channel = createNiceMock(Channel.class);
       expect(channel.isActive()).andReturn(true).anyTimes();
+      Client client = createNiceMock(Client.class);
+      replay(channel, client);
       HubSession session = createNiceMock(HubSession.class);
       expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
       expect(session.getChannel()).andReturn(channel).anyTimes();
       // unauthenticated, so the handler stops right after the upgrade
-      expect(session.getClient()).andReturn(createNiceMock(Client.class)).anyTimes();
-      Capture<byte[]> sent = EasyMock.newCapture(CaptureType.ALL);
-      session.sendMessage(capture(sent));
-      expectLastCall().times(2);
-      Capture<Runnable> retry = EasyMock.newCapture(CaptureType.ALL);
-      session.setFirmwareUpgradeRetry(capture(retry));
-      expectLastCall().times(2);
-      replay(registry, populations, channel, session);
+      expect(session.getClient()).andReturn(client).anyTimes();
+      return session;
+   }
+
+   @SuppressWarnings("unchecked")
+   private static void connect(HubRegistrationRegistry registry, HubFirmwareUpgradeRetry retry, HubSession session) {
+      HubPopulationResolver populations = createNiceMock(HubPopulationResolver.class);
+      expect(populations.getPopulationNameForHub(anyObject(Hub.class))).andReturn("general").anyTimes();
+      replay(populations);
 
       HubConnectedHandler handler = new HubConnectedHandler(
             createNiceMock(PlatformBusService.class),
@@ -223,23 +248,13 @@ public class HubFirmwareUpgradeRetryTest {
             registry,
             populations,
             createNiceMock(PlacePopulationCacheManager.class));
+      handler.firmwareUpgradeRetry = retry;
 
       MessageBody connected = MessageBody.buildMessage(MessageConstants.MSG_HUB_CONNECTED_EVENT, ImmutableMap.<String, Object>of(
             HubAdvancedCapability.ATTR_OSVER, "3.2.0.010",
             HubAdvancedCapability.ATTR_AGENTVER, "2.13.0",
             HubCapability.ATTR_MODEL, "IH300"));
       handler.handle(session, PlatformMessage.buildMessage(connected, HUB, Address.platformService(PlatformConstants.SERVICE_HUB)).create());
-      assertEquals(1, sent.getValues().size());
-
-      retry.getValues().get(0).run();
-
-      verify(registry, session);
-      assertEquals(2, sent.getValues().size());
-      HubMessage frame = JSON.createDeserializer(HubMessage.class).deserialize(sent.getValues().get(1));
-      PlatformMessage request = JSON.createDeserializer(PlatformMessage.class).deserialize(frame.getPayload());
-      assertEquals(HubAdvancedCapability.FirmwareUpdateRequest.NAME, request.getMessageType());
-      assertTrue(HubRegistrationRegistry.isFirmwareUpgradeReply(
-            PlatformMessage.buildResponse(request, Errors.fromCode("download.failed", "connection reset"), HUB).create()));
    }
 
    private ScheduledExecutorService executorExpectingOneTask() {
@@ -255,14 +270,13 @@ public class HubFirmwareUpgradeRetryTest {
       return executor;
    }
 
-   private HubSession session(boolean active, boolean noRetryWaiting, Runnable retry) {
+   private HubSession session(boolean active, boolean noRetryWaiting) {
       Channel channel = createNiceMock(Channel.class);
       expect(channel.isActive()).andReturn(active).anyTimes();
       replay(channel);
       HubSession session = createNiceMock(HubSession.class);
       expect(session.getHubId()).andReturn(HUB_ID).anyTimes();
       expect(session.getChannel()).andReturn(channel).anyTimes();
-      expect(session.getFirmwareUpgradeRetry()).andReturn(retry).anyTimes();
       expect(session.startFirmwareUpgradeRetry()).andReturn(noRetryWaiting).anyTimes();
       return session;
    }

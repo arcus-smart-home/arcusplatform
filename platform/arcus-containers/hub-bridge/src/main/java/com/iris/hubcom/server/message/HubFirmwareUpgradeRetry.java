@@ -32,16 +32,20 @@ import com.iris.metrics.IrisMetrics;
 import com.iris.util.ThreadPoolBuilder;
 
 /**
- * Offers a hub its firmware upgrade again after the hub reports that the upgrade failed.
+ * Offers a hub its firmware upgrade again if it is still connected, on the same session, some time
+ * after hub-bridge sent it an upgrade request.
  *
- * The hub tries a download once per request and hub-bridge only sends the request when the hub
- * connects, so a hub that fails a download and stays connected would otherwise sit on its old
- * firmware, unauthorized, until something made it reconnect.
+ * The hub tries a download once per request, and hub-bridge only sends the request when the hub
+ * connects. A hub that was sent an upgrade is not authorized, and the agent sends nothing but its
+ * connect and registration messages until it is, so it cannot report that a download failed:
+ * its error is dropped on the hub. Without this, such a hub sits on its old firmware, cut off,
+ * until something makes it reconnect.
  *
- * The retry runs what the connect handler ran: it resolves the hub's target firmware again and
- * sends a new request if one is still needed. It keeps going, one attempt per delay, for as long
- * as the hub stays connected and keeps reporting failures. A hub that reconnects gets a request
- * from the connect handler as before.
+ * A successful upgrade reboots the hub, which ends the session, so a session that outlives the
+ * delay means the upgrade has not happened. The retry runs what the connect handler ran: it
+ * resolves the hub's target firmware again and sends a new request if one is still needed. A hub
+ * that is still downloading refuses the duplicate. It keeps going, one attempt per delay, for as
+ * long as the session lasts.
  */
 @Singleton
 public class HubFirmwareUpgradeRetry {
@@ -50,7 +54,7 @@ public class HubFirmwareUpgradeRetry {
    // 0 turns retries off
    @Inject(optional = true)
    @Named("hub.firmware.upgrade.retry.delay.secs")
-   private long retryDelaySecs = 600;
+   private long retryDelaySecs = 900;
 
    private final ScheduledExecutorService executor;
    private final Counter retries = IrisMetrics.metrics("hub.registration").counter("firmware.upgrade.retries");
@@ -74,18 +78,17 @@ public class HubFirmwareUpgradeRetry {
    }
 
    /**
-    * Schedules one retry for the session's hub. False if retries are off, no upgrade was sent on
-    * this session, the hub has gone, or a retry is already waiting.
+    * Schedules one retry for the session's hub. False if retries are off, the hub has gone, or a
+    * retry is already waiting.
     */
-   public boolean schedule(HubSession session) {
-      Runnable retry = session.getFirmwareUpgradeRetry();
-      if (retryDelaySecs <= 0 || retry == null || !session.getChannel().isActive()) {
+   public boolean schedule(HubSession session, Runnable retry) {
+      if (retryDelaySecs <= 0 || !session.getChannel().isActive()) {
          return false;
       }
       if (!session.startFirmwareUpgradeRetry()) {
          return false;
       }
-      log.info("Hub [{}] failed its firmware upgrade, offering it again in {} seconds", session.getHubId(), retryDelaySecs);
+      log.debug("Hub [{}] was sent a firmware upgrade, checking again in {} seconds", session.getHubId(), retryDelaySecs);
       executor.schedule(() -> run(session, retry), retryDelaySecs, TimeUnit.SECONDS);
       return true;
    }
@@ -97,6 +100,7 @@ public class HubFirmwareUpgradeRetry {
          return;
       }
       try {
+         log.info("Hub [{}] is still connected {} seconds after it was sent a firmware upgrade, checking again", session.getHubId(), retryDelaySecs);
          retries.inc();
          retry.run();
       }

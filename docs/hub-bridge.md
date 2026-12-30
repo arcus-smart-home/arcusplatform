@@ -225,7 +225,7 @@ Each `HubSession` stores:
 3. **Firmware check** — if below minimum, set `BELOW_MIN_FW` and return
 4. **Orphaned hub?** Hub with no account but has returned with account ID
 5. **Existing hub?** Update version fields, check for account mismatch
-6. **Firmware upgrade?** Consult `HubRegistrationRegistry.upgradeIfNeeded()` — send upgrade message if needed. The hub tries the download once. If it reports that the upgrade failed and stays connected, `HubFirmwareUpgradeRetry` runs this check again after `hub.firmware.upgrade.retry.delay.secs` (default 600; 0 turns retries off) and re-sends the request, repeating for as long as the hub keeps failing. Each retry counts under `hub.registration.firmware.upgrade.retries`
+6. **Firmware upgrade?** Consult `HubRegistrationRegistry.upgradeIfNeeded()` — send upgrade message if needed. The hub tries the download once, and until it is authorized its agent can't report a failed download, so `HubFirmwareUpgradeRetry` runs this check again if the hub is still on the same session `hub.firmware.upgrade.retry.delay.secs` later (default 900; 0 turns retries off) and re-sends the request, repeating for as long as the session lasts. A successful upgrade reboots the hub and ends the session. Each retry counts under `hub.registration.firmware.upgrade.retries`
 7. **Assign partition** — based on place ID or hub ID
 
 ### Step 2: Hub Registers
