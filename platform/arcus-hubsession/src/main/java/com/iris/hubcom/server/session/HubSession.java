@@ -56,6 +56,9 @@ public class HubSession extends DefaultSessionImpl {
    // more than once per session; this lets listeners act only on the first one
    private final AtomicBoolean authorized = new AtomicBoolean(false);
    private final AtomicBoolean sourceMismatchWarned = new AtomicBoolean(false);
+   // offers this hub its firmware upgrade again; set when hub-bridge sends the upgrade request
+   private volatile Runnable firmwareUpgradeRetry;
+   private final AtomicBoolean firmwareUpgradeRetryPending = new AtomicBoolean(false);
 
    /**
     * @param channel
@@ -127,6 +130,29 @@ public class HubSession extends DefaultSessionImpl {
     */
    public void setFirmwareVersion(String firmwareVersion) {
       this.firmwareVersion = firmwareVersion;
+   }
+
+   /**
+    * Offers this hub its firmware upgrade again, or null if no upgrade was sent on this session.
+    */
+   @Nullable
+   public Runnable getFirmwareUpgradeRetry() {
+      return firmwareUpgradeRetry;
+   }
+
+   public void setFirmwareUpgradeRetry(@Nullable Runnable firmwareUpgradeRetry) {
+      this.firmwareUpgradeRetry = firmwareUpgradeRetry;
+   }
+
+   /**
+    * True if no firmware upgrade retry was waiting to run, in which case one now is.
+    */
+   public boolean startFirmwareUpgradeRetry() {
+      return firmwareUpgradeRetryPending.compareAndSet(false, true);
+   }
+
+   public void finishFirmwareUpgradeRetry() {
+      firmwareUpgradeRetryPending.set(false);
    }
 
    public Date getLastStateChange() {

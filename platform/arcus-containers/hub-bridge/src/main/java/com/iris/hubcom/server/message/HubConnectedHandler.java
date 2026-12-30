@@ -250,6 +250,9 @@ public class HubConnectedHandler extends DirectMessageHandler {
       }
       PlatformMessage msg = HubRegistrationRegistry.firmwareUpgradeRequest(msgBody, hub).create();
       sendToHub(session, msg);
+      // the hub tries the download once; if it reports a failure while it stays connected,
+      // HubFirmwareUpgradeRetry runs this to check again and re-send the request
+      ((HubSession) session).setFirmwareUpgradeRetry(() -> upgradeIfNeeded(session, hub, request));
    
       return true;
    }

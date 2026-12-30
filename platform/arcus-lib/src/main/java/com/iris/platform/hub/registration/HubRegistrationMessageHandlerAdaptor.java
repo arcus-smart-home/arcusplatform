@@ -39,30 +39,41 @@ public class HubRegistrationMessageHandlerAdaptor  {
 	   this.hubRegistrationRegistry = hubRegistrationRegistry;
    }
       
-   public void handleErrorEvent(String hubId, PlatformMessage message) {
+   /**
+    * Records a failed firmware upgrade. True if the message was the hub failing the upgrade the
+    * registry offered it.
+    */
+   public boolean handleErrorEvent(String hubId, PlatformMessage message) {
 	   if(message.getValue() instanceof ErrorEvent) {
 		   ErrorEvent value = (ErrorEvent) message.getValue();
          // every request the hub fails comes back as an Error, so only one answering the
          // registry's FirmwareUpdateRequest is a failed upgrade
          if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
             logger.debug("Hub [{}] error [{}] to [{}] doesn't answer the registry's firmware upgrade request, not recording it", hubId, value.getCode(), message.getDestination());
-            return;
+            return false;
          }
-		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, value.getCode(), value.getMessage());	
+		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, value.getCode(), value.getMessage());
+		   return true;
 	   }
+	   return false;
    }
 
-   public void handleFirmwareUpdateResponse(String hubId, PlatformMessage message) {
+   /**
+    * Records a refused firmware upgrade. True if the message was the hub refusing the upgrade the
+    * registry offered it.
+    */
+   public boolean handleFirmwareUpdateResponse(String hubId, PlatformMessage message) {
 	   String status = HubAdvancedCapability.FirmwareUpdateResponse.getStatus(message.getValue());	   
 	   if(!FirmwareUpdateResponse.STATUS_OK.equals(status)) {
          // a refusal of an update someone else requested isn't the registry's upgrade failing
          if(!HubRegistrationRegistry.isFirmwareUpgradeReply(message)) {
             logger.debug("Hub [{}] firmware update refusal to [{}] doesn't answer the registry's request, not recording it", hubId, message.getDestination());
-            return;
+            return false;
          }
 		   hubRegistrationRegistry.firmwareUpgradeFailed(hubId, HubRegistrationErrors.REFUSED.getCode(), HubRegistrationErrors.REFUSED.getMessage());
+		   return true;
 	   }
-		
+	   return false;
    }
 
    public void handleFirmwareUpgradeProcessEvent(String hubId, PlatformMessage message) {
