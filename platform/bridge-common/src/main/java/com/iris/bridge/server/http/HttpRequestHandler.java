@@ -63,7 +63,7 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<FullHttpRequ
          sender.sendError(ctx, HttpSender.STATUS_NOT_FOUND, req);
       }
       catch(Exception e) {
-         logger.warn("Error handling request [{} {}]", req.getMethod(), req.getUri(), e);
+         logger.warn("Error handling request [{} {}]", req.getMethod(), RequestLog.uri(req.uri()), e);
          sender.sendError(ctx, HttpSender.STATUS_SERVER_ERROR, req);
       }
    }

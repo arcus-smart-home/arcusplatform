@@ -34,6 +34,7 @@ import io.netty.handler.codec.http.HttpHeaderNames;
 import com.iris.bridge.server.http.HttpException;
 import com.iris.bridge.server.http.RequestAuthorizer;
 import com.iris.bridge.server.http.RequestHandler;
+import com.iris.bridge.server.http.RequestLog;
 import com.iris.bridge.server.http.RequestMatcher;
 import com.iris.bridge.server.http.Responder;
 import com.iris.bridge.server.http.annotation.HttpGet;
@@ -79,14 +80,14 @@ public class RequestHandlerImpl implements RequestHandler {
    @Override
    public void handleRequest(FullHttpRequest req, ChannelHandlerContext ctx) throws Exception {
       if (!authorizer.isAuthorized(ctx, req)) {
-      	logger.warn("Authorization failed for request {}", req.uri());
+      	logger.warn("Authorization failed for request {}", RequestLog.uri(req.uri()));
          if (!authorizer.handleFailedAuth(ctx, req))  {
-         	logger.error("Failed to handle authorization failure for request {}", req);
+         	logger.error("Failed to handle authorization failure for request {}", RequestLog.describe(req));
             throw new HttpException(HttpResponseStatus.FORBIDDEN.code());
          }
          return;
       }
-      logger.debug("Handling request for [{} {}]", req.method(), req.uri());
+      logger.debug("Handling request for [{} {}]", req.method(), RequestLog.uri(req.uri()));
       responder.sendResponse(req, ctx);
    }
 

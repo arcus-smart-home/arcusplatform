@@ -22,15 +22,18 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.builder.ToStringBuilder;
 
 import com.iris.io.json.JSON;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.Redaction;
 import com.iris.messages.capability.NotificationCapability;
 import com.iris.messages.type.EmailRecipient;
 
 public class Notification {
+
+    // how much of a push token the audit and the log keep
+    private static final int PUSH_TOKEN_TAIL = 6;
 
     private final NotificationPriority priority;
     private final UUID placeId;
@@ -115,13 +118,68 @@ public class Notification {
         deliveryAttempts++;
     }
 
+    /**
+     * Prints the notification for a log. Parameter values are left out because they carry password reset
+     * tokens, email verification tokens and invitation codes; so are the custom message, a phone number or
+     * email address delivery endpoint, and the email recipient. A field that is set prints as
+     * {@value Redaction#REDACTED}. A push token endpoint prints its last few characters, as in the audit,
+     * which is enough to match it to a mobile device.
+     */
     @Override
     public String toString() {
-        return ToStringBuilder.reflectionToString(this);
+        return "Notification [method=" + method
+              + ", priority=" + priority
+              + ", placeId=" + placeId
+              + ", personId=" + personId
+              + ", messageKey=" + messageKey
+              + ", messageParams=" + (messageParams == null ? null : messageParams.keySet())
+              + ", customMessage=" + redacted(customMessage)
+              + ", deliveryEndpoint=" + (isPushToken(method) ? pushTokenTail(deliveryEndpoint) : redacted(deliveryEndpoint))
+              + ", emailRecipient=" + redacted(emailRecipient)
+              + ", deliveryAttempts=" + deliveryAttempts
+              + ", txTimestamp=" + txTimestamp
+              + ", rxTimestamp=" + rxTimestamp
+              + ", timeToLive=" + timeToLive
+              + "]";
     }
 
     public String toJsonString() {
         return JSON.toJson(this);
+    }
+
+    /**
+     * The JSON written to the notification audit table, which is kept. It is {@link #toJsonString()} with the
+     * values of secret parameters ({@link Redaction#isSecretName(String)}: reset and verification tokens,
+     * invitation codes) replaced by {@value Redaction#REDACTED}, and a push token cut to its last few
+     * characters, which is enough to match it to a mobile device.
+     */
+    public String toAuditJsonString() {
+        Notification audit = new Notification(isCustomMessage, isEmailRequest, priority, method,
+              placeId == null ? null : placeId.toString(), personId == null ? null : personId.toString(),
+              messageKey, Redaction.maskSecretValues(messageParams), customMessage, txTimestamp, timeToLive, emailRecipient);
+        audit.rxTimestamp = rxTimestamp;
+        audit.deliveryAttempts = deliveryAttempts;
+        audit.deliveryEndpoint = isPushToken(method) ? pushTokenTail(deliveryEndpoint) : deliveryEndpoint;
+        return JSON.toJson(audit);
+    }
+
+    private static boolean isPushToken(NotificationMethod method) {
+        return method == NotificationMethod.GCM || method == NotificationMethod.APNS;
+    }
+
+    /**
+     * A push token as the audit and the log show it: its last few characters, enough to match it to a
+     * mobile device, or {@value Redaction#REDACTED} when it is too short to show any of it.
+     */
+    public static String pushTokenTail(String token) {
+        if (token == null || token.length() <= 2 * PUSH_TOKEN_TAIL) {
+            return token == null ? null : Redaction.REDACTED;
+        }
+        return "..." + token.substring(token.length() - PUSH_TOKEN_TAIL);
+    }
+
+    private static String redacted(Object value) {
+        return value == null ? null : Redaction.REDACTED;
     }
 
     public static Notification fromJsonString(String json) {

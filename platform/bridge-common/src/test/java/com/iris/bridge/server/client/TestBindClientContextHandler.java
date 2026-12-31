@@ -26,6 +26,7 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpVersion;
 
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.apache.shiro.SecurityUtils;
 import org.apache.shiro.session.UnknownSessionException;
@@ -38,6 +39,7 @@ import org.easymock.EasyMock;
 import com.iris.security.principal.DefaultPrincipal;
 import org.junit.Before;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import com.google.inject.Inject;
 import com.iris.bootstrap.ServiceLocator;
@@ -45,15 +47,23 @@ import com.iris.bridge.MockDaoSecurityModule;
 import com.iris.bridge.server.CookieConfig;
 import com.iris.bridge.server.http.RequestAuthorizer;
 import com.iris.bridge.server.shiro.ShiroModule;
+import com.iris.messages.Redaction;
 import com.iris.security.dao.AuthenticationDAO;
 import com.iris.test.IrisTestCase;
 import com.iris.test.Modules;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * 
  */
 @Modules({ MockDaoSecurityModule.class, ShiroModule.class })
 public class TestBindClientContextHandler extends IrisTestCase {
+
+   private static final String LOGGED_SESSION_ID = "3f2a6c1e-8b7d-4e5f-9a0b-1c2d3e4f5a6b";
 
    BindClientContextHandler handler;
    ChannelHandlerContext context;
@@ -198,6 +208,43 @@ public class TestBindClientContextHandler extends IrisTestCase {
       verify();
    }
 
+   @Test
+   public void testSessionIdIsNotLoggedFromCookie() throws Exception {
+      assertSessionIdIsNotLogged("Cookie", "irisAuthToken=" + LOGGED_SESSION_ID + ";");
+   }
 
+   @Test
+   public void testSessionIdIsNotLoggedFromAuthHeader() throws Exception {
+      assertSessionIdIsNotLogged("Authorization", LOGGED_SESSION_ID);
+   }
+
+   // the session id is the client's credential: every request logs which session it carries, by fingerprint only
+   private void assertSessionIdIsNotLogged(String header, String value) throws Exception {
+      EasyMock
+         .expect(sessionDao.readSession(LOGGED_SESSION_ID))
+         .andThrow(new UnknownSessionException());
+      replay();
+
+      Logger logger = (Logger) LoggerFactory.getLogger(BindClientContextHandler.class);
+      Level level = logger.getLevel();
+      ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.setLevel(Level.TRACE);
+      logger.addAppender(appender);
+      try {
+         DefaultFullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "http://localhost/client");
+         DefaultHttpHeaders.addHeader(request, header, value);
+         handler.channelRead(context, request);
+      }
+      finally {
+         logger.detachAppender(appender);
+         logger.setLevel(level);
+      }
+
+      String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
+      assertFalse(logged, logged.contains(LOGGED_SESSION_ID));
+      assertTrue(logged, logged.contains(Redaction.fingerprint(LOGGED_SESSION_ID)));
+      verify();
+   }
 }
 

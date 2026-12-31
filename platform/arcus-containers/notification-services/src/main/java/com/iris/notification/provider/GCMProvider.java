@@ -97,7 +97,7 @@ public class GCMProvider extends AbstractPushNotificationProvider implements Not
            }       
            
            payload.put("data", notificationData);           
-           logger.debug("sending gcm notification to {}", notification.getDeliveryEndpoint());
+           logger.debug("sending gcm notification to {}", Notification.pushTokenTail(notification.getDeliveryEndpoint()));
            sender.sendMessage(notification, notification.getDeliveryEndpoint(), payload);
         }
 

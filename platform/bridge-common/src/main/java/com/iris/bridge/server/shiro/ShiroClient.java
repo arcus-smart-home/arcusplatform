@@ -31,6 +31,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.iris.bridge.server.client.Client;
+import com.iris.messages.Redaction;
 import com.iris.netty.security.IrisNettyAuthorizationContextLoader;
 import com.iris.platform.util.LazyReference;
 import com.iris.security.authz.AuthorizationContext;
@@ -182,7 +183,7 @@ public class ShiroClient implements Client {
 
    @Override
    public void logout() {
-   	logger.debug("Logout of Shiro Client for session Id: {}", getSessionId());
+   	logger.debug("Logout of Shiro Client for session [{}]", Redaction.fingerprint(getSessionId()));
       subject.logout();
    }
 

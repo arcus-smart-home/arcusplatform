@@ -27,12 +27,21 @@ public class ParsedEmail {
    private String user_0_3;
    private String user;
 
+   /**
+    * True when {@link #parse(String)} accepts {@code email}: it has an {@code @} after the first character.
+    * A login whose username fails this can't match an account, so it can be rejected without a lookup.
+    */
+   public static boolean canParse(String email) {
+      return email != null && email.indexOf('@') >= 1;
+   }
+
    public static ParsedEmail parse(String email) {
       ParsedEmail parsed = new ParsedEmail();
 
       int atIndex = email.indexOf('@');
       if(atIndex < 1) {
-         throw new IllegalArgumentException("Invalid email address: " + email);
+         // the input isn't quoted: this parses login usernames, and people type their password there
+         throw new IllegalArgumentException("Invalid email address");
       }
       parsed.domain = email.substring(atIndex + 1).toLowerCase();
       parsed.user = email.substring(0, atIndex).toLowerCase();

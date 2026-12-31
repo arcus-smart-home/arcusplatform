@@ -19,7 +19,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -27,6 +29,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.slf4j.LoggerFactory;
 
 import com.iris.core.dao.MobileDeviceDAO;
 import com.iris.core.dao.PersonDAO;
@@ -38,6 +41,11 @@ import com.iris.notification.provider.gcm.GcmSender;
 import com.iris.notification.retry.RetryProcessor;
 import com.iris.platform.notification.Notification;
 import com.iris.platform.notification.NotificationMethod;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 @RunWith(MockitoJUnitRunner.Silent.class)
 public class GCMProviderTest {
@@ -112,6 +120,33 @@ public class GCMProviderTest {
         gcmProvider.notifyCustomer(notification);
         Mockito.verify(retryProcessor).split(notification, NotificationMethod.GCM, "android1-token");
         Mockito.verify(retryProcessor).split(notification, NotificationMethod.GCM, "android2-token");
+    }
+
+    @Test
+    public void testSendLogsOnlyTheEndOfThePushToken() throws Exception {
+        String token = "fcm-registration-token-0123456789-abcdef";
+        Mockito.when(notification.getDeliveryEndpoint()).thenReturn(token);
+        Mockito.when(messageRenderer.renderMessage(Mockito.eq(notification), Mockito.eq(NotificationMethod.GCM), Mockito.any(), Mockito.any()))
+              .thenReturn(renderedMessage);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(GCMProvider.class);
+        Level level = logger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.DEBUG);
+        try {
+            gcmProvider.notifyCustomer(notification);
+        }
+        finally {
+            logger.detachAppender(appender);
+            logger.setLevel(level);
+        }
+
+        Mockito.verify(sender).sendMessage(Mockito.eq(notification), Mockito.eq(token), Mockito.any());
+        String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
+        Assert.assertTrue(logged, logged.contains("...abcdef"));
+        Assert.assertFalse(logged, logged.contains(token.substring(0, token.length() - 6)));
     }
 
 }

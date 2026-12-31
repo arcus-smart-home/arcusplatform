@@ -60,6 +60,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.iris.gson.GsonFactory;
+import com.iris.messages.Redaction;
 import com.iris.security.principal.DefaultPrincipalTypeAdapter;
 import com.iris.security.principal.PrincipalCollectionTypeAdapter;
 
@@ -235,7 +236,7 @@ public class GuicedCassandraSessionDAO extends AbstractSessionDAO implements Ini
          try {
             id = UUID.fromString(sid);
          } catch (Exception e) {
-            logger.debug("Unable to parse sessionId string (not a UUID?): {}", sessionId);
+            logger.debug("Unable to parse sessionId string (not a UUID?): {}", Redaction.fingerprint((String) sessionId));
             return null;
          }
       } else {
@@ -270,7 +271,7 @@ public class GuicedCassandraSessionDAO extends AbstractSessionDAO implements Ini
          Throwable cause = e.getCause();
          if(cause == NO_SESSION_EXCEPTION || cause instanceof NullPointerException) {
          	logger.warn("Session not found");
-            logger.trace("Session not found for sessionId: {}", sessionId);
+            logger.trace("Session not found for sessionId: {}", Redaction.fingerprint(String.valueOf(sessionId)));
             return null;
          }
          if(cause instanceof com.datastax.oss.driver.api.core.AllNodesFailedException) {
@@ -278,11 +279,11 @@ public class GuicedCassandraSessionDAO extends AbstractSessionDAO implements Ini
             throw e;
          }
          logger.warn("Error loading session", e);
-         logger.trace("Error loading session {}", sessionId, e);
+         logger.trace("Error loading session {}", Redaction.fingerprint(String.valueOf(sessionId)), e);
       }
       catch(Exception e) {
          logger.warn("Error loading session", e);
-         logger.trace("Error loading session {}", sessionId, e);
+         logger.trace("Error loading session {}", Redaction.fingerprint(String.valueOf(sessionId)), e);
       }
       return null;
    }
@@ -385,11 +386,11 @@ public class GuicedCassandraSessionDAO extends AbstractSessionDAO implements Ini
       			attributes.put((String)key, gson.toJson(value));
       		}
       		else {
-      			logger.error("Could not store un-serializable attribute in Session. Session {}: Key{}", ss.getId(), key);
+      			logger.error("Could not store un-serializable attribute in Session. Session {}: Key {}", Redaction.fingerprint(String.valueOf(ss.getId())), key);
       		}
       	}
       	else {
-      		logger.error("Session attributes with non-string keys are not supported. Session {}: Key {}", ss.getId(), key);
+      		logger.error("Session attributes with non-string keys are not supported. Session {}: Key {}", Redaction.fingerprint(String.valueOf(ss.getId())), key);
       	}
       }
 

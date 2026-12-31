@@ -38,6 +38,7 @@ import com.iris.messages.ClientMessage;
 import com.iris.messages.Message;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
+import com.iris.messages.Redaction;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability.AddPlaceResponse;
 import com.iris.messages.capability.Capability;
@@ -72,7 +73,7 @@ public class IrisNettyPlatformBusListener implements PlatformBusListener {
       if(SessionService.SessionExpiredEvent.NAME.equals(msg.getMessageType()) && SessionServiceAddress.equals(msg.getSource())) {
          String sessionId = SessionService.SessionExpiredEvent.getSessionId(msg.getValue());
          Errors.assertRequiredParam(sessionId, SessionService.SessionExpiredEvent.ATTR_SESSIONID);
-         logger.debug("Received session expired event from [{}] for [{}]", msg.getSource(), sessionId);
+         logger.debug("Received session expired event from [{}] for [{}]", msg.getSource(), Redaction.fingerprint(sessionId));
 
          for(Session session: sessionRegistry.getSessions()) {
             Client client = session.getClient();
