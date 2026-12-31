@@ -414,8 +414,11 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 	}
 	
 	protected void doDisarm(SubsystemContext<AlarmSubsystemModel> context, PlatformMessage message, String method) {
+		// an alarm can be alerting with no incident when creating the incident failed, disarming
+		// has to cancel that alarm too or nothing short of subsafety:Clear would stop it
+		boolean alerting = context.model().isAlarmStateALERTING();
 		security.disarm(context, message);
-		if(!StringUtils.isEmpty(context.model().getCurrentIncident())) {
+		if(alerting || !StringUtils.isEmpty(context.model().getCurrentIncident())) {
 			tryCancel(context, message, method);
 		}
 	}
@@ -639,7 +642,13 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			Date entranceDelay = context.getVariable(SecurityAlarm.NAME + ":" + AlarmCapability.ALERTSTATE_PREALERT).as(Date.class);
 			if(entranceDelay != null) {
 				List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
-				incident = incidentService.addPreAlert(context, alert, entranceDelay, AlarmUtil.eventsToTriggers(triggers, 0));
+				try {
+					incident = incidentService.addPreAlert(context, alert, entranceDelay, AlarmUtil.eventsToTriggers(triggers, 0));
+				}
+				catch(Exception e) {
+					// keep the entrance delay going, the incident is created when the alarm goes off
+					context.logger().error("Unable to create the pre-alert incident for alarm [{}] at place [{}]", alert, context.getPlaceId(), e);
+				}
 				if(incident != null) {
 					context.model().setCurrentIncident(incident.getRepresentation());
 					TriggerInfo info = getTriggerInfo(context);
@@ -650,16 +659,24 @@ public class PlatformAlarmSubsystem extends BaseSubsystem<AlarmSubsystemModel> {
 			}
 		}
 		else if(AlarmCapability.ALERTSTATE_ALERT.equals(alertState)) {
-			List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
-			incident = incidentService.addAlert(context, alert, AlarmUtil.eventsToTriggers(triggers, 0));
-			if(incident != null) {
-				context.model().setCurrentIncident(incident.getRepresentation());
+			// a failure here must not stop the alarm from alerting: the alert states are already
+			// saved, so this change is never seen again and the state machine below is the only
+			// thing that sets off the sirens, keypads and fan shutoff
+			try {
+				List<Map<String, Object>> triggers = AlarmModel.getTriggers(alert, context.model());
+				incident = incidentService.addAlert(context, alert, AlarmUtil.eventsToTriggers(triggers, 0));
+				if(incident != null) {
+					context.model().setCurrentIncident(incident.getRepresentation());
+				}
+				TriggerInfo info = getTriggerInfo(context);
+				int idx = Math.max(info.getPreAlertIndex(alert), info.getIndex(alert));
+				incidentService.updateIncident(context, AlarmUtil.eventsToTriggers(triggers, idx));
+				info.setIndex(alert, triggers.size());
+				setTriggerInfo(context, info);
 			}
-			TriggerInfo info = getTriggerInfo(context);
-			int idx = Math.max(info.getPreAlertIndex(alert), info.getIndex(alert));
-			incidentService.updateIncident(context, AlarmUtil.eventsToTriggers(triggers, idx));
-			info.setIndex(alert, triggers.size());
-			setTriggerInfo(context, info);
+			catch(Exception e) {
+				context.logger().error("Unable to create the incident for alarm [{}] at place [{}], alerting without it", alert, context.getPlaceId(), e);
+			}
 		}
 		
 		// update the state machine
