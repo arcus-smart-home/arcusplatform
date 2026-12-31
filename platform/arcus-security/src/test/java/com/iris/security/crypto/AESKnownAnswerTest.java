@@ -131,11 +131,26 @@ public class AESKnownAnswerTest {
             aes.decryptSafe("foo", "cuvL/2K+BK1wb/vUjmreXnM0VvO9t9nGtNbt/1AmlAMTPhLMmV6VyEISVRPAnNRn"));
    }
 
-   /** The public dispatcher must pick the right path for both literals. */
+   /** With the old format turned on, the public dispatcher must pick the right path for both literals. */
    @Test
    public void testDecryptDispatchesForBothLiterals() {
-      Assert.assertEquals("foo1", aes.decrypt("foo", "LeVKGYRgTzvwLc7XReyjfw=="));
+      AES withFallback = new AES(SECRET, UNSAFE_IV, true);
+      Assert.assertEquals("foo1", withFallback.decrypt("foo", "LeVKGYRgTzvwLc7XReyjfw=="));
+      Assert.assertEquals("a very secret secret",
+            withFallback.decrypt("foo", "cuvL/2K+BK1wb/vUjmreXnM0VvO9t9nGtNbt/1AmlAMTPhLMmV6VyEISVRPAnNRn"));
+   }
+
+   /** By default only AES-GCM is read; the old literal is refused. */
+   @Test
+   public void testDecryptRefusesTheCbcLiteralByDefault() {
       Assert.assertEquals("a very secret secret",
             aes.decrypt("foo", "cuvL/2K+BK1wb/vUjmreXnM0VvO9t9nGtNbt/1AmlAMTPhLMmV6VyEISVRPAnNRn"));
+      try {
+         aes.decrypt("foo", "LeVKGYRgTzvwLc7XReyjfw==");
+         Assert.fail("the AES-CBC literal was decrypted");
+      }
+      catch (RuntimeException expected) {
+      }
+      Assert.assertEquals("foo1", aes.decryptForMigration("foo", "LeVKGYRgTzvwLc7XReyjfw=="));
    }
 }

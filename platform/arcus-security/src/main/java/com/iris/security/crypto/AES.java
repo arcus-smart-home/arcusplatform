@@ -57,6 +57,15 @@ public class AES {
    @Named("iris.aes.iv")
    private String unsafeIV;
 
+   /**
+    * Whether a value that isn't valid AES-GCM is tried as the old AES-CBC format. Nothing has
+    * written that format since the 2019.9.0 migration re-encrypted every person, so it is off
+    * unless a deployment that still holds such values turns it on.
+    */
+   @Inject(optional = true)
+   @Named("iris.aes.cbc.fallback")
+   private boolean cbcFallback = false;
+
    private final SecureRandom random = new SecureRandom();
 
    public AES() {
@@ -65,6 +74,11 @@ public class AES {
    public AES(String secret, String unsafeIV) {
       this.secret = secret;
       this.unsafeIV = unsafeIV;
+   }
+
+   public AES(String secret, String unsafeIV, boolean cbcFallback) {
+      this(secret, unsafeIV);
+      this.cbcFallback = cbcFallback;
    }
 
    /**
@@ -148,11 +162,28 @@ public class AES {
     * @return
     */
    public String decrypt(String key, String value) {
+      return decrypt(key, value, cbcFallback);
+   }
+
+   /**
+    * Decrypts a value that may still be in the old AES-CBC format, whatever the setting says.
+    * Only for moving such values to AES-GCM.
+    */
+   public String decryptForMigration(String key, String value) {
+      return decrypt(key, value, true);
+   }
+
+   private String decrypt(String key, String value, boolean allowCbc) {
       try {
          return decryptSafe(key, value);
-      } catch (Exception e) {
-         return decryptUnsafe(key, value);
+      } catch (RuntimeException e) {
+         if (!allowCbc) {
+            throw e;
+         }
       }
+      String decrypted = decryptUnsafe(key, value);
+      logger.warn("Decrypted a value stored in the old AES-CBC format; run the modelmanager crypto migration to re-encrypt it");
+      return decrypted;
    }
 
    /**
