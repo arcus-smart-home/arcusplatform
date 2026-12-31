@@ -23,6 +23,7 @@ import com.google.inject.multibindings.MapBinder;
 import com.google.inject.name.Named;
 import com.iris.bootstrap.guice.AbstractIrisModule;
 import com.iris.core.platform.PlatformService;
+import com.iris.notification.audit.BestEffortNotificationAuditor;
 import com.iris.notification.dispatch.Dispatcher;
 import com.iris.notification.dispatch.NotificationDispatcher;
 import com.iris.notification.message.NotificationMessageRenderer;
@@ -49,7 +50,6 @@ import com.iris.notification.retry.RetryProcessor;
 import com.iris.notification.retry.ScheduledRetryProcessor;
 import com.iris.notification.upstream.IrisUpstreamNotificationResponder;
 import com.iris.notification.upstream.UpstreamNotificationResponder;
-import com.iris.platform.notification.audit.CassandraAuditor;
 import com.iris.platform.notification.audit.NotificationAuditor;
 
 public class NotificationModule extends AbstractIrisModule {
@@ -66,7 +66,7 @@ public class NotificationModule extends AbstractIrisModule {
     @Override
     protected void configure() {
         bind(Dispatcher.class).to(NotificationDispatcher.class);
-        bind(NotificationAuditor.class).to(CassandraAuditor.class);
+        bind(NotificationAuditor.class).to(BestEffortNotificationAuditor.class);
         bind(RetryManager.class).to(BackoffRetryManager.class);
         bind(RetryProcessor.class).to(ScheduledRetryProcessor.class);
         bind(NotificationMessageRenderer.class).to(TemplateMessageRenderer.class);
