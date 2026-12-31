@@ -26,6 +26,7 @@ import org.junit.Test;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.iris.capability.util.Addresses;
+import com.iris.common.subsystem.event.SubsystemLifecycleEvent;
 import com.iris.messages.MessageBody;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.AccountCapability;
@@ -137,8 +138,7 @@ public class TestDoorsNLocksSubsystem_Authorization extends DoorsNLocksSubsystem
       assertUnauthorized(lockAddr, personAddr);
    }
 
-   @Test
-   public void testRemovePersonClearsAuth() {
+   private void removeAuthorizedPerson() {
       addPerson(true);
       addLock(ImmutableMap.<String, String>of("1", Addresses.getId(personAddr)));
       start();
@@ -146,8 +146,105 @@ public class TestDoorsNLocksSubsystem_Authorization extends DoorsNLocksSubsystem
       assertPeople(personAddr);
       assertAuthorized(lockAddr, personAddr);
       removeModel(personAddr);
-      assertNoAuthorization(lockAddr, personAddr);
+      assertNoPeople();
+   }
+
+   private void lockSends(MessageBody body) {
+      subsystem.onEvent(event(body, Address.fromString(lockAddr), null), context);
+   }
+
+   private void lockConfirmsDeauthorized() {
+      lockSends(DoorLockCapability.PersonDeauthorizedEvent.builder().withPersonId(Addresses.getId(personAddr)).build());
+   }
+
+   private void deauthorizeTimesOut() {
+      subsystem.onEvent(timeout(lockAddr + "." + personAddr), context);
+   }
+
+   private void restart() {
+      subsystem.onEvent(SubsystemLifecycleEvent.started(context.model().getAddress()), context);
+   }
+
+   @Test
+   public void testRemovePersonStaysPendingUntilLockConfirms() {
+      removeAuthorizedPerson();
+      assertPending(lockAddr, personAddr);
       assertDeauthorizeSent();
+
+      lockConfirmsDeauthorized();
+      assertNoAuthorization(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testRemovePersonFlaggedWhenLockDoesNotAnswer() {
+      removeAuthorizedPerson();
+
+      deauthorizeTimesOut();
+      assertError(lockAddr, personAddr);
+
+      // a late confirmation still clears it
+      lockConfirmsDeauthorized();
+      assertNoAuthorization(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testRemovePersonFlaggedWhenLockReportsFailure() {
+      removeAuthorizedPerson();
+
+      lockSends(DoorLockCapability.PinOperationFailedEvent.builder()
+            .withPersonId(Addresses.getId(personAddr))
+            .withSlot("1")
+            .withMessage("slot reserved")
+            .build());
+      assertError(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testUnconfirmedRemovalStaysFlaggedAcrossRestart() {
+      removeAuthorizedPerson();
+      deauthorizeTimesOut();
+
+      restart();
+      assertError(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testRemovalWaitingAtRestartIsFlagged() {
+      removeAuthorizedPerson();
+      assertPending(lockAddr, personAddr);
+
+      restart();
+      assertError(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testAllPinsClearedDropsUnconfirmedRemoval() {
+      removeAuthorizedPerson();
+      deauthorizeTimesOut();
+
+      lockSends(DoorLockCapability.AllPinsClearedEvent.instance());
+      assertNoAuthorization(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testAuthorizeRemovedPersonRefused() {
+      removeAuthorizedPerson();
+      deauthorizeTimesOut();
+
+      subsystem.onEvent(authorizePeople(lockAddr, op(personAddr, LockAuthorizationOperation.OPERATION_AUTHORIZE)), context);
+      assertErrorResponse(DoorsNLocksSubsystem.ERROR_PERSON_REMOVED);
+      assertError(lockAddr, personAddr);
+   }
+
+   @Test
+   public void testPersonBackKeepsUnconfirmedEntry() {
+      removeAuthorizedPerson();
+      deauthorizeTimesOut();
+
+      addPerson(true);
+      assertPeople(personAddr);
+      assertEquals(1, context.model().getAuthorizationByLock().get(lockAddr).size());
+      assertError(lockAddr, personAddr);
    }
 
    @Test
@@ -342,6 +439,12 @@ public class TestDoorsNLocksSubsystem_Authorization extends DoorsNLocksSubsystem
    private void assertPending(String lockAddr, String personAddr) {
       LockAuthorizationState auth = getAuthorization(lockAddr, personAddr);
       assertEquals(LockAuthorizationState.STATE_PENDING, auth.getState());
+   }
+
+   private void assertError(String lockAddr, String personAddr) {
+      LockAuthorizationState auth = getAuthorization(lockAddr, personAddr);
+      assertNotNull(auth);
+      assertEquals(LockAuthorizationState.STATE_ERROR, auth.getState());
    }
 
    private void assertUnauthorized(String lockAddr, String personAddr) {

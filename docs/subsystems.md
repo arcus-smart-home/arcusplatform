@@ -449,6 +449,8 @@ Behavior monitoring for elder care scenarios. Detects activity anomalies and gen
 
 **Key Feature:** Person authorization management — queues lock authorization operations to prevent overloading devices.
 
+**Removed people's codes:** when a person with a code on a lock is removed from the place, their entry in `authorizationByLock` stays `PENDING` until the lock confirms the code is gone (`doorlock:PersonDeauthorized`). If the lock reports a failure or does not answer within the operation timeout, the entry goes to `ERROR`, with a WARN and the `subsystem.doorsnlocks.pinremoval.unconfirmed` metric. An entry still waiting when the subsystem restarts is also set to `ERROR`. A later confirmation or `SynchAuthorization` clears it.
+
 ---
 
 ### Presence

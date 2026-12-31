@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.jdt.annotation.Nullable;
 
+import com.codahale.metrics.Counter;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
@@ -82,6 +83,7 @@ import com.iris.messages.model.subs.DoorsNLocksSubsystemModel;
 import com.iris.messages.type.DoorChimeConfig;
 import com.iris.messages.type.LockAuthorizationOperation;
 import com.iris.messages.type.LockAuthorizationState;
+import com.iris.metrics.IrisMetrics;
 
 @Singleton
 @Subsystem(DoorsNLocksSubsystemModel.class)
@@ -94,6 +96,9 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
    public static final String ERROR_MAX_PIN_EXCEEDED = "error.max_pins";
    public static final String ERROR_MAX_PIN_EXCEEDED_MSG = "Attempt to authorize more people that the lock supports";
    private static final String SLOT_STATE_UNKNOWN = "slot state not available";
+   public static final String ERROR_PERSON_REMOVED = "doorsnlocks.person.removed";
+
+   private static final Counter REMOVAL_UNCONFIRMED = IrisMetrics.metrics("subsystem.doorsnlocks").counter("pinremoval.unconfirmed");
 
    private static final AddressesAttributeBinder<DoorsNLocksSubsystemModel> petdoorsBinder =
          new AddressesAttributeBinder<DoorsNLocksSubsystemModel>(DoorsNLocksPredicates.IS_PETDOOR, DoorsNLocksSubsystemCapability.ATTR_PETDOORDEVICES);
@@ -444,7 +449,11 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
       if(op == null || LockAuthorizationOperation.OPERATION_DEAUTHORIZE.equals(op)) {
          adapter.removeOp(personId, m);
-         if(auth != null) {
+         if(auth != null && !adapter.getAllPeople().contains(addr)) {
+            // a removed person's entry was only kept until the lock confirmed their code is gone
+            state.remove(auth);
+         }
+         else if(auth != null) {
         	 auth.setState(LockAuthorizationState.STATE_UNAUTHORIZED);
          }
          adapter.updateLockAuthorizations(m, state);
@@ -494,7 +503,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          auth.setState(LockAuthorizationState.STATE_UNAUTHORIZED);
          break;
       case LockAuthorizationOperation.OPERATION_DEAUTHORIZE:
-         auth.setState(LockAuthorizationState.STATE_AUTHORIZED);
+         auth.setState(unconfirmedDeauthorizeState(adapter, m, addr, "the lock reported a failure"));
          break;
       }
       adapter.updateLockAuthorizations(m, state);
@@ -511,6 +520,9 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       }
 
       Set<LockAuthorizationState> states = adapter.getLockAuthorizations(m);
+      // every code is off the lock, so nothing of a removed person is left to track
+      Set<String> people = adapter.getAllPeople();
+      states.removeIf((state) -> !people.contains(state.getPerson()));
       List<LockAuthorizationOperation> operations = new LinkedList<>();
       for(LockAuthorizationState state : states) {
          if(state.getState().equals(LockAuthorizationState.STATE_AUTHORIZED)) {
@@ -579,7 +591,7 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
          personState.setState(LockAuthorizationState.STATE_UNAUTHORIZED);
          break;
       case LockAuthorizationOperation.OPERATION_DEAUTHORIZE:
-         personState.setState(LockAuthorizationState.STATE_AUTHORIZED);
+         personState.setState(unconfirmedDeauthorizeState(adapter, m, person, "the lock did not answer in time"));
          break;
       }
       adapter.updateLockAuthorizations(m, state);
@@ -608,6 +620,14 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
          if(countAuthorizationRequests(operations) > DoorLockModel.getNumPinsSupported(lock)) {
             return Errors.fromCode(ERROR_MAX_PIN_EXCEEDED, ERROR_MAX_PIN_EXCEEDED_MSG);
+         }
+
+         Set<String> people = adapter.getAllPeople();
+         for(LockAuthorizationOperation op : operations) {
+            // their entry is only there because their old code is not confirmed gone
+            if(LockAuthorizationOperation.OPERATION_AUTHORIZE.equals(op.getOperation()) && !people.contains(op.getPerson())) {
+               return Errors.fromCode(ERROR_PERSON_REMOVED, op.getPerson() + " no longer has access to this place");
+            }
          }
 
          Set<LockAuthorizationState> lockState = adapter.getLockAuthorizations(lock);
@@ -770,6 +790,21 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       return pending;
    }
 
+   /**
+    * Where an entry goes when the lock did not confirm a deauthorization.  For a person still at
+    * the place it goes back to authorized, as before.  A removed person's code may still open the
+    * door, so their entry is flagged instead and stays until the lock confirms or its codes are
+    * cleared with SynchAuthorization.
+    */
+   private String unconfirmedDeauthorizeState(DoorsNLocksContextAdapter adapter, Model lock, String person, String why) {
+      if(adapter.getAllPeople().contains(person)) {
+         return LockAuthorizationState.STATE_AUTHORIZED;
+      }
+      REMOVAL_UNCONFIRMED.inc();
+      adapter.logger().warn("the door code of removed person {} may still be on lock {}: {}", person, lock.getAddress(), why);
+      return LockAuthorizationState.STATE_ERROR;
+   }
+
    private Map<String,LockAuthorizationState> stateByPeople(Set<LockAuthorizationState> lockState) {
       Map<String,LockAuthorizationState> byPeople = new HashMap<>(lockState.size());
       for(LockAuthorizationState state : lockState) {
@@ -842,6 +877,10 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
    private void syncPeople(DoorsNLocksContextAdapter adapter) {
       adapter.logger().debug("syncing people with model");
+      Map<Address,Set<LockAuthorizationState>> previous = new HashMap<>();
+      for(Model m : adapter.getLocks()) {
+         previous.put(m.getAddress(), adapter.getLockAuthorizations(m));
+      }
       adapter.clearPeople();
       for(Model m : adapter.getPeople()) {
          adapter.addPerson(m);
@@ -849,13 +888,28 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
 
       adapter.logger().debug("syncing lock state with model");
       for(Model m : adapter.getLocks()) {
-         adapter.updateLockAuthorizations(m, syncAuthForLock(m, adapter));
+         adapter.updateLockAuthorizations(m, syncAuthForLock(m, adapter, previous.get(m.getAddress())));
       }
    }
 
-   private Set<LockAuthorizationState> syncAuthForLock(Model m, DoorsNLocksContextAdapter adapter) {
+   private Set<LockAuthorizationState> syncAuthForLock(Model m, DoorsNLocksContextAdapter adapter, Set<LockAuthorizationState> previous) {
       Set<String> people = adapter.getAllPeople();
       Set<LockAuthorizationState> newStates = new HashSet<>();
+
+      // A removed person's code that the lock never confirmed gone stays flagged across a restart.
+      // The wait for an answer does not survive one, so a removal still waiting is flagged too.
+      for(LockAuthorizationState old : previous) {
+         boolean waiting = LockAuthorizationState.STATE_PENDING.equals(old.getState());
+         if(people.contains(old.getPerson()) || !(waiting || LockAuthorizationState.STATE_ERROR.equals(old.getState()))) {
+            continue;
+         }
+         if(waiting) {
+            REMOVAL_UNCONFIRMED.inc();
+         }
+         adapter.logger().warn("the door code of removed person {} may still be on lock {}: never confirmed removed", old.getPerson(), m.getAddress());
+         old.setState(LockAuthorizationState.STATE_ERROR);
+         newStates.add(old);
+      }
       Map<String,String> slots = DoorLockModel.getSlots(m);
 
       if(slots != null) {
@@ -916,6 +970,10 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       if(adapter.addPerson(m)) {
          for(Model lock : adapter.getLocks()) {
             Set<LockAuthorizationState> authorization = adapter.getLockAuthorizations(lock);
+            if(findAuthorizationFor(m.getAddress().getRepresentation(), authorization) != null) {
+               // back at the place while their old code is not confirmed gone: that entry stays
+               continue;
+            }
             LockAuthorizationState auth = new LockAuthorizationState();
             auth.setPerson(m.getAddress().getRepresentation());
             auth.setState(LockAuthorizationState.STATE_UNAUTHORIZED);
@@ -940,12 +998,21 @@ public class DoorsNLocksSubsystem extends BaseSubsystem<DoorsNLocksSubsystemMode
       for(Model lock : adapter.getLocks()) {
          Set<LockAuthorizationState> auths = adapter.getLockAuthorizations(lock);
          LockAuthorizationState auth = findAuthorizationFor(address, auths);
-         if(auth != null) {
+         if(auth == null) {
+            continue;
+         }
+         String personId = parseId(address);
+         boolean unconfirmed = LockAuthorizationState.STATE_ERROR.equals(auth.getState()) ||
+               (LockAuthorizationState.STATE_PENDING.equals(auth.getState()) && LockAuthorizationOperation.OPERATION_DEAUTHORIZE.equals(adapter.getOp(personId, lock)));
+         if(auth.getState().equals(LockAuthorizationState.STATE_AUTHORIZED)) {
+            // the entry stays, pending, until the lock confirms the code is gone
+            auth.setState(LockAuthorizationState.STATE_PENDING);
+            adapter.updateLockAuthorizations(lock, auths);
+            adapter.deauthorize(personId, lock, true);
+         }
+         else if(!unconfirmed) {
             auths.remove(auth);
             adapter.updateLockAuthorizations(lock, auths);
-            if(auth.getState().equals(LockAuthorizationState.STATE_AUTHORIZED)) {
-               adapter.deauthorize(parseId(address), lock);
-            }
          }
       }
    }
