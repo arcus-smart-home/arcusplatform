@@ -58,7 +58,10 @@ public class ZBNode {
    private boolean online;
    private int offlineTimeout;
    private int strikes;
-   private long lastCall;
+   // When it was last heard from, on a monotonic clock, so a step of the
+   // hub's clock, as when NTP sets it, neither counts as silence nor skews
+   // the last contact reported to the platform (getLastCall)
+   private volatile long lastHeard;
 
    private final ProtocolDeviceId deviceId;
 
@@ -87,7 +90,8 @@ public class ZBNode {
       this.vendor = vendor;
       this.model = model;
       this.strikes = 0;
-      this.lastCall = 0;
+      // Just paired or loaded: its silence is timed from now, as ZWNode's is
+      this.lastHeard = monotonicMillis();
       this.deviceId = computeDeviceId(ieeeAddr);
    }
 
@@ -210,13 +214,26 @@ public class ZBNode {
       return online;
    }
 
+   /**
+    * Sets whether the device is online and, when that changes, tells the
+    * listeners. If telling them fails, it's left as it was, so the next try
+    * tells them again.
+    */
    public void setOnline(boolean online) {
       if (this.online != online) {
          this.online = online;
-         if (online) {
-            ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOnlineEvent(ieeeAddr));
-         } else {
-            ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOfflineEvent(ieeeAddr));
+         boolean told = false;
+         try {
+            if (online) {
+               ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOnlineEvent(ieeeAddr));
+            } else {
+               ZBEventDispatcher.INSTANCE.dispatch(new ZBNodeGoneOfflineEvent(ieeeAddr));
+            }
+            told = true;
+         } finally {
+            if (!told) {
+               this.online = !online;
+            }
          }
       }
    }
@@ -237,13 +254,37 @@ public class ZBNode {
       this.strikes = strikes;
    }
 
+   /**
+    * @return when the device was last heard from, on the wall clock as it
+    *    reads now. It's worked out from getLastHeard() when asked, so a step
+    *    of the clock since then, as when NTP first sets it after a boot,
+    *    doesn't leave it in the old time.
+    */
    public long getLastCall() {
-      return lastCall;
+      return System.currentTimeMillis() - (monotonicMillis() - lastHeard);
    }
 
-   public void setLastCall(long lastCall) {
-      this.lastCall = lastCall;
+   /**
+    * @return when the device was last heard from, in monotonicMillis()
+    */
+   public long getLastHeard() {
+      return lastHeard;
+   }
+
+   /**
+    * Sets when the device was last heard from, in monotonicMillis(), and
+    * clears its strikes.
+    */
+   public void setLastHeard(long lastHeard) {
+      this.lastHeard = lastHeard;
       this.strikes = 0;
+   }
+
+   /**
+    * Milliseconds on a clock that a change of the hub's time doesn't move.
+    */
+   public static long monotonicMillis() {
+      return System.nanoTime() / 1_000_000L;
    }
 
    public ProtocolDeviceId getDeviceId() {
