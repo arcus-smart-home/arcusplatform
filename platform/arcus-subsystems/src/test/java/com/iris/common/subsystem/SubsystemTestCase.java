@@ -381,6 +381,25 @@ public class SubsystemTestCase<M extends SubsystemModel> extends Assert {
 			}
 		};
    }
+
+   /** Forgets every scheduled wake-up, as a restart of the service does. */
+   protected void forgetScheduledWakeUps() {
+      timeouts.clear();
+   }
+
+   /** Takes the earliest scheduled wake-up that is due by the given time, or null if there is none. */
+   protected Date takeWakeUp(long notAfter) {
+      Date earliest = null;
+      for(Date time : timeouts) {
+         if(time.getTime() <= notAfter && (earliest == null || time.before(earliest))) {
+            earliest = time;
+         }
+      }
+      if(earliest != null) {
+         timeouts.remove(earliest);
+      }
+      return earliest;
+   }
    
    protected M createSubsystemModel() {
    	Map<String, Object> attributes =
