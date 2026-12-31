@@ -122,6 +122,9 @@ public class PairingSubsystemTestCase extends SubsystemTestCase<PairingSubsystem
    protected Model stageFactoryResetZWave() throws Exception {
       Model hub = addModel(ModelFixtures.buildHubAttributes().put(HubCapability.ATTR_STATE, HubCapability.STATE_UNPAIRING).create());
       stageFactoryReset(PairingSubsystemCapability.PAIRINGMODE_HUB_UNPAIRING);
+      // the reset's own window, as the hub unpairs for the subsystem's START_UNPAIRING
+      PairingUtils.setHubUnpairingOwned(context);
+      commit();
       return hub;
    }
 

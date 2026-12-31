@@ -25,6 +25,8 @@ import com.iris.common.subsystem.SubsystemContext;
 import com.iris.messages.MessageBody;
 import com.iris.messages.PlatformMessage;
 import com.iris.messages.model.subs.PairingSubsystemModel;
+import com.iris.platform.subsystem.pairing.HubPairingInfo;
+import com.iris.platform.subsystem.pairing.PairingUtils;
 import com.iris.platform.subsystem.state.StateMachine;
 import com.iris.prodcat.ProductCatalogEntry;
 
@@ -98,30 +100,64 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	}
 
 	/**
-	 * Invoked when the hub enters pairing mode *via* request from the PairingSubsystem.
+	 * Invoked when the hub enters pairing mode *via* request from the PairingSubsystem, with the
+	 * version of the pending change that request set.
 	 * This will not be used for generic pairing / unpairing changes from legacy systems.
 	 */
-	public void onHubPairing() {
-		transition(current().onHubPairing(context()));
+	public void onHubPairing(long version) {
+		transition(current().onHubPairing(context(), version));
 	}
 	
 	/**
-	 * Invoked when the hub enters unpairing mode *via* request from the PairingSubsystem.
+	 * Invoked when the hub enters unpairing mode *via* request from the PairingSubsystem, with the
+	 * version of the pending change that request set.
 	 * This will not be used for generic pairing / unpairing changes from legacy systems.
 	 */
-	public void onHubUnpairing() {
-		transition(current().onHubUnpairing(context()));
+	public void onHubUnpairing(long version) {
+		transition(current().onHubUnpairing(context(), version));
 	}
 	
+	/**
+	 * Invoked when the hub leaves pairing or unpairing mode, reported as a change to NORMAL from one of them.
+	 */
 	public void onHubPairingIdle() {
 		transition(current().onHubPairingIdle(context()));
 	}
+
+	/**
+	 * Invoked when the hub comes back online, a change of hub:state from DOWN. A hub reports its mode when
+	 * it connects, but one HubRegistry marks NORMAL from a heartbeat may be in a mode it hasn't reported,
+	 * which PairingUtils.isHubModeUnknown says.
+	 */
+	public void onHubReconnected() {
+		transition(current().onHubReconnected(context()));
+	}
+
+	/**
+	 * Invoked when the change asked of the hub expires without an answer, which is then treated as a failure.
+	 */
+	public void onHubRequestExpired() {
+		Optional<HubPairingInfo> expired = PairingUtils.clearExpiredPendingPairingState(context());
+		if(expired.isPresent()) {
+			onHubPairingFailed(expired.get(), "The hub did not answer");
+		}
+	}
+
+	/**
+	 * Invoked when a device stops waiting for an S2 PIN: the PIN worked or failed, or the wait was cancelled
+	 * or timed out.
+	 */
+	public void onS2PinEnded() {
+		transition(current().onS2PinEnded(context()));
+	}
 	
 	/**
-	 * Invoked when there is an error putting the hub into pairing or unpairing mode.
+	 * Invoked when there is an error putting the hub into pairing or unpairing mode, with the pending
+	 * change the request had set, already cleared.
 	 */
-	public void onHubPairingFailed(String error) {
-		transition(current().onHubPairingFailed(context(), error));
+	public void onHubPairingFailed(HubPairingInfo request, String error) {
+		PairingUtils.onHubRequestFailed(context(), request);
+		transition(current().onHubPairingFailed(context(), request, error));
 	}
 	
 	public void onCloudPairingSucceeded() {

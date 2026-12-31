@@ -69,6 +69,7 @@ public class HubPlatformBusListener implements PlatformBusListener {
             return;
          }
 
+         msg = HubPairingDurations.clamp(msg);
          byte[] payload = platformSerializer.serialize(msg);
          byte[] message = hubSerializer.serialize(HubMessage.createPlatform(payload));
          session.sendMessage(message);
