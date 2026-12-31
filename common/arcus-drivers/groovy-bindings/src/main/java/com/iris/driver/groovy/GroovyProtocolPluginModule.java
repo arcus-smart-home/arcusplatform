@@ -18,7 +18,6 @@ package com.iris.driver.groovy;
 import com.google.inject.multibindings.Multibinder;
 import com.iris.bootstrap.guice.AbstractIrisModule;
 import com.iris.driver.groovy.control.ControlProtocolPlugin;
-import com.iris.driver.groovy.ipcd.IpcdProtocolPlugin;
 import com.iris.driver.groovy.mock.MockProtocolPlugin;
 import com.iris.driver.groovy.plugin.GroovyDriverPlugin;
 import com.iris.driver.groovy.reflex.ReflexPlugin;
@@ -31,7 +30,6 @@ public class GroovyProtocolPluginModule extends AbstractIrisModule {
       Multibinder<GroovyDriverPlugin> plugins = bindSetOf(GroovyDriverPlugin.class);
       plugins.addBinding().to(ZWaveProtocolPlugin.class);
       plugins.addBinding().to(ZigbeeProtocolPlugin.class);
-      plugins.addBinding().to(IpcdProtocolPlugin.class);
       plugins.addBinding().to(ControlProtocolPlugin.class);
       plugins.addBinding().to(MockProtocolPlugin.class);
       plugins.addBinding().to(ReflexPlugin.class);

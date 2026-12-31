@@ -34,7 +34,6 @@ import com.iris.messages.address.AddressMatchers;
 import com.iris.messages.address.ProtocolDeviceId;
 import com.iris.platform.partition.PartitionConfig;
 import com.iris.platform.partition.simple.SimplePartitioner;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.bootstrap.config.PropertiesConfigurationProvider;
 
@@ -88,13 +87,9 @@ public class TestKafkaProtocolMessageBusTopics {
       assertEquals("protocol_tohub", protocolBus.getTopic(AddressMatchers.hubNamespace(MessageConstants.DRIVER)));
    }
 
-   @Test
-   public void testPlatformProtocolAddress() {
-      Address device = Address.protocolAddress(IpcdProtocol.NAMESPACE, "deviceId");
-
-      assertEquals("protocol_ipcdtodevice", protocolBus.getTopic(device));
-
-      assertEquals("protocol_ipcdtodevice", protocolBus.getTopic(AddressMatchers.platformProtocolMatcher(IpcdProtocol.NAMESPACE)));
+   @Test(expected = IllegalArgumentException.class)
+   public void testPlatformProtocolAddressHasNoDefaultTopic() {
+      protocolBus.getTopic(Address.protocolAddress(ZWaveProtocol.NAMESPACE, "deviceId"));
    }
 
    @Test

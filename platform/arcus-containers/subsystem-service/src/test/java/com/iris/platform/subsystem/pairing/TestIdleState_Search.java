@@ -16,7 +16,6 @@
 package com.iris.platform.subsystem.pairing;
 
 import java.util.HashMap;
-import java.util.Map;
 import java.util.Optional;
 
 import com.iris.messages.capability.BridgeCapability;
@@ -27,12 +26,10 @@ import org.junit.Test;
 import com.google.common.collect.ImmutableMap;
 import com.iris.messages.ErrorEvent;
 import com.iris.messages.MessageBody;
-import com.iris.messages.address.Address;
 import com.iris.messages.capability.PairingSubsystemCapability;
 import com.iris.messages.capability.PairingSubsystemCapability.SearchResponse;
 import com.iris.messages.model.Model;
 import com.iris.messages.model.test.ModelFixtures;
-import com.iris.messages.service.BridgeService.RegisterDeviceRequest;
 import com.iris.platform.subsystem.pairing.state.PairingSubsystemTestCase;
 import com.iris.prodcat.ProductCatalogEntry;
 
@@ -117,37 +114,6 @@ public class TestIdleState_Search extends PairingSubsystemTestCase {
 		assertEquals(SearchResponse.MODE_OAUTH, SearchResponse.getMode(response));
 
 		assertContainsRequestMessageWithAttrs(BridgeCapability.StartPairingRequest.NAME, new HashMap<>());
-	}
-
-	@Test
-	public void testSearchIpcd() {
-		expectLoadProductAndReturn(productIpcd()).anyTimes();
-
-		replay();
-		
-		Map<String, String> form = ProductFixtures.ipcdForm();
-		MessageBody response = search(productAddress, form).get();
-		assertEquals(SearchResponse.NAME, response.getMessageType());
-		assertEquals(SearchResponse.MODE_CLOUD, SearchResponse.getMode(response));
-		
-		SendAndExpect pairingRequest = popRequest();
-		assertEquals(Address.fromString("BRDG::IPCD"), pairingRequest.getRequestAddress());
-		assertEquals(RegisterDeviceRequest.NAME, pairingRequest.getMessage().getMessageType());
-		assertEquals(form, pairingRequest.getMessage().getAttributes().get(RegisterDeviceRequest.ATTR_ATTRS));
-		
-		assertSearchingCloudNotFound(productAddress);
-	}
-
-	@Test
-	public void testSearchIpcdMissingFormParams() {
-		expectLoadProductAndReturn(productIpcd());
-		replay();
-		
-		MessageBody response = search(productAddress, ImmutableMap.of()).get();
-		assertEquals(ErrorEvent.MESSAGE_TYPE, response.getMessageType());
-		assertEquals(PairingSubsystemCapability.SearchResponse.CODE_REQUEST_PARAM_INVALID, ((ErrorEvent) response).getCode());
-		
-		assertIdle();
 	}
 
 	@Test

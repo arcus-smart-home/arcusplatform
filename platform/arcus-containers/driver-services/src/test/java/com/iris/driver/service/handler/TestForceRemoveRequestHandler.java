@@ -37,6 +37,7 @@ import com.iris.messages.capability.DeviceCapability.ForceRemoveResponse;
 import com.iris.messages.errors.NotFoundException;
 import com.iris.messages.model.Device;
 import com.iris.messages.model.Fixtures;
+import com.iris.protocol.RetiredProtocol;
 import com.iris.protocol.mock.MockProtocol;
 
 public class TestForceRemoveRequestHandler extends RemoveRequestHandlerTestCase {
@@ -58,6 +59,11 @@ public class TestForceRemoveRequestHandler extends RemoveRequestHandlerTestCase 
       device.setProtocolAddress(Address.protocolAddress(MockProtocol.NAMESPACE, ProtocolDeviceId.hashDeviceId("test")).getRepresentation());
    }
    
+   private void useRetiredProtocol() {
+      device.setProtocol(RetiredProtocol.IPCD.getNamespace());
+      device.setProtocolAddress(Address.protocolAddress(RetiredProtocol.IPCD.getNamespace(), ProtocolDeviceId.hashDeviceId("test")).getRepresentation());
+   }
+
    public PlatformMessage createRemoveRequest() {
       return
             PlatformMessage
@@ -121,6 +127,48 @@ public class TestForceRemoveRequestHandler extends RemoveRequestHandlerTestCase 
       
       assertNull(platformBus.poll());
       
+      verify();
+   }
+
+   /**
+    * A leftover device of a retired protocol, such as IPCD, has nothing to answer the remove, so
+    * it's deleted straight away instead of being tombstoned to wait for an answer.
+    */
+   @Test
+   public void testForceRemoveRetiredProtocolDevice() throws Exception {
+      useRetiredProtocol();
+      device.setState(Device.STATE_ACTIVE_SUPPORTED);
+      EasyMock.expect(deviceDao.findById(device.getId())).andReturn(device);
+      EasyMock.expect(service.delete(device)).andReturn(true);
+      replay();
+
+      MessageBody response = handler.handleMessage(createRemoveRequest());
+      assertEquals(ForceRemoveResponse.instance(), response);
+
+      // NOTE device service is responsible for sending out the deleted event
+
+      assertNull(platformBus.poll());
+
+      verify();
+   }
+
+   /**
+    * A retired protocol device tombstoned before the upgrade sends a ForceRemove each time it's
+    * loaded. That deletes it, rather than tombstoning it again.
+    */
+   @Test
+   public void testForceRemoveTombstonedRetiredProtocolDevice() throws Exception {
+      useRetiredProtocol();
+      device.setState(Device.STATE_TOMBSTONED);
+      EasyMock.expect(deviceDao.findById(device.getId())).andReturn(device);
+      EasyMock.expect(service.delete(device)).andReturn(true);
+      replay();
+
+      MessageBody response = handler.handleMessage(createRemoveRequest());
+      assertEquals(ForceRemoveResponse.instance(), response);
+
+      assertNull(platformBus.poll());
+
       verify();
    }
 

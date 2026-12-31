@@ -34,8 +34,6 @@ public enum PairingProtocol {
 	ZIGB(Flags.HUB, Flags.MESH),
 	/** Anything unrecognized that requires the hub to pair (not the hub itself) */
 	HUB(Flags.HUB),
-	/** Direct ip connected devices, not cloud-to-cloud, does include AOSmith */
-	IPCD(Flags.IPCD),
 	/** Generic cloud-to-cloud connections */
 	CLOUD(Flags.OAUTH),
 	/** Alexa integration */
@@ -63,15 +61,6 @@ public enum PairingProtocol {
 			return PairingProtocol.ZIGB;
 		case "cloud-to-cloud":
 			return CLOUD;
-		case "ip":
-			if(hubRequired) {
-				return PairingProtocol.HUB;
-			}
-			else {
-				return PairingProtocol.IPCD;
-			}
-		case "ipcd":
-			return PairingProtocol.IPCD;
 		case "proprietary":
 			if("amazon".equals(entry.getManufacturer())) {
 				return PairingProtocol.ALXA;
@@ -102,7 +91,6 @@ public enum PairingProtocol {
 	}
 	
 	public boolean isHub() { return flags.contains(Flags.HUB); }
-	public boolean isIpcd() { return flags.contains(Flags.IPCD); }
 	public boolean isOAuth() { return flags.contains(Flags.OAUTH); }
 	public boolean isAssistant() { return flags.contains(Flags.ASST); }
 	public boolean isWirelessMesh() { return flags.contains(Flags.MESH); }
@@ -116,8 +104,6 @@ public enum PairingProtocol {
 		HUB,
 		/** Pairing over a wireless mesh network */
 		MESH,
-		/** IPCD based pairing */
-		IPCD,
 		/** External OAuth control (a device(s) to control) */
 		OAUTH,
 		/** Internal OAuth control (expose our interfaces to an assistant) */

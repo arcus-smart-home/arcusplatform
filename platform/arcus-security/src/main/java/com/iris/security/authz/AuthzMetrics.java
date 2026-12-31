@@ -28,6 +28,7 @@ public class AuthzMetrics {
    private final Counter unauthorizedSupportRequest;
    private final Counter unauthorizedDisabled;
    private final Counter unauthorizedClientDestination;
+   private final Counter unauthorizedBridgeDestination;
    private final Counter unauthorizedFirmwareUpdate;
 
    public AuthzMetrics() {
@@ -43,6 +44,7 @@ public class AuthzMetrics {
       unauthorizedSupportRequest = metrics.counter("unauthorized.supportrequest");
       unauthorizedDisabled = metrics.counter("unauthorized.disabled");
       unauthorizedClientDestination = metrics.counter("unauthorized.clientdestination");
+      unauthorizedBridgeDestination = metrics.counter("unauthorized.bridgedestination");
       unauthorizedFirmwareUpdate = metrics.counter("unauthorized.firmwareupdate");
    }
 
@@ -56,6 +58,10 @@ public class AuthzMetrics {
 
    public void onUnauthorizedClientDestination() {
       unauthorizedClientDestination.inc();
+   }
+
+   public void onUnauthorizedBridgeDestination() {
+      unauthorizedBridgeDestination.inc();
    }
 
    public void onAuthorized() {

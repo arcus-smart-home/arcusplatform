@@ -21,7 +21,6 @@ Arcus Platform does not contain a UI (beyond oculus, which is in Java). If you w
 - **arcusandroid** — Android app for Arcus Platform
 - **arcusios** — iOS app for Arcus Platform
 - **arcusweb** — donejs web UI for Arcus Platform
-- **arcusipcd** — IP Connected Device Protocol Implementation
 - **arcushubos** — Yocto Linux based HubOS Firmware
 
 ## Support

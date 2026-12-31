@@ -698,7 +698,6 @@ public class ProductCatalogEntry implements Comparable<ProductCatalogEntry> {
    	EXTERNAL_APP("external_app"),
 		WIFI("wifi"),
 		HUB("hub"),
-		IPCD("ipcd"),
 		OAUTH("oauth"),
 		BRIDGED_DEVICE("bridged_device");
 

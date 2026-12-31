@@ -31,7 +31,6 @@ import com.iris.core.dao.PersonDAO;
 import com.iris.core.dao.PersonPlaceAssocDAO;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.io.json.JSON;
 import com.iris.messages.MessageBody;
 import com.iris.messages.MessageConstants;
@@ -67,7 +66,6 @@ import com.iris.test.Modules;
 @Mocks({
    DeviceDAO.class,
    HubDAO.class,
-   IpcdDeviceDao.class,
    PersonDAO.class,
    PersonPlaceAssocDAO.class,
    DeviceService.class
@@ -79,7 +77,6 @@ public class DeviceServiceEventScopeTest extends IrisMockTestCase {
 
    @Inject private DeviceDAO deviceDao;
    @Inject private HubDAO hubDao;
-   @Inject private IpcdDeviceDao ipcdDeviceDao;
    @Inject private PersonDAO personDao;
    @Inject private PersonPlaceAssocDAO personPlaceAssocDao;
    @Inject private DeviceService service;
@@ -103,7 +100,7 @@ public class DeviceServiceEventScopeTest extends IrisMockTestCase {
    }
 
    private DeviceServiceHandler handler() {
-      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, ipcdDeviceDao, personDao, personPlaceAssocDao, service, null);
+      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, personDao, personPlaceAssocDao, service, null);
    }
 
    private MessageBody removed(String hubId) {
@@ -204,7 +201,7 @@ public class DeviceServiceEventScopeTest extends IrisMockTestCase {
 
    @Test
    public void testHubRemovedDeviceWithoutAHubIsDropped() throws Exception {
-      // no hub in the body would name a platform device, such as an IPCD device at any place
+      // no hub in the body would name a platform device, which could be at any place
       replay();
 
       handler().handleEvent(overTheBus(fromHub(removed(null), OTHER_HUB_ID, otherPlace)));
@@ -227,15 +224,15 @@ public class DeviceServiceEventScopeTest extends IrisMockTestCase {
 
    @Test
    public void testServiceRemovesADeviceWithoutAPlaceHeader() throws Exception {
-      // IpcdRegistry builds its remove from the IPCD device row, whose place can lag the device's
-      Device ipDevice = hubDevice.copy();
-      ipDevice.setHubId(null);
-      ipDevice.setProtocolAddress(Address.protocolAddress(hubDevice.getProtocol(), ProtocolDeviceId.fromRepresentation(hubDevice.getProtocolid())).getRepresentation());
-      EasyMock.expect(deviceDao.findByProtocolAddress(ipDevice.getProtocolAddress())).andReturn(ipDevice);
-      EasyMock.expect(service.delete(ipDevice.copy())).andReturn(true);
+      // a platform service may remove a device without stamping its place
+      Device platformDevice = hubDevice.copy();
+      platformDevice.setHubId(null);
+      platformDevice.setProtocolAddress(Address.protocolAddress(hubDevice.getProtocol(), ProtocolDeviceId.fromRepresentation(hubDevice.getProtocolid())).getRepresentation());
+      EasyMock.expect(deviceDao.findByProtocolAddress(platformDevice.getProtocolAddress())).andReturn(platformDevice);
+      EasyMock.expect(service.delete(platformDevice.copy())).andReturn(true);
       replay();
 
-      PlatformMessage message = PlatformMessage.buildMessage(removed(null), Address.platformService("ipcd"), Address.platformService(DeviceServiceHandler.NAME)).create();
+      PlatformMessage message = PlatformMessage.buildMessage(removed(null), Address.platformService("test"), Address.platformService(DeviceServiceHandler.NAME)).create();
       handler().handleEvent(overTheBus(message));
 
       verify();

@@ -54,7 +54,7 @@
          readwrite="r" 
          type="string" 
          optional="false" 
-         description="Protocol supported by the device; should initially be one of (zwave, zigbee, alljoyn, ipcd)"/>
+         description="Protocol supported by the device; should initially be one of (zwave, zigbee, alljoyn)"/>
       <c:attribute 
          name="subprotocol" 
          readwrite="r" 

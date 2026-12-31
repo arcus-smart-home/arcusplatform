@@ -7,10 +7,6 @@
 * Make sure you know how to quickly pair/reset your device, as you will need to pair the device in order to test device matching.
 * Use logging to see what messages the device is sending.
 
-# IPCD Specific Notes
-
-IPCD Drivers also need to be registered manually in addition to dropping the .driver file. This can be done in `IpcdDeviceTypeRegistry`.
-
 # Testing
 
 In order to test your changes, you will need to deploy the following services:
@@ -19,7 +15,6 @@ In order to test your changes, you will need to deploy the following services:
 * platform-services (serves the product catalog over the platform bus)
 * subsystem-service (in order to start the pairing process, otherwise you may see empty prompts in the UI)
 * driver-services (to actually pair/use the device)
-* ipcd-bridge (if you are writing an IPCD driver)
 
 If you experience any issues pairing, check subsystem-service and and driver-services. Once you have the device paired, you can generally just look at the driver-services log.
 

@@ -35,7 +35,6 @@ import com.iris.core.dao.PopulationDAO;
 import com.iris.core.driver.DeviceDriverStateHolder;
 import com.iris.core.messaging.memory.InMemoryMessageModule;
 import com.iris.core.messaging.memory.InMemoryPlatformMessageBus;
-import com.iris.core.protocol.ipcd.IpcdDeviceDao;
 import com.iris.device.attributes.AttributeMap;
 import com.iris.driver.service.DeviceService.CreateDeviceRequest;
 import com.iris.messages.MessageBody;
@@ -65,7 +64,7 @@ import com.iris.test.Modules;
  * place header are left alone. The DAOs are strict mocks: a refused add that saved, deleted or
  * updated anything fails the test.
  */
-@Mocks({ DeviceDAO.class, HubDAO.class, PersonDAO.class, PersonPlaceAssocDAO.class, PlaceDAO.class, PopulationDAO.class, IpcdDeviceDao.class })
+@Mocks({ DeviceDAO.class, HubDAO.class, PersonDAO.class, PersonPlaceAssocDAO.class, PlaceDAO.class, PopulationDAO.class })
 @Modules({ InMemoryMessageModule.class, TestDriverModule.class, AttributeMapTransformModule.class })
 public class DeviceServiceAddScopeTest extends IrisMockTestCase {
    @Inject DeviceService uut;
@@ -74,7 +73,6 @@ public class DeviceServiceAddScopeTest extends IrisMockTestCase {
    @Inject PlaceDAO placeDao;
    @Inject PersonDAO personDao;
    @Inject PersonPlaceAssocDAO personPlaceAssocDao;
-   @Inject IpcdDeviceDao ipcdDeviceDao;
    @Inject InMemoryPlatformMessageBus bus;
 
    private final String hubId = "LWW-1234";
@@ -341,7 +339,7 @@ public class DeviceServiceAddScopeTest extends IrisMockTestCase {
    // through DeviceServiceHandler, which checks the sender and passes the place header on
 
    private DeviceServiceHandler handler() {
-      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, ipcdDeviceDao, personDao, personPlaceAssocDao, uut, null);
+      return new DeviceServiceHandler(bus, new DriverServiceConfig(), deviceDao, hubDao, personDao, personPlaceAssocDao, uut, null);
    }
 
    private PlatformMessage add(String type, Address from, String protocol, String hub, UUID bodyPlace) {
@@ -396,9 +394,9 @@ public class DeviceServiceAddScopeTest extends IrisMockTestCase {
 
    @Test
    public void testHubCannotAddWithoutNamingItself() throws Exception {
-      // without a hub id the device would get a global address, an IP device's for example
+      // without a hub id the device would get a global address, a platform device's
       replay();
-      assertNotFound(handler().handleRequest(add(MessageConstants.MSG_ADD_DEVICE_REQUEST, Address.hubService(hubId, "hub"), "IPCD", null, requesterPlace)));
+      assertNotFound(handler().handleRequest(add(MessageConstants.MSG_ADD_DEVICE_REQUEST, Address.hubService(hubId, "hub"), protocolName, null, requesterPlace)));
       verify();
    }
 

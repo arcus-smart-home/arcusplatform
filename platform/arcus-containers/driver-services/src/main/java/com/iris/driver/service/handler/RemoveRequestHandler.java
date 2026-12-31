@@ -43,6 +43,7 @@ import com.iris.messages.model.serv.PairingDeviceModel;
 import com.iris.platform.pairing.PairingRemovalUtils;
 import com.iris.platform.pairing.ProductLoader;
 import com.iris.prodcat.ProductCatalogEntry;
+import com.iris.protocol.RetiredProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 
 public class RemoveRequestHandler extends AbstractRemoveRequestHandler {
@@ -84,7 +85,8 @@ public class RemoveRequestHandler extends AbstractRemoveRequestHandler {
       }
       
       Device device = loadDevice(message);
-      if(device.isLost()) {
+      // nothing can answer a remove for a lost device or one of a retired protocol, so delete it here
+      if(device.isLost() || RetiredProtocol.isRetired(device.getProtocol())) {
          service.delete(device);
          return
             RemoveResponse

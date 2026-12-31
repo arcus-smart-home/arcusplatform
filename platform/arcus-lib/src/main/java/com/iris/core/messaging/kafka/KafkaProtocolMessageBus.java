@@ -18,7 +18,6 @@
  */
 package com.iris.core.messaging.kafka;
 
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,21 +87,14 @@ public class KafkaProtocolMessageBus extends KafkaMessageBus<ProtocolMessage, Ka
          return getHubTopic(namespace);
       }
       else if(MessageConstants.PROTOCOL.equals(namespace)) {
-         return getProtocolTopic((String) group);
+         // only IPCD devices took protocol messages without a hub, on their own topic
+         throw new IllegalArgumentException("No topic for protocol [" + group + "] without a hub");
       }
       else {
          return getPlatformTopic(namespace);
       }
    }
          
-   private String getProtocolTopic(String protocolName) {
-      String topic = getConfig().getTopicProtocol(protocolName);
-      if(StringUtils.isEmpty(topic)) {
-         throw new IllegalArgumentException("Unrecognized protocol name [" + protocolName + "]");
-      }
-      return topic;
-   }
-   
    private String getPlatformTopic(String namespace) {
       switch(namespace) {
       case MessageConstants.BROADCAST: // TODO broadcast will be deprecated in the future

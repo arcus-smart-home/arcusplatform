@@ -123,16 +123,6 @@ public class PairingStateMachine extends StateMachine<PairingSubsystemModel, Pai
 	public void onHubPairingFailed(String error) {
 		transition(current().onHubPairingFailed(context(), error));
 	}
-	
-	public void onCloudPairingSucceeded() {
-		//Avoid putting pairing back to IDLE, I2-3807
-		//transition(current().onCloudPairingSucceeded(context()));
-		context().logger().debug("onCloudPairingSucceeded is called, current state [{}]", current().name());
-	}
-
-	public void onCloudPairingFailed(String errorCode, String error) {
-		transition(current().onCloudPairingFailed(context(), errorCode, error));
-	}
 
 }
 

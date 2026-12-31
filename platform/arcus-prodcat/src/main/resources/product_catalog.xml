@@ -82,100 +82,6 @@
     <category name="Voice Assistant"/>
   </categories>
   <products>
-    <product id="0c9a55" name="Generic Contact Sensor" shortname="Contact Sensor" screen="Contact" description="" manufacturer="Arcus" installManualUrl="" vendor="Arcus" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="" keywords="contact, door, window, sensor, security, alarmcontact, generic" ota="No" protofamily="IPCD" pairingMode="IPCD" hubrequired="false" added="2019-09-24T19:56:50-0600" lastchanged="2019-09-24T19:56:50-0600">
-        <categories>
-            <category name="Cameras &amp; Sensors"/>
-            <category name="Care"/>
-            <category name="Doors &amp; Locks"/>
-            <category name="Security"/>
-            <category name="Windows &amp; Blinds"/>
-        </categories>
-        <pair>
-            <step1 type="text" img="" text="Enter the Device ID" target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-                <input type="text" label="8-Character Code" name="IPCD:sn" minlen="8" maxlen="8" required="true"/>
-                <input type="hidden" name="IPCD:v1devicetype" value="GenericContactSensor"/>
-            </step1>
-        </pair>
-        <removal>
-          <step1 type="text" img="" text="Please wait for the device to be removed from the Arcus Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-        </removal>
-        <reset>
-            <step1 type="text" img="" text="TODO"/>
-        </reset>
-        <populations>
-            <population name="general"/>
-            <population name="qa"/>
-            <population name="beta"/>
-        </populations>
-    </product>
-    <product id="0c9a56" name="Generic Switch" shortname="Light Switch" screen="Switch" description="" manufacturer="Arcus" installManualUrl="" vendor="Arcus" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="" keywords="switch, energy, power, generic" ota="No" protofamily="IPCD" pairingMode="IPCD" hubrequired="false" added="2019-09-24T19:56:50-0600" lastchanged="2019-09-24T19:56:50-0600">
-      <categories>
-        <category name="Lights &amp; Switches"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Enter the Device ID" target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="text" label="8-Character Code" name="IPCD:sn" minlen="8" maxlen="8" required="true"/>
-          <input type="hidden" name="IPCD:v1devicetype" value="GenericSwitch"/>
-        </step1>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Please wait for the device to be removed from the Arcus Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="TODO"/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
-    <product id="0c9a54" name="Generic Dimmer" shortname="Dimmer" screen="Switch" description="" manufacturer="Arcus" installManualUrl="" vendor="Arcus" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="" keywords="dimmer, energy, power, generic" ota="No" protofamily="IPCD" pairingMode="IPCD" hubrequired="false" added="2019-10-23T21:54:50-0600" lastchanged="2019-10-23T21:54:50-0600">
-      <categories>
-        <category name="Lights &amp; Switches"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Enter the Device ID" target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="text" label="8-Character Code" name="IPCD:sn" minlen="8" maxlen="8" required="true"/>
-          <input type="hidden" name="IPCD:v1devicetype" value="GenericDimmer"/>
-        </step1>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Please wait for the device to be removed from the Arcus Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="TODO"/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
-    <product id="0c9a53" name="Generic Presence Sensor" shortname="Presence Sensor" screen="Keyfob" description="" manufacturer="Arcus" installManualUrl="" vendor="Arcus" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="" keywords="presence, generic" ota="No" protofamily="IPCD" pairingMode="IPCD" hubrequired="false" added="2019-10-23T21:54:50-0600" lastchanged="2019-10-23T21:54:50-0600">
-      <categories>
-        <category name="Care"/>
-        <category name="Security"/>
-        <category name="Home &amp; Family"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Enter the Device ID" target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="text" label="8-Character Code" name="IPCD:sn" minlen="8" maxlen="8" required="true"/>
-          <input type="hidden" name="IPCD:v1devicetype" value="GenericPresenceSensor"/>
-        </step1>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Please wait for the device to be removed from the Arcus Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="TODO"/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
     <product id="0c9a66" name="Plug-In Switch (12719 Z-Wave)" shortname="Plug-In Switch" screen="Switch" description="" manufacturer="Jasco" installManualUrl="https://byjasco.com/sites/default/files/product/manuals/12719%20EnFrSp%20QStart%20V1%20081814.pdf" vendor="GE" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="https://youtu.be/NNOZR9qrmpQ" keywords="GE, Jasco, indoor, module, control, outlet, plug, switch, energy, 120, volt, 15, amp, power, zwave, 12719" ota="No" protofamily="Z-Wave" added="2015-06-29T22:56:59-0600" lastchanged="2018-03-08T10:27:00-0600">
       <categories>
         <category name="Lights &amp; Switches"/>
@@ -712,48 +618,6 @@
         <population name="beta"/>
         <population name="qa"/>
       </populations>
-      <reconnect/>
-    </product>
-    <product name="Wi-Fi Indoor Smart Plug" shortname="Smart Plug" screen="Switch" description="" manufacturer="GreatStar" installManualUrl="" vendor="Iris" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="" keywords="Greatstar, Iris, indoor, module, control, outlet, smart, plug, switch, 120, volt, wifi" ota="true" protofamily="IPCD" hubrequired="false" minappversion="2.12" appRequired="true" pairingMode="WIFI" pairingIdleTimeoutMs="240000" id="220a4a" added="2018-04-20T14:46:07-0400" lastchanged="2018-09-12T22:56:31.380Z">
-      <categories>
-        <category name="Lights &amp; Switches"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="For simplicity, let’s setup 1 plug at a time. Plug the device into a receptacle near the final installation location to ensure the plug can detect a strong Wi-Fi signal. The LED will flash blue during the pairing process.">
-          <input type="hidden" name="IPCD:v1devicetype" value="GreatStarIndoorPlug"/>
-        </step1>
-      </pair>
-      <reset>
-        <step1 type="text" img="" text="Remove the Smart Plug from the outlet."/>
-        <step2 type="text" img="" text="Re-insert into outlet while holding down the power button and release when the status light blinks pink once. A blinking blue light indicates the devices is ready to pair."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="beta"/>
-        <population name="qa"/>
-      </populations>
-      <removal/>
-      <reconnect/>
-    </product>
-    <product name="Wi-Fi Outdoor Smart Plug" shortname="Smart Plug" screen="Switch" description="" manufacturer="GreatStar" installManualUrl="" vendor="Iris" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="" keywords="Greatstar, Iris, outdoor, module, control, outlet, smart, plug, switch, 120, volt, wifi" ota="true" protofamily="IPCD" hubrequired="false" minappversion="2.12" appRequired="true" pairingMode="WIFI" pairingIdleTimeoutMs="240000" id="2a97b9" added="2018-04-20T14:46:07-0400" lastchanged="2018-09-12T22:56:44.422Z">
-      <categories>
-        <category name="Lights &amp; Switches"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="For simplicity, let’s setup 1 plug at a time. Plug the device into a receptacle near the final installation location to ensure the plug can detect a strong Wi-Fi signal. The LED will flash blue during the pairing process.">
-          <input type="hidden" name="IPCD:v1devicetype" value="GreatStarOutdoorPlug"/>
-        </step1>
-      </pair>
-      <reset>
-        <step1 type="text" img="" text="Remove the Smart Plug from the outlet."/>
-        <step2 type="text" img="" text="Re-insert into outlet while holding down the power button and release when the status light blinks pink once. A blinking blue light indicates the devices is ready to pair."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="beta"/>
-        <population name="qa"/>
-      </populations>
-      <removal/>
       <reconnect/>
     </product>
     <product id="cde0da" name="Smoke Listener" shortname="Smoke Detector" screen="Smoke/CO" description="" manufacturer="CentraLite" vendor="Iris" cert="none" canbrowse="false" cansearch="false" helpurl="" pairvideourl="" batteryprimsize="" batteryprimnum="" keywords=" smoke, fire, detector, sensor, safety, alarm, indoor, zigbee" ota="Yes" protofamily="ZigBee" added="2016-04-15T11:15:59-0400" lastchanged="2016-04-15T11:15:59-0400">
@@ -1572,27 +1436,6 @@
         <population name="qa"/>
         <population name="beta"/>
       </populations>
-    </product>
-    <product name="Wi-Fi Smart Switch" shortname="Smart Switch" screen="Switch" description="" manufacturer="Swann" installManualUrl="" vendor="Iris" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="https://youtu.be/CVTgIfymFEk" keywords="Swann, Iris, indoor, module, control, outlet, smart, plug, switch, 120, volt, wifi" ota="true" protofamily="IPCD" hubrequired="false" minappversion="1.13.0" appRequired="true" pairingMode="WIFI" pairingIdleTimeoutMs="240000" id="162918" added="2016-05-17T09:11:29-0400" lastchanged="2018-08-15T20:57:55.165Z">
-      <categories>
-        <category name="Lights &amp; Switches"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Insert the switch into a receptacle. Ensure the receptacle is powered. The LED will flash blue during the pairing process.">
-          <input type="hidden" name="IPCD:v1devicetype" value="SwannWifiPlug"/>
-        </step1>
-      </pair>
-      <reset>
-        <step1 type="text" img="" text="Unplug the switch from the outlet."/>
-        <step2 type="text" img="" text="Hold the front button while plugging the switch back in."/>
-        <step3 type="text" img="" text="The front button should flash blue. The switch is now reset."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="beta"/>
-        <population name="qa"/>
-      </populations>
-      <removal/>
     </product>
     <product id="853022" name="Thermostat (CT101)" shortname="Thermostat" screen="Thermostat" description="" manufacturer="Radio Thermostat Company of America" installManualUrl="" vendor="Radio Thermostat Company of America" cert="workswith" canbrowse="true" cansearch="true" helpurl="" pairvideourl="https://youtu.be/R0yla_cmtNs" batteryprimsize="AA" batteryprimnum="4" keywords="Iris, indoor, thermostat, humidity, fan, control, programmable, 7, day, climate, hvac, heater, air, conditioner, zwave, ct101, battery" ota="" protofamily="Z-Wave" added="2015-06-29T22:56:59-0600" lastchanged="2018-02-23T08:08:00-0600">
       <categories>
@@ -2459,54 +2302,6 @@
         <population name="beta"/>
       </populations>
     </product>
-    <product id="cf441c" name="Electric Water Heater Controller" shortname="Water Heater" screen="Water Heater" description="" manufacturer="AOSmith" installManualUrl="" vendor="EnergySmart" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="https://youtu.be/19STYASvOD8" keywords="Energy, Smart, Water, Heater, Whirlpool, AO, Smith" ota="Yes" protofamily="IPCD" hubrequired="false" added="2015-06-29T22:56:59-0600" lastchanged="2018-03-08T10:27:00-0600" pairingMode="IPCD" pairingIdleTimeoutMs="240000">
-      <categories>
-        <category name="Water"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Install the water heater controller as described in the manufacturer's instructions." showInstallManual="true"/>
-        <step2 type="text" img="" text="Wait until the connection LED shows solid green. Make a note of the water heater ID that is shown on the control panel sticker. The 12 digit code is printed on the Wi-Fi module and is also on the user guide cover."/>
-        <step3 type="input" img="" text="Enter the 12 digit code and the water heater model and serial numbers, located on the label beneath the Energy Smart™ controls." target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="hidden" name="IPCD:v1devicetype" value="AosmithWaterHeater"/>
-          <input type="text" label="12-Digit Code" name="IPCD:sn" minlen="12" maxlen="12" required="true"/>
-        </step3>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Please wait for the device to be removed from the Iris Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="Press and hold the reset button on the water heater controller with a paperclip for 12 seconds, then release. The controller will reconnect to your wireless network."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
-    <product id="3981d9" name="Water Softener" shortname="Water Softener" screen="Water Softener" description="" manufacturer="EcoWater" installManualUrl="" vendor="Whirlpool" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="https://youtu.be/uVVoVOw5Ouk" keywords="" ota="Yes" protofamily="IPCD" hubrequired="false" added="2015-06-29T22:56:59-0600" lastchanged="2018-03-08T10:27:00-0600" pairingMode="IPCD" pairingIdleTimeoutMs="240000">
-      <categories>
-        <category name="Water"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Install the water softener as described in the manufacturer's instructions." showInstallManual="true"/>
-        <step2 type="text" img="" text="The green Connection Status light will flash twice, then remain solid when ready to connect."/>
-        <step3 type="input" img="" text="Enter the 14 digit code found on the rating decal, located on the rim below the salt lid hinges." target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="hidden" name="IPCD:v1devicetype" value="EcoWaterSoftener"/>
-          <input type="text" label="14-Digit Code" name="IPCD:sn" minlen="14" maxlen="14" required="true"/>
-        </step3>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Please wait for the device to be removed from the Iris Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="To begin, quickly press the Tank Light button 5 times. When the Connection Status light blinks green, your device is reset."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
     <product id="b0ceeb" name="3G USB Modem" shortname="3G Modem" screen="Accessory" description="" manufacturer="Verizon" vendor="Verizon" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="" keywords="Verizon, Notavel, USB, modem, 3G, GRPS, cellular, connect, internet, hub, backup, USB760" ota="No" protofamily="USB" added="2015-06-29T22:56:59-0600" lastchanged="2015-06-29T22:56:59-0600">
       <categories>
         <category name="More"/>
@@ -2518,51 +2313,6 @@
       </pair>
       <removal>
         <step1 type="text" img="" text=""/>
-      </removal>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
-    <product id="aeda43" name="Aladdin Connect Garage Door Controller" shortname="Garage Door Controller" screen="Genie Aladdin Controller" description="" manufacturer="Genie" installManualUrl="http://www.geniecompany.com/aladdinconnect/" vendor="Genie" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="https://youtu.be/U1kmPAH1skM" keywords="Genie, Aladdin, Connect, garage, door, opener, takeover, ip, wifi, wi-fi, ipcd, controller, barrier, security, lock" ota="Yes" protofamily="IPCD" hubrequired="false" added="2015-06-29T22:56:59-0600" lastchanged="2018-03-08T10:27:00-0600" pairingMode="IPCD" pairingIdleTimeoutMs="240000">
-      <categories>
-        <category name="Doors &amp; Locks"/>
-        <category name="Care"/>
-        <category name="Garage Doors"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Install the garage door opener as described in the manufacturer's instructions." showInstallManual="true"/>
-        <step2 type="text" img="" text="Once installed, your garage door opener should be showing a green LED and is now ready to be paired to Iris. Make a note of the Serial Number located on the back of the device."/>
-        <step3 type="input" img="" text="Enter the 13 digit Serial Number located on the back of the device." target="BRDG::IPCD" message="bridgesvc:RegisterDevice">
-          <input type="hidden" name="IPCD:v1devicetype" value="GenieGDOController"/>
-          <input type="text" label="Serial Number" name="IPCD:sn" minlen="13" maxlen="13" required="true"/>
-        </step3>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="By removing this device, any doors (tilt sensors) associated to this device will also be removed."/>
-        <step2 type="text" img="" text="Please wait for the device to be removed from the Iris Cloud Platform. &#xA;          &#x9;If this takes longer than a few seconds, consider factory resetting the device."/>
-      </removal>
-      <reset>
-        <step1 type="text" img="" text="Call Genie at 1-866-599-4995 for instructions on how to factory reset this device."/>
-      </reset>
-      <populations>
-        <population name="general"/>
-        <population name="qa"/>
-        <population name="beta"/>
-      </populations>
-    </product>
-    <product id="aeda44" name="Aladdin Connect Door Sensor" shortname="Garage Door" screen="Garage Door" description="" manufacturer="Genie" installManualUrl="http://www.geniecompany.com/aladdinconnect/" vendor="Genie" cert="workswith" canbrowse="false" cansearch="false" helpurl="" pairvideourl="" batteryprimsize="CR2450" batteryprimnum="1" keywords="Genie, Aladdin, Connect, garage, door, position, sensor, opener, ip, wifi, wi-fi, ipcd, controller, barrier, security, lock" ota="" protofamily="Proprietary" hubrequired="false" devrequired="aeda43" added="2015-06-29T22:56:59-0600" lastchanged="2018-04-19T09:00:00-0600" pairingMode="BRIDGED_DEVICE" appRequired="false">
-      <categories>
-        <category name="Doors &amp; Locks"/>
-        <category name="Care"/>
-        <category name="Garage Doors"/>
-      </categories>
-      <pair>
-        <step1 type="text" img="" text="Install the door position sensor as described in the manufacturer's instructions.  Once installed, Iris should detect a new garage door device." showInstallManual="true"/>
-      </pair>
-      <removal>
-        <step1 type="text" img="" text="Hold the button on the controller until the blue LED starts blinking.  Push and hold the button on the sensor until its LED begins to blink rapidly.  Push the button on the controller once more.  The LED on the sensor should become unlit when removal is complete."/>
       </removal>
       <populations>
         <population name="general"/>

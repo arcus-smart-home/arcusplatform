@@ -35,7 +35,6 @@ import com.iris.messages.address.ProtocolDeviceId;
 import com.iris.messages.model.Fixtures;
 import com.iris.protocol.Protocol;
 import com.iris.protocol.Protocols;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.protocol.zwave.ZWaveProtocol;
 import com.iris.test.IrisTestCase;
 import com.iris.test.MockModule;
@@ -68,10 +67,6 @@ public class DriverServiceTestCase extends IrisTestCase {
 
    protected UUID registerZWaveDevice(String clientId, byte nodeId, String driverId) {
       return registerDevice(Protocols.getProtocolByName(ZWaveProtocol.NAME), clientId, ProtocolDeviceId.fromBytes(new byte [] { 0, nodeId }), driverId);
-   }
-
-   protected UUID registerIpcdDevice(String clientId, String protocolDeviceId, String driverId) {
-      return registerDevice(Protocols.getProtocolByName(IpcdProtocol.NAME), clientId, ProtocolDeviceId.hashDeviceId(protocolDeviceId), driverId);
    }
 
    protected UUID registerDevice(Protocol<?> protocol, String clientId, ProtocolDeviceId protocolDeviceId, String driverId) {

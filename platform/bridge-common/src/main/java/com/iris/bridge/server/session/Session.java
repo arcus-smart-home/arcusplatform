@@ -36,7 +36,6 @@ public interface Session {
    public static final String TYPE_BROWSER = "browser";
    public static final String TYPE_OTHER = "other";
    public static final String TYPE_HUB = "hub";
-   public static final String TYPE_IPCD = "ipcd";
 
 	public boolean isInitialized();
 

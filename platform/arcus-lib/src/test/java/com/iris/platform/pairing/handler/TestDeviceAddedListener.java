@@ -47,7 +47,6 @@ import com.iris.messages.model.Device;
 import com.iris.messages.model.Fixtures;
 import com.iris.platform.pairing.PairingDevice;
 import com.iris.platform.pairing.PairingDeviceDao;
-import com.iris.protocol.ipcd.IpcdProtocol;
 import com.iris.test.IrisMockTestCase;
 import com.iris.test.Mocks;
 import com.iris.test.Modules;
@@ -71,11 +70,9 @@ public class TestDeviceAddedListener extends IrisMockTestCase {
       return Arrays.<Object[]>asList(
             new Object [] { false, Address.hubProtocolAddress("LWW-1250", "ZIGB", ProtocolDeviceId.fromBytes(new byte[] {(byte)0x04})), PairingDeviceCapability.REMOVEMODE_HUB_AUTOMATIC},
             new Object [] { false, Address.hubProtocolAddress("LWW-1250", "ZWAV", ProtocolDeviceId.fromBytes(new byte[] {(byte)0x03})), PairingDeviceCapability.REMOVEMODE_HUB_MANUAL},
-            new Object [] { false, Address.protocolAddress(IpcdProtocol.NAMESPACE, ProtocolDeviceId.hashDeviceId("BlackBox:ms2:1234")), PairingDeviceCapability.REMOVEMODE_CLOUD},
             new Object [] { false, Address.protocolAddress("MOCK", new byte[] {(byte)0x04}), PairingDeviceCapability.REMOVEMODE_CLOUD},
             new Object [] { true, Address.hubProtocolAddress("LWW-1250", "ZIGB", ProtocolDeviceId.fromBytes(new byte[] {(byte)0x04})), PairingDeviceCapability.REMOVEMODE_HUB_AUTOMATIC},
             new Object [] { true, Address.hubProtocolAddress("LWW-1250", "ZWAV", ProtocolDeviceId.fromBytes(new byte[] {(byte)0x03})), PairingDeviceCapability.REMOVEMODE_HUB_MANUAL},
-            new Object [] { true, Address.protocolAddress(IpcdProtocol.NAMESPACE, ProtocolDeviceId.hashDeviceId("BlackBox:ms2:1234")), PairingDeviceCapability.REMOVEMODE_CLOUD},
             new Object [] { true, Address.protocolAddress("MOCK", new byte[] {(byte)0x04}), PairingDeviceCapability.REMOVEMODE_CLOUD}
 
       );

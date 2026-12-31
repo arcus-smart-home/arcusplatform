@@ -36,7 +36,6 @@ import com.iris.core.messaging.MessagesModule;
 import com.iris.core.messaging.kafka.KafkaModule;
 import com.iris.core.platform.PlatformModule;
 import com.iris.core.platform.PlatformService;
-import com.iris.core.protocol.ipcd.IpcdDeviceDaoModule;
 import com.iris.driver.groovy.GroovyDriverModule;
 import com.iris.driver.groovy.GroovyProtocolPluginModule;
 import com.iris.driver.registry.GroovyDriverRegistry;
@@ -55,7 +54,6 @@ public class DriverServicesModule extends AbstractIrisModule {
          KafkaModule kafka,
          GroovyProtocolPluginModule protocolPlugins,
          CassandraDAOModule daos,
-         IpcdDeviceDaoModule ipcdDao,
          AttributeMapTransformModule attrTransforms,
          CapabilityRegistryModule capabilityRegistry,
          GroovyDriverModule groovy,

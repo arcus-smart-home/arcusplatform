@@ -109,7 +109,7 @@ public class PlatformDriverServiceHubScopeTest {
 
    @Test
    public void testMessageToAPlatformDevicesDriverIsDropped() {
-      expectDriverOf(driver, Address.protocolAddress("IPCD", NODE));
+      expectDriverOf(driver, Address.protocolAddress("MOCK", NODE));
       replayAll();
 
       service.handleProtocolMessage(zwave(hubDevice, driver));

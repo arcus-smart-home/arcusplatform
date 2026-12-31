@@ -305,7 +305,7 @@
       <!-- for initial launch only allow iris branded switches -->
       <customization
               type="rule"
-              query="is swit AND (dev:productId == 'b48370' OR dev:productId == 'd9ac87' OR dev:productId == '162918' OR dev:productId == '432041' OR dev:productId == '220a4a' OR dev:productId == '2a97b9')"
+              query="is swit AND (dev:productId == 'b48370' OR dev:productId == 'd9ac87' OR dev:productId == '432041')"
       >
          <rule-templates>426783,19cd1c,3dbfc6</rule-templates>
       </customization>

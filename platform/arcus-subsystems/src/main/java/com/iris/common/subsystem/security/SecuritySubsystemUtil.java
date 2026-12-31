@@ -36,7 +36,6 @@ import com.iris.messages.PlatformMessage;
 import com.iris.messages.address.Address;
 import com.iris.messages.capability.Capability;
 import com.iris.messages.capability.ContactCapability;
-import com.iris.messages.capability.DeviceCapability;
 import com.iris.messages.capability.GlassCapability;
 import com.iris.messages.capability.MotionCapability;
 import com.iris.messages.capability.SecurityAlarmModeCapability;
@@ -129,15 +128,6 @@ public class SecuritySubsystemUtil {
       return DeviceConnectionModel.isStateOFFLINE(model);
    }
    
-   public static boolean isBlacklisted(Model model, Set<String> blacklistedProductIds) {
-	   if(blacklistedProductIds != null && blacklistedProductIds.size() > 0) {
-		   String curProductId = model.getAttribute(TypeMarker.string(), DeviceCapability.ATTR_PRODUCTID).or("").toLowerCase();
-		   return blacklistedProductIds.contains(curProductId);
-	   }else {
-		   return false;
-	   }
-   }
-
    public static String getAccountOwnerAddress(SubsystemContext<SecuritySubsystemModel> context) {
       return NotificationsUtil.getAccountOwnerAddress(context);
    }

@@ -87,7 +87,7 @@ Ensure `kafka.eyeris` resolves (add to `/etc/hosts` or use `-b` to override):
 ```
 -t, --topics       Topics to subscribe to (required, comma-separated)
                      platform, irisLog, or any protocol_* topic
-                     (protocol_todriver, protocol_tohub, protocol_ipcdtodevice)
+                     (protocol_todriver, protocol_tohub)
 -s, --start        Start offset (default: earliest)
                      'earliest', 'latest',
                      YYYY-MM-DDTHH:MM:SS, or relative: -30m, +2d, -1h30m

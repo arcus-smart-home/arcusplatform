@@ -34,6 +34,5 @@ arcus-security/eyeris-cassandra
 arcus-billing/src/generated
 
 arcus-drivers/groovy-bindings/src/generated
-arcus-protocol/protocol-generator/src/generated
 
 *.orig

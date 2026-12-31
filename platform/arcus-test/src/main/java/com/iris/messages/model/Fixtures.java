@@ -50,7 +50,7 @@ import junit.framework.AssertionFailedError;
 
 public class Fixtures {
 
-   public final static String DEVICE_PROTOCOL_NAME = "Ipcd";
+   public final static String DEVICE_PROTOCOL_NAME = "MOCK";
    public final static String DEVICE_PROTOCOL_ID = "Blackbox_Switch1_123456789";
    private static final AtomicInteger SESSION_ID = new AtomicInteger();
    public static final UUID placeId = UUID.randomUUID();
@@ -275,7 +275,7 @@ public class Fixtures {
    }
 
    public static DeviceProtocolAddress createProtocolAddress() {
-      return createProtocolAddress("IPCD");
+      return createProtocolAddress(DEVICE_PROTOCOL_NAME);
    }
 
    public static DeviceProtocolAddress createProtocolAddress(String protocol) {
