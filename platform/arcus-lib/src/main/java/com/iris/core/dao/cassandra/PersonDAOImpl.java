@@ -137,7 +137,7 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
       @Deprecated
       final static String PIN2 = "pin2";
       final static String PINPERPLACE = "pinPerPlace";
-      final static String SECURITY_ANSWERS = "securityAnswers";
+      // securityAnswers is still a column of the table, but is no longer read or written
       final static String HAS_LOGIN = "hasLogin";
       final static String EMAIL_VERIFICATION_TOKEN = "emailVerificationToken";
    };
@@ -160,7 +160,6 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
       PersonEntityColumns.CURRENT_LOCATION_METHOD,
       PersonEntityColumns.CONSENT_OFFERSPROMOTIONS,
       PersonEntityColumns.CONSENT_STATEMENT,
-      PersonEntityColumns.SECURITY_ANSWERS,
       PersonEntityColumns.HAS_LOGIN,
       PersonEntityColumns.EMAIL_VERIFICATION_TOKEN
    };
@@ -214,10 +213,6 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
    @Inject(optional = true)
    @Named("dao.person.asynctimeoutms")
    private long asyncTimeoutMs = 30000;
-
-   @Inject
-   @Named("questions.aes.secret")
-   private String questionsAesSecret;
 
    @Inject
    public PersonDAOImpl(CqlSession session, AES aes, PersonPlaceAssocDAO personPlaceAssocDAO, PasskeyDAO passkeyDao) {
@@ -289,14 +284,6 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
       values.add(entity.getConsentOffersPromotions() != null ? entity.getConsentOffersPromotions().toInstant() : null);
       values.add(entity.getConsentStatement() != null ? entity.getConsentStatement().toInstant() : null);
 
-      if(entity.getSecurityAnswers() != null) {
-         Map<String,String> securityAnswers = new HashMap<>(entity.getSecurityAnswers());
-         securityAnswers.replaceAll((k,v) -> { return aes.encrypt(k, v); });
-         values.add(securityAnswers);
-      } else {
-         values.add(null);
-      }
-
       values.add(entity.getHasLogin());
       values.add(entity.getEmailVerificationToken());
 
@@ -364,13 +351,6 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
       entity.setPrivacyPolicyAgreed(row.isNull(PersonEntityColumns.PRIVACY_POLICY_AGREED) ? null : Date.from(row.getInstant(PersonEntityColumns.PRIVACY_POLICY_AGREED)));
       entity.setConsentOffersPromotions(row.isNull(PersonEntityColumns.CONSENT_OFFERSPROMOTIONS) ? null : Date.from(row.getInstant(PersonEntityColumns.CONSENT_OFFERSPROMOTIONS)));
       entity.setConsentStatement(row.isNull(PersonEntityColumns.CONSENT_STATEMENT) ? null : Date.from(row.getInstant(PersonEntityColumns.CONSENT_STATEMENT)));
-
-      Map<String,String> securityAnswers = row.getMap(PersonEntityColumns.SECURITY_ANSWERS, String.class, String.class);
-      if(securityAnswers != null && !securityAnswers.isEmpty()) {
-         securityAnswers = new HashMap<>(securityAnswers);
-         securityAnswers.replaceAll((k,v) -> { return aesDecrypt(questionsAesSecret, k, v); });
-         entity.setSecurityAnswers(securityAnswers);
-      }
 
       entity.setHasLogin(row.getBoolean(PersonEntityColumns.HAS_LOGIN));
       entity.setEmail(row.getString(PersonEntityColumns.EMAIL));
@@ -1031,22 +1011,5 @@ public class PersonDAOImpl extends BaseCassandraCRUDDao<UUID, Person> implements
    	if(phone1 != null) {
    		person.setMobileNumber(PhoneNumbers.format(phone1, PhoneNumberFormat.PARENS));
    	}
-   }
-
-   /**
-    * Wrapper to preserve existing encrypted secrets while allowing for migration.
-    *
-    * @param secretStr
-    * @param key
-    * @param encrypted
-    * @return
-    */
-   private String aesDecrypt(String secretStr, String key, String encrypted) {
-      try {
-         // Don't use secretStr - set by injection.
-         return aes.decrypt(key, encrypted);
-      } catch (RuntimeException e) {
-         return Utils.aesDecrypt(secretStr, encrypted);
-      }
    }
 }

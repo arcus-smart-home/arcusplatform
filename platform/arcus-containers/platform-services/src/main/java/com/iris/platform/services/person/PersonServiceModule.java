@@ -15,18 +15,12 @@
  */
 package com.iris.platform.services.person;
 
-import java.util.ResourceBundle;
 
-import com.google.inject.Provides;
-import com.google.inject.Singleton;
 import com.google.inject.TypeLiteral;
 import com.google.inject.multibindings.Multibinder;
-import com.google.inject.name.Named;
 import com.iris.bootstrap.guice.AbstractIrisModule;
 import com.iris.core.platform.ContextualRequestMessageHandler;
 import com.iris.core.platform.PlatformService;
-import com.iris.i18n.DBResourceBundleControl;
-import com.iris.i18n.I18NBundle;
 import com.iris.messages.model.Person;
 import com.iris.platform.services.person.handlers.AcceptInvitationHandler;
 import com.iris.platform.services.person.handlers.AcceptPolicyHandler;
@@ -48,11 +42,6 @@ import com.iris.platform.services.person.handlers.RemoveMobileDeviceHandler;
 import com.iris.platform.services.person.handlers.SetSecurityAnswersHandler;
 
 public class PersonServiceModule extends AbstractIrisModule {
-
-   @Provides @Singleton @Named(SetSecurityAnswersHandler.NAME_RESOURCE_BUNDLE)
-   public ResourceBundle securityResources(DBResourceBundleControl control) {
-      return ResourceBundle.getBundle(I18NBundle.SECURITY_QUESTION.getBundleName(), control);
-   }
 
    @Override
    protected void configure() {

@@ -38,14 +38,9 @@ public class GetSecurityAnswersHandler implements ContextualRequestMessageHandle
       return MESSAGE_TYPE;
    }
 
+   /** Security questions are no longer kept, so there are none to return. */
    @Override
    public MessageBody handleRequest(Person context, PlatformMessage msg) {
-      Utils.assertNotNull(context, "The person is required");
-
-      Map<String,String> securityAnswers = context.getSecurityAnswers();
-      securityAnswers = securityAnswers == null ? Collections.<String,String>emptyMap() : securityAnswers;
-
-      return MessageBody.buildResponse(msg.getValue(), ImmutableMap.of(RETURN_ATTR, securityAnswers));
+      return MessageBody.buildResponse(msg.getValue(), ImmutableMap.of(RETURN_ATTR, Collections.<String,String>emptyMap()));
    }
 }
-
